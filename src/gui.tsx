@@ -591,13 +591,19 @@ export default Plugin.define({
         closePanel()
         return
       }
-      const expected = text + key
+      const wordStart = text.search(/[A-Za-z'’-]+$/)
+      const word = wordStart >= 0 ? text.slice(wordStart) : ""
       void correctOnServer(text).then((fixed) => {
-        if (!fixed || fixed === text) return
+        if (!fixed || fixed === text || wordStart < 0 || !word) return
+        const fixedWord = /[A-Za-z'’-]+$/.exec(fixed)?.[0]
+        if (!fixedWord || fixedWord === word) return
         const current = composer()
-        if (!current || current.text() !== expected) return
-        suppressText = fixed + key
-        current.setText(fixed + key)
+        if (!current) return
+        const now = current.text()
+        if (!now.startsWith(text.slice(0, wordStart) + word)) return
+        const next = now.slice(0, wordStart) + fixedWord + now.slice(wordStart + word.length)
+        suppressText = next
+        current.setText(next)
       })
     }
 
