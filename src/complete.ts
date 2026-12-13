@@ -15,7 +15,41 @@ export type CompletionRequest = {
   count?: number;
   /** An earlier suggestion the user is refining, when known. */
   hint?: string;
+  /** Terse ("caveman") output: only words that carry meaning. */
+  terse?: boolean;
 };
+
+export type Tone = "formal" | "casual" | "terse" | "neutral";
+
+const TONE_GUIDE: Record<Tone, string> = {
+  formal:
+    "Match the author's formal tone: complete sentences, precise wording, no slang.",
+  casual:
+    "Match the author's casual tone: conversational wording, contractions are fine.",
+  terse: "Match the author's terse tone: short imperative phrases, no filler.",
+  neutral: "Match the author's tone and level of detail.",
+};
+
+/** Guess the tone of the text so completions can match it. */
+export function detectTone(text: string): Tone {
+  const trimmed = text.trim();
+  if (!trimmed) return "neutral";
+  const formal =
+    /\b(therefore|regarding|pursuant|hereby|shall|kindly|sincerely|respectfully|furthermore|moreover|consequently)\b/i.test(
+      trimmed,
+    ) || trimmed.length > 400;
+  const casual =
+    /\b(hey|hi|yo|thanks|thx|please|pls|gonna|wanna|kinda|lol|btw|ok|okay|stuff|things)\b/i.test(
+      trimmed,
+    ) ||
+    trimmed.includes("!") ||
+    /\b\w+'(?:s|t|re|ll|ve|d|m)\b/i.test(trimmed);
+  if (formal) return "formal";
+  if (casual) return "casual";
+  if (trimmed.split(/\s+/).length <= 6 && !/[.!?]$/.test(trimmed))
+    return "terse";
+  return "neutral";
+}
 
 const MODE_TASK: Record<CompletionMode, string> = {
   word: "Complete the word or short phrase the user is currently typing. Each suggestion changes only the end of the text; everything before it stays byte-for-byte identical.",
@@ -52,6 +86,10 @@ export function buildCompletionPrompt(request: CompletionRequest): string {
     "- The current text may blend an earlier suggestion with the user's own edits. Treat the current text as authoritative: keep those edits and refine around them instead of reverting to the earlier suggestion.",
     "- Make the suggestions meaningfully different from each other.",
     "- Do not wrap the JSON in a code fence.",
+    `- ${TONE_GUIDE[detectTone(text)]}`,
+    request.terse
+      ? "- Terse mode is on: be telegraphic. Drop greetings, filler and restated context; keep only words that carry meaning."
+      : "",
     "",
     hint ? "EARLIER SUGGESTION THE USER IS REFINING:" : "",
     hint ? "<<<" : "",

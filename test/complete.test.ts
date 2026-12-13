@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   buildCompletionPrompt,
   completionDelta,
+  detectTone,
   parseSuggestions,
 } from "../src/complete.ts";
 
@@ -74,4 +75,26 @@ test("mentions the earlier suggestion when refining", () => {
 test("computes the new part of a word completion", () => {
   assert.equal(completionDelta("I rec", "I receive"), "eive");
   assert.equal(completionDelta("same", "same"), "");
+});
+
+test("detects the author's tone", () => {
+  assert.equal(detectTone(""), "neutral");
+  assert.equal(detectTone("fix this bug"), "terse");
+  assert.equal(detectTone("Hey, can you fix this?"), "casual");
+  assert.equal(detectTone("Therefore we shall proceed."), "formal");
+  assert.equal(detectTone("The parser reads the config file."), "neutral");
+});
+
+test("matches the author's tone and terse mode in the prompt", () => {
+  const casual = buildCompletionPrompt({
+    mode: "paragraph",
+    text: "hey can you add a test?",
+  });
+  assert.match(casual, /casual tone/);
+  const terse = buildCompletionPrompt({
+    mode: "prompt",
+    text: "refactor auth",
+    terse: true,
+  });
+  assert.match(terse, /Terse mode is on/);
 });

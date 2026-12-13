@@ -46,6 +46,7 @@ autocorrect-on-send behavior is a server plugin and works everywhere.
 | `Enter`               | Accept the selected suggestion            |
 | `Ctrl+.`              | Regenerate suggestions                    |
 | `Alt+.` / `Alt+,`     | Increase / decrease completion effort     |
+| `Alt+T`               | Toggle terse ("caveman") mode             |
 | `Esc`                 | Dismiss                                   |
 
 The completion keys are ordinary OpenCode commands, so you can rebind them in
@@ -64,6 +65,7 @@ correction are built into the plugin and are always active in the composer.
         "allow": ["kubernetes", "my-project"],
         "mapOnly": false,
         "autocorrectTouch": false,
+        "terse": false,
         "autoWord": true,
         "autoWordDelay": 900,
         "refreshDelay": 700,
@@ -92,6 +94,10 @@ correction are built into the plugin and are always active in the composer.
 - `autocorrectTouch` - set to `true` to autocorrect on phones and tablets.
   Off by default, because mobile keyboards already autocorrect and the plugin
   UI is not shown there.
+- `terse` - start in terse ("caveman") mode: completions keep only words that
+  carry meaning. `Alt+T` toggles it at runtime, and the pill above the
+  composer shows when it is on. Completions also match the author's tone
+  (formal, casual, terse or neutral), detected from the prompt text.
 - `autoWord` - show a word completion while typing (default `true`).
 - `autoWordDelay` - milliseconds to wait before the automatic word hint
   (default `900`).

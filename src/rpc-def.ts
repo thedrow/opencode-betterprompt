@@ -20,6 +20,8 @@ export type CompletionInput = {
   text: string;
   count?: number;
   hint?: string;
+  /** Terse ("caveman") output: only words that carry meaning. */
+  terse?: boolean;
   /** Candidate models, tried in order until one answers. */
   models?: CompletionModel[];
   /** First candidate, kept for older clients of this contract. */
@@ -52,6 +54,7 @@ export const Complete = Rpc.define({
           text: { type: "string" },
           count: { type: "integer", minimum: 1, maximum: 6 },
           hint: { type: "string" },
+          terse: { type: "boolean" },
           models: {
             type: "array",
             items: {

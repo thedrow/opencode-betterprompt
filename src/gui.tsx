@@ -282,6 +282,7 @@ export default Plugin.define({
     const rawLang = option("lang");
     const lang = typeof rawLang === "string" ? rawLang : undefined;
     const mapOnly = option("mapOnly") === true;
+    const terseOption = option("terse") === true;
     // Phones and tablets already have keyboard autocorrect, and the plugin's
     // UI is not shown there, so only correct on touch devices when asked.
     const coarsePointer =
@@ -330,6 +331,7 @@ export default Plugin.define({
     type Notice = { text: string; settings?: boolean };
     const [panel, setPanel] = createSignal<PanelState>(INITIAL);
     const [effortIndex, setEffortIndex] = createSignal(initialEffort);
+    const [terse, setTerse] = createSignal(terseOption);
     const [notice, setNotice] = createSignal<Notice | undefined>();
 
     /** The last model that answered, per mode, so an exhausted model is skipped next time. */
@@ -555,6 +557,7 @@ export default Plugin.define({
           mode,
           text,
           count,
+          terse: terse(),
           models,
           model: models[0],
         };
@@ -939,6 +942,18 @@ export default Plugin.define({
       title: "WriteAssist settings",
       keywords: "models ollama effort configure",
       run: () => ctx.layout.settings(ctx.id),
+    }));
+
+    command(() => ({
+      id: "toggle-terse",
+      title: terse() ? "Turn off terse mode" : "Turn on terse mode",
+      keywords: "caveman brevity tokens short",
+      bind: "alt+t",
+      editable: true,
+      run: () => {
+        setTerse((value) => !value);
+        flash(`Terse mode ${terse() ? "on" : "off"}`);
+      },
     }));
 
     function Driver() {
@@ -1468,10 +1483,8 @@ export default Plugin.define({
         const icon: "bolt" | "cube" = level.paid ? "bolt" : "cube";
         return {
           icon,
-          label: level.paid ? `${level.name} · paid` : `${level.name} · local`,
-          title: level.paid
-            ? `WriteAssist ${level.name}: paid models first. Prompt completion always uses paid models first.`
-            : `WriteAssist ${level.name}: local models first. Prompt completion always uses paid models first.`,
+          label: `${level.name} · ${level.paid ? "paid" : "local"}${terse() ? " · terse" : ""}`,
+          title: `WriteAssist ${level.name}: ${level.paid ? "paid" : "local"} models first${terse() ? ", terse output" : ""}. Prompt completion always uses paid models first.`,
           run: () => ctx.layout.settings(ctx.id),
         };
       },

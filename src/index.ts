@@ -92,6 +92,7 @@ export default Plugin.define({
           text: request.text,
           count,
           hint: typeof request.hint === "string" ? request.hint : undefined,
+          terse: request.terse === true,
         });
         const candidates = uniqueModels(
           Array.isArray(request.models) && request.models.length > 0
