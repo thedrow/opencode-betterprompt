@@ -200,7 +200,12 @@ function bestSuggestion(
   let bestDistance = Number.POSITIVE_INFINITY;
   for (const candidate of suggestions) {
     if (!/^[A-Za-z']+$/.test(candidate)) continue;
-    const distance = editDistance(lower, candidate.toLowerCase());
+    const candidateLower = candidate.toLowerCase();
+    // Dropping trailing letters is truncation, not a fix (rtk -> rt).
+    if (candidateLower.length < lower.length && lower.startsWith(candidateLower)) {
+      continue;
+    }
+    const distance = editDistance(lower, candidateLower);
     if (distance < bestDistance) {
       best = candidate;
       bestDistance = distance;
@@ -251,6 +256,8 @@ function correctLine(line: string, options: AutocorrectOptions): string {
     )
       continue;
     if (word.length < 3) continue;
+    // A vowel-less word is an acronym or jargon (RTK, mcp), not a misspelling.
+    if (!/[aeiou]/i.test(word)) continue;
 
     const suggestion = bestSuggestion(word, suggestions.get(start) ?? []);
     if (!suggestion) continue;

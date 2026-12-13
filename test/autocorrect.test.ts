@@ -64,6 +64,36 @@ test("respects the allow list", () => {
   );
 });
 
+test("leaves acronyms and vowel-less jargon alone", () => {
+  const acronym: SpellSuggestions = (line) => {
+    const result = new Map<number, string[]>();
+    const index = line.toLowerCase().indexOf("rtk");
+    if (index >= 0) result.set(index, ["rt"]);
+    return result;
+  };
+  assert.equal(
+    autocorrectText("use rtk here", { suggest: acronym }),
+    "use rtk here",
+  );
+  assert.equal(
+    autocorrectText("RTK is first", { suggest: acronym }),
+    "RTK is first",
+  );
+});
+
+test("rejects suggestions that only truncate the word", () => {
+  const truncating: SpellSuggestions = (line) => {
+    const result = new Map<number, string[]>();
+    const index = line.toLowerCase().indexOf("helo");
+    if (index >= 0) result.set(index, ["hel"]);
+    return result;
+  };
+  assert.equal(
+    autocorrectText("say helo now", { suggest: truncating }),
+    "say helo now",
+  );
+});
+
 test("skips very long text", () => {
   const input = "speling ".repeat(3000);
   assert.equal(autocorrectText(input, { suggest }), input);
