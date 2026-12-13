@@ -16,6 +16,7 @@ const PLUGIN_FILES = [
   "complete.ts",
   "models.ts",
   "ollama.ts",
+  "proselint.ts",
   "rpc-def.ts",
   "technical-words.ts",
 ];

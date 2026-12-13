@@ -7,6 +7,12 @@ import { autocorrectText } from "./autocorrect";
 import { buildCompletionPrompt, parseSuggestions } from "./complete";
 import { uniqueModels } from "./models";
 import { ollamaModels, pullOllamaModel, type PullState } from "./ollama";
+import {
+  available as proselintAvailable,
+  buildRepairPrompt,
+  lintProse,
+  polishSuggestion,
+} from "./proselint";
 import { Complete, type CompletionInput, type CorrectInput } from "./rpc-def";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -63,6 +69,8 @@ export default Plugin.define({
       typeof ctx.options?.completionSkill === "string"
         ? ctx.options.completionSkill
         : undefined;
+    // Prose lint pass over full-prompt suggestions; opt out with proselint: false.
+    const proselintEnabled = ctx.options?.proselint !== false;
     let pullState: PullState = { state: "idle" };
 
     const promptHook = await ctx.session.hook("prompt", (event) => {
@@ -106,6 +114,49 @@ export default Plugin.define({
             : [request.model],
         );
 
+        // Prompt mode gets one prose-lint pass: a suggestion with proselint
+        // findings is repaired once, and kept only if the repair has fewer
+        // findings. No proselint (or no findings) means no extra model call.
+        const polish = async (
+          suggestions: string[],
+          model?: CompletionInput["model"],
+        ): Promise<string[]> => {
+          if (
+            !proselintEnabled ||
+            request.mode !== "prompt" ||
+            !proselintAvailable()
+          )
+            return suggestions;
+          const polished: string[] = [];
+          for (const suggestion of suggestions) {
+            polished.push(
+              await polishSuggestion(
+                suggestion,
+                lintProse,
+                async (text, findings) => {
+                  const repaired = await ctx.experimental.generate.text({
+                    prompt: buildRepairPrompt(text, findings),
+                    ...(model
+                      ? {
+                          model: {
+                            id: model.modelID,
+                            providerID: model.providerID,
+                            variant: model.variant,
+                          },
+                        }
+                      : {}),
+                  });
+                  return (
+                    parseSuggestions(repaired.text, 1, text)[0] ??
+                    repaired.text.trim()
+                  );
+                },
+              ),
+            );
+          }
+          return polished;
+        };
+
         // Try each candidate in order. A model that is out of quota, rate
         // limited or unavailable hands its turn to the next one.
         if (candidates.length > 0) {
@@ -121,7 +172,10 @@ export default Plugin.define({
                 },
               });
               return {
-                suggestions: parseSuggestions(result.text, count, request.text),
+                suggestions: await polish(
+                  parseSuggestions(result.text, count, request.text),
+                  candidate,
+                ),
                 model: candidate,
               };
             } catch (error) {
@@ -137,7 +191,9 @@ export default Plugin.define({
 
         const result = await ctx.experimental.generate.text({ prompt });
         return {
-          suggestions: parseSuggestions(result.text, count, request.text),
+          suggestions: await polish(
+            parseSuggestions(result.text, count, request.text),
+          ),
         };
       },
       correct: async (input) => {

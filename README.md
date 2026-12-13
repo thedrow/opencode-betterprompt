@@ -77,6 +77,7 @@ correction are built into the plugin and are always active in the composer.
         "fallbackModels": ["provider/backup-model"],
         "preferredTTL": 300000,
         "completionSkill": "- Prefer concrete, runnable wording.",
+        "proselint": true,
         "effort": "medium",
         "effortLevels": [
           { "name": "low", "model": "quick", "count": 1 },
@@ -122,6 +123,10 @@ correction are built into the plugin and are always active in the composer.
 - `completionSkill` - extra style guidance appended to every completion
   prompt. `npm run optimize` tunes this text against a rubric and writes the
   best version to `evals/best_skill.md`.
+- `proselint` - run a prose-lint pass over full-prompt completions when
+  `proselint` is installed on the server (default `true`). Each suggestion with
+  findings gets one bounded repair call, and the repair is kept only when it
+  strictly reduces the findings. Set `false` to disable the pass.
 - `effort` - initial effort level, by name or index (default `medium`).
 - `effortLevels` - the levels cycled by `Alt+.` / `Alt+,`. Each level has a
   `name`, an optional `model` (`quick`, `smart`, or `provider/model`), an
@@ -160,6 +165,10 @@ pick another provider.
   external models first and keeps local models as the last resort. A model that
   fails (limit reached, rate limited, engine down, network error) hands its turn
   to the next one, and the bar shows which model answered.
+- Full-prompt suggestions are linted with `proselint` when it is installed:
+  a suggestion with findings gets one bounded repair call, kept only if it has
+  strictly fewer findings. Missing proselint, a timeout or a failed repair
+  leaves the suggestion untouched. Disable with `proselint: false`.
 - A failed completion notifies once, then enters exponential backoff (2s, 4s,
   8s, up to 60s) so automatic hints stop retrying and stop notifying. A success
   clears the failure state and the plugin recovers on its own; while backing off
@@ -216,6 +225,7 @@ devenv shell
 npm test
 ```
 
-`aspell` is provided by the shell for the server-side dictionary. Copier
+`aspell` and `proselint` are provided by the shell for the server-side
+dictionary and the full-prompt prose lint. Copier
 metadata lives in `.copier-answers.yml`; refresh the scaffold with
 `copier update`.

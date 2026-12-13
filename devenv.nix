@@ -22,8 +22,12 @@
   # presets/starter/ covers the 2.0 obligations for the enabled languages.
   presets.starter.baseline.enable = true;
 
-  # The server-side spell checker used by the plugin and its headless test.
-  packages = [ (pkgs.aspellWithDicts (dicts: [ dicts.en ])) ];
+  # The server-side spell checker and prose linter used by the plugin and its
+  # headless test.
+  packages = [
+    (pkgs.aspellWithDicts (dicts: [ dicts.en ]))
+    pkgs.proselint
+  ];
 
   # `devenv test` (run by CI) installs dependencies and runs the suite.
   enterTest = ''
