@@ -841,6 +841,108 @@ describe("BetterPrompt features", () => {
     });
   });
 
+  describe("arrow key navigation", () => {
+    async function open(suggestions: string[]) {
+      behavior = createBehavior();
+      behavior.complete.mockResolvedValue({
+        suggestions,
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+      return behavior;
+    }
+
+    function activeIndex(): number {
+      return [
+        ...behavior!.container.querySelectorAll(".betterprompt-card"),
+      ].findIndex((card) =>
+        card.classList.contains("betterprompt-card-active"),
+      );
+    }
+
+    const many = (count: number) =>
+      Array.from({ length: count }, (_, index) => `suggestion ${index + 1}`);
+
+    it("moves down and up with the arrows and clamps at the ends", async () => {
+      const current = await open(["one", "two", "three"]);
+      expect(activeIndex()).toBe(0);
+
+      current.press("ArrowDown");
+      expect(activeIndex()).toBe(1);
+      current.press("ArrowDown");
+      expect(activeIndex()).toBe(2);
+
+      const end = current.press("ArrowDown");
+      expect(activeIndex()).toBe(2);
+      expect(end.defaultPrevented).toBe(true);
+
+      current.press("ArrowUp");
+      expect(activeIndex()).toBe(1);
+      current.press("ArrowUp");
+      current.press("ArrowUp");
+      expect(activeIndex()).toBe(0);
+    });
+
+    it("pages forward and backward with left and right and clamps", async () => {
+      const current = await open(many(12));
+      expect(activeIndex()).toBe(0);
+
+      current.press("ArrowRight");
+      expect(activeIndex()).toBe(5);
+      current.press("ArrowRight");
+      expect(activeIndex()).toBe(10);
+      current.press("ArrowRight");
+      expect(activeIndex()).toBe(11);
+
+      current.press("ArrowLeft");
+      expect(activeIndex()).toBe(6);
+      current.press("ArrowLeft");
+      expect(activeIndex()).toBe(1);
+      current.press("ArrowLeft");
+      expect(activeIndex()).toBe(0);
+      current.press("ArrowLeft");
+      expect(activeIndex()).toBe(0);
+    });
+
+    it("ignores the arrows when the panel is closed", () => {
+      behavior = createBehavior();
+
+      const event = behavior.press("ArrowDown");
+
+      expect(event.defaultPrevented).toBe(false);
+    });
+
+    it("ignores the arrows when the composer is not focused", async () => {
+      const current = await open(["one", "two"]);
+      current.setFocused(false);
+
+      current.press("ArrowDown");
+
+      expect(activeIndex()).toBe(0);
+    });
+
+    it("marks the selected card as active and previews it", async () => {
+      const current = await open(["first suggestion", "second suggestion"]);
+
+      current.press("ArrowDown");
+
+      const cards = [
+        ...current.container.querySelectorAll(".betterprompt-card"),
+      ];
+      expect(cards[1].classList.contains("betterprompt-card-active")).toBe(
+        true,
+      );
+      expect(cards[0].classList.contains("betterprompt-card-active")).toBe(
+        false,
+      );
+      expect(textOf(current.container, ".betterprompt-preview")).toBe(
+        "second suggestion",
+      );
+    });
+  });
+
   describe("mode chords", () => {
     const chord = async (init: KeyboardEventInit) => {
       const event = behavior!.press(" ", init);

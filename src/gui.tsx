@@ -77,6 +77,9 @@ const DEFAULT_EFFORT: EffortLevel[] = [
   { name: "high", model: "smart", count: 5, paid: true },
 ];
 
+/** Suggestions per page when the cards list cannot be measured. */
+const PAGE_SIZE = 5;
+
 /** Accept a number (percent of the viewport) or a CSS length for the panel cap. */
 function parsePanelHeight(value: unknown): string {
   if (typeof value === "number" && Number.isFinite(value) && value > 0)
@@ -554,6 +557,8 @@ export default Plugin.define({
     let effortTouched = false;
     /** The user dismissed the panel; continuous mode stays quiet until reopened. */
     let dismissed = false;
+    /** The suggestion list, measured to count how many cards fit on a page. */
+    let cardsElement: HTMLDivElement | undefined;
 
     const composer = () => ctx.screen.current()?.composer;
     const effort = () => effortLevels[effortIndex()] ?? effortLevels[0];
@@ -916,6 +921,39 @@ export default Plugin.define({
       );
     }
 
+    /** Move the selection by `delta`, clamped to the first and last suggestion. */
+    function move(delta: number) {
+      setPanel((state) => {
+        if (state.suggestions.length === 0) return state;
+        const index = Math.max(
+          0,
+          Math.min(state.suggestions.length - 1, state.index + delta),
+        );
+        return index === state.index ? state : { ...state, index };
+      });
+      revealSelected();
+    }
+
+    /** How many suggestion cards fit in the visible list, at least one. */
+    function pageSize(): number {
+      const list = cardsElement;
+      const card = list?.querySelector<HTMLElement>(".betterprompt-card");
+      if (!list || !card) return PAGE_SIZE;
+      const height =
+        list.clientHeight || list.getBoundingClientRect().height || 0;
+      const row = card.getBoundingClientRect().height || card.offsetHeight || 0;
+      if (height <= 0 || row <= 0) return PAGE_SIZE;
+      return Math.max(1, Math.floor(height / row));
+    }
+
+    /** Keep the selected card visible after a keyboard move. */
+    function revealSelected() {
+      const card = cardsElement?.querySelector<HTMLElement>(
+        ".betterprompt-card-active",
+      );
+      card?.scrollIntoView?.({ block: "nearest" });
+    }
+
     function regenerate() {
       const state = untrack(panel);
       if (!state.open && !state.error) return;
@@ -1183,6 +1221,29 @@ export default Plugin.define({
           modeHandledAt = Date.now();
           void request(mode);
         }
+        return;
+      }
+      if (
+        !event.shiftKey &&
+        (key === "ArrowDown" ||
+          key === "ArrowUp" ||
+          key === "ArrowLeft" ||
+          key === "ArrowRight")
+      ) {
+        const state = untrack(panel);
+        if (!state.open || state.confirm || state.suggestions.length === 0)
+          return;
+        const target = composer();
+        if (!target || !composerIsActive(target)) return;
+        // Keep the host from moving the caret or acting on the arrows too.
+        event.preventDefault();
+        event.stopPropagation();
+        // Repeats are welcome here: holding the key walks the list, and the
+        // clamped move stops at the ends.
+        if (key === "ArrowDown") move(1);
+        else if (key === "ArrowUp") move(-1);
+        else if (key === "ArrowRight") move(pageSize());
+        else move(-pageSize());
         return;
       }
       if (key !== " " && !PUNCTUATION.has(key)) return;
@@ -1654,6 +1715,14 @@ export default Plugin.define({
                   <kbd>Shift+Tab</kbd> next
                 </span>
                 <span class="betterprompt-key">
+                  <kbd>↑</kbd>
+                  <kbd>↓</kbd> select
+                </span>
+                <span class="betterprompt-key">
+                  <kbd>←</kbd>
+                  <kbd>→</kbd> page
+                </span>
+                <span class="betterprompt-key">
                   <kbd>Enter</kbd> accept
                 </span>
                 <span class="betterprompt-key">
@@ -1692,7 +1761,10 @@ export default Plugin.define({
                 press Ctrl+. to retry.
               </div>
             </Show>
-            <div class="betterprompt-cards">
+            <div
+              class="betterprompt-cards"
+              ref={(element) => (cardsElement = element)}
+            >
               <For each={panel().suggestions}>
                 {(suggestion, index) => (
                   <button
@@ -2067,6 +2139,10 @@ export default Plugin.define({
                 <div>
                   <kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> next / previous
                   suggestion
+                </div>
+                <div>
+                  <kbd>↑</kbd> / <kbd>↓</kbd> select suggestion · <kbd>←</kbd> /{" "}
+                  <kbd>→</kbd> page
                 </div>
                 <div>
                   <kbd>Enter</kbd> accept · <kbd>Esc</kbd> dismiss

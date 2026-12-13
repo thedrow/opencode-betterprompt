@@ -43,6 +43,8 @@ autocorrect-on-send behavior is a server plugin and works everywhere.
 | `Ctrl+Shift+Space`    | Paragraph completion                      |
 | `Ctrl+Alt+Space`      | Full prompt completion (paid models first) |
 | `Tab` / `Shift+Tab`   | Next / previous suggestion                |
+| `↑` / `↓`             | Select previous / next suggestion         |
+| `←` / `→`             | Page backward / forward                   |
 | `Enter`               | Accept the selected suggestion            |
 | `Ctrl+.`              | Regenerate suggestions                    |
 | `Alt+Shift+.` / `Alt+Shift+,` | Increase / decrease completion effort |
