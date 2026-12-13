@@ -1,0 +1,3 @@
+# Intentional misspellings live in the autocorrect dictionary and its tests.
+[files]
+extend-exclude = ["src/autocorrect.ts", "test/autocorrect.test.ts", "dist/"]
