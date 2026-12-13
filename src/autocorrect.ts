@@ -60,6 +60,8 @@ const TYPOS: Record<string, string> = {
   sucess: "success",
   threshhold: "threshold",
   wich: "which",
+  micheal: "michael",
+  autocorect: "autocorrect",
   dont: "don't",
   doesnt: "doesn't",
   isnt: "isn't",
@@ -169,6 +171,49 @@ function matchCase(source: string, replacement: string): string {
   return replacement
 }
 
+/** Damerau-Levenshtein distance (optimal string alignment). */
+function editDistance(a: string, b: string): number {
+  const rows = a.length + 1
+  const cols = b.length + 1
+  const d: number[][] = Array.from({ length: rows }, (_, i) => {
+    const row = new Array<number>(cols).fill(0)
+    row[0] = i
+    return row
+  })
+  for (let j = 0; j < cols; j++) d[0][j] = j
+  for (let i = 1; i < rows; i++) {
+    for (let j = 1; j < cols; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1)
+      }
+    }
+  }
+  return d[rows - 1][cols - 1]
+}
+
+/**
+ * Pick the closest suggestion instead of blindly trusting aspell's first one,
+ * and reject fixes that are too far away to be confident.
+ */
+function bestSuggestion(word: string, suggestions: readonly string[]): string | undefined {
+  const lower = word.toLowerCase()
+  let best: string | undefined
+  let bestDistance = Number.POSITIVE_INFINITY
+  for (const candidate of suggestions) {
+    if (!/^[A-Za-z']+$/.test(candidate)) continue
+    const distance = editDistance(lower, candidate.toLowerCase())
+    if (distance < bestDistance) {
+      best = candidate
+      bestDistance = distance
+    }
+  }
+  if (!best) return undefined
+  const limit = lower.length >= 7 && best.toLowerCase().slice(0, 3) === lower.slice(0, 3) ? 2 : 1
+  return bestDistance <= limit ? best : undefined
+}
+
 function correctLine(line: string, options: AutocorrectOptions): string {
   const ranges = protectedRanges(line)
   const allow = options.allow ? new Set([...ALLOW, ...[...options.allow].map((w) => w.toLowerCase())]) : ALLOW
@@ -190,15 +235,16 @@ function correctLine(line: string, options: AutocorrectOptions): string {
       continue
     }
     if (allow.has(lower)) continue
-    // Leave capitalized words (names, projects) alone unless they matched a
-    // known typo above.
-    if (/[A-Z]/.test(word)) continue
+    // Capitalized words are usually names, so only correct them at the start
+    // of a sentence, and only when the fix keeps the first letter.
+    const capitalized = /[A-Z]/.test(word)
+    if (capitalized && !(start === 0 || /[.!?:;]\s*$/.test(line.slice(0, start)))) continue
     if (word.length < 3) continue
 
-    const suggestion = suggestions.get(start)?.[0]
+    const suggestion = bestSuggestion(word, suggestions.get(start) ?? [])
     if (!suggestion) continue
-    if (!/^[A-Za-z']+$/.test(suggestion)) continue
     if (suggestion.toLowerCase() === lower) continue
+    if (capitalized && suggestion[0].toLowerCase() !== word[0].toLowerCase()) continue
     edits.push({ start, end, text: matchCase(word, suggestion) })
   }
 
