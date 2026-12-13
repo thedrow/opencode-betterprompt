@@ -1,0 +1,31 @@
+name: Dependency advisories
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+# devenv shell runs mise install; github: tools hit the GitHub API.
+env:
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+
+jobs:
+  advisories:
+    name: Dependency advisories (osv-scanner)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - uses: cachix/cachix-action@v16
+        with:
+          name: devenv
+      - name: Install devenv
+        run: |
+          # Pin CLI to the locked modules rev (matches devenv.yaml require_version).
+          rev="$(jq -r '.nodes.devenv.locked.rev' devenv.lock)"
+          nix profile add "github:cachix/devenv/${rev}"
+      - name: Scan lockfiles for known advisories
+        run: devenv shell -- scan-advisories

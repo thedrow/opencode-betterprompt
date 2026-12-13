@@ -23,7 +23,7 @@
   presets.starter.baseline.enable = true;
 
   # The server-side spell checker used by the plugin and its headless test.
-  packages = [ pkgs.aspell ];
+  packages = [ (pkgs.aspellWithDicts (dicts: [ dicts.en ])) ];
 
   # Project policy (all shipped by the loader above):
   # linters.nixfmt.enable = true;
