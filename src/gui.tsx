@@ -531,6 +531,15 @@ export default Plugin.define({
       { message: string; attempt: number; until: number } | undefined;
     /** Timestamp of the last effort key handled by the DOM listener. */
     let effortHandledAt = 0;
+    /** Timestamp of the last Ctrl+Space chord handled by the DOM listener. */
+    let modeHandledAt = 0;
+    /**
+     * The mode the modifiers of the last Ctrl+Space chord asked for. The host
+     * routes a chord to whichever command its matcher picks, which has not
+     * always been the one the modifiers name, so a command that runs right
+     * after a chord uses the chord's mode instead of its own.
+     */
+    let chordMode: { mode: CompletionMode; at: number } | undefined;
 
     let sequence = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1088,8 +1097,43 @@ export default Plugin.define({
       });
     }
 
+    /**
+     * The space bar, whatever the active layout reports. `code` is the
+     * physical key and survives a non-Latin layout; `key` is the character,
+     * which an AltGr-style chord (Ctrl+Alt on X11 and Wayland) can turn into a
+     * no-break space. Either one identifies the chord.
+     */
+    function isSpaceKey(event: KeyboardEvent): boolean {
+      if (event.code === "Space") return true;
+      const key = event.key;
+      if (key === " " || key === "Spacebar") return true;
+      // U+00A0, the no-break space an AltGr-style chord can produce.
+      return key.length === 1 && key.codePointAt(0) === 0xa0;
+    }
+
+    /** The mode a Ctrl+Space chord's modifiers ask for. */
+    function modeOf(event: KeyboardEvent): CompletionMode {
+      if (event.altKey) return "prompt";
+      if (event.shiftKey) return "paragraph";
+      return "word";
+    }
+
+    /**
+     * Run a mode command from the host. The DOM listener serves the chord
+     * first and marks it handled, so this only runs from the palette or when
+     * the host wins the key, and then the chord's modifiers choose the mode.
+     */
+    function requestFromCommand(fallback: CompletionMode) {
+      const chord = chordMode;
+      chordMode = undefined;
+      if (Date.now() - modeHandledAt < 250) return;
+      const mode = chord && Date.now() - chord.at < 250 ? chord.mode : fallback;
+      void request(mode);
+    }
+
     function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229)
+        return;
       const key = event.key;
       // The host owns Alt+., so the effort chord also accepts the shifted
       // variants (Alt+Shift+. / Alt+Shift+,) which arrive as > and <.
@@ -1109,24 +1153,19 @@ export default Plugin.define({
         return;
       }
       if (event.ctrlKey || event.metaKey || event.altKey) {
-        // Handle the mode shortcuts here as well: the host binding matcher
-        // can ignore extra modifiers, which made Ctrl+Shift+Space and
-        // Ctrl+Alt+Space fall through to the word command.
-        if (
-          event.ctrlKey &&
-          !event.metaKey &&
-          (key === " " || key === "Spacebar")
-        ) {
+        // Serve the mode chords here: this listener is on `window`, so it runs
+        // before the host's keymap, whose root is `document.documentElement`.
+        // The chord is recorded either way, so a host command that still fires
+        // can tell Ctrl+Shift+Space from Ctrl+Space.
+        if (event.ctrlKey && !event.metaKey && isSpaceKey(event)) {
+          const mode = modeOf(event);
+          chordMode = { mode, at: Date.now() };
           const target = composer();
           if (!target || !composerIsActive(target)) return;
-          const mode = event.altKey
-            ? "prompt"
-            : event.shiftKey
-              ? "paragraph"
-              : "word";
           event.preventDefault();
           event.stopPropagation();
           if (event.repeat) return;
+          modeHandledAt = Date.now();
           void request(mode);
         }
         return;
@@ -1136,9 +1175,16 @@ export default Plugin.define({
       applyCorrection(key, event);
     }
 
-    if (typeof document !== "undefined") {
-      document.addEventListener("keydown", onKeyDown, true);
-    }
+    // `window` is the first node of the capture phase, so this runs before the
+    // host's keymap listener on `document.documentElement` and before the
+    // composer's own handlers.
+    const keyTarget: EventTarget | undefined =
+      typeof window !== "undefined"
+        ? window
+        : typeof document !== "undefined"
+          ? document
+          : undefined;
+    keyTarget?.addEventListener("keydown", onKeyDown as EventListener, true);
 
     const command = (item: () => CommandItem) => ctx.add(Command, item);
 
@@ -1148,7 +1194,7 @@ export default Plugin.define({
       section: "prompt",
       bind: "ctrl+space",
       editable: true,
-      run: () => void request("word"),
+      run: () => requestFromCommand("word"),
     }));
 
     command(() => ({
@@ -1157,7 +1203,7 @@ export default Plugin.define({
       section: "prompt",
       bind: "ctrl+shift+space",
       editable: true,
-      run: () => void request("paragraph"),
+      run: () => requestFromCommand("paragraph"),
     }));
 
     command(() => ({
@@ -1167,7 +1213,7 @@ export default Plugin.define({
       section: "prompt",
       bind: "ctrl+alt+space",
       editable: true,
-      run: () => void request("prompt"),
+      run: () => requestFromCommand("prompt"),
     }));
 
     command(() => ({
@@ -1243,7 +1289,9 @@ export default Plugin.define({
       id: "decrease-effort",
       title: "Decrease completion effort",
       section: "prompt",
-      bind: "alt+shift+,",
+      // No `bind`: the host splits a bind on "," to read a list, so a comma
+      // key parses to an empty key name and the host logs a binding error for
+      // every re-registration. The DOM listener serves Alt+Shift+, instead.
       editable: true,
       run: () => {
         if (Date.now() - effortHandledAt < 250) return;
@@ -2165,8 +2213,11 @@ export default Plugin.define({
     });
 
     return () => {
-      if (typeof document !== "undefined")
-        document.removeEventListener("keydown", onKeyDown, true);
+      keyTarget?.removeEventListener(
+        "keydown",
+        onKeyDown as EventListener,
+        true,
+      );
     };
   },
 });

@@ -30,6 +30,7 @@ type Behavior = {
   setText: Mock & ((value: string) => void);
   text: () => string;
   press: (key: string, init?: KeyboardEventInit) => KeyboardEvent;
+  setFocused: (focused: boolean) => void;
   complete: Mock;
   correct: Mock;
   ollama: Mock;
@@ -125,9 +126,10 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
   const pullStatus = vi.fn(async () => ({ state: "idle" }));
 
   const added: Added[] = [];
+  const [focused, setFocused] = createSignal(true);
   const composer = {
     text,
-    focused: () => true,
+    focused,
     setText,
     focus: vi.fn(),
     model: () => ({
@@ -219,6 +221,7 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
     setText,
     text,
     press,
+    setFocused,
     complete,
     correct,
     ollama,
@@ -829,6 +832,113 @@ describe("BetterPrompt features", () => {
     });
   });
 
+  describe("mode chords", () => {
+    const chord = async (init: KeyboardEventInit) => {
+      const event = behavior!.press(" ", init);
+      await flush();
+      return event;
+    };
+    const mode = () => behavior!.complete.mock.calls[0]?.[0]?.mode;
+
+    it("completes a word on ctrl+space", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      const event = await chord({ ctrlKey: true });
+
+      expect(mode()).toBe("word");
+      expect(event.defaultPrevented).toBe(true);
+    });
+
+    it("completes a paragraph on ctrl+shift+space", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      const event = await chord({ ctrlKey: true, shiftKey: true });
+
+      expect(mode()).toBe("paragraph");
+      expect(event.defaultPrevented).toBe(true);
+    });
+
+    it("completes the prompt on ctrl+alt+space", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      const event = await chord({ ctrlKey: true, altKey: true });
+
+      expect(mode()).toBe("prompt");
+      expect(event.defaultPrevented).toBe(true);
+    });
+
+    it("reads the physical key when the layout composes a no-break space", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      // Ctrl+Alt acts as AltGr on X11 and Wayland, so some layouts deliver
+      // U+00A0 instead of a plain space.
+      const event = behavior.press(String.fromCodePoint(0xa0), {
+        ctrlKey: true,
+        altKey: true,
+        code: "Space",
+      });
+      await flush();
+
+      expect(mode()).toBe("prompt");
+      expect(event.defaultPrevented).toBe(true);
+    });
+
+    it("serves a chord once, not again through the host command", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      await chord({ ctrlKey: true, shiftKey: true });
+      behavior.run("complete-word");
+      await flush();
+
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+      expect(mode()).toBe("paragraph");
+    });
+
+    it("keeps the chord's mode when the host routes it to another command", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+      // The composer is not active, so the listener records the chord and
+      // leaves the key to the host, whose matcher has routed every Ctrl+Space
+      // chord to the word command.
+      behavior.setFocused(false);
+
+      await chord({ ctrlKey: true, altKey: true });
+      expect(behavior.complete).not.toHaveBeenCalled();
+
+      behavior.run("complete-word");
+      await flush();
+
+      expect(mode()).toBe("prompt");
+    });
+
+    it("falls back to the command's own mode without a recent chord", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+      behavior.setFocused(false);
+
+      await chord({ ctrlKey: true, shiftKey: true });
+      await advance(250);
+      behavior.run("complete-word");
+      await flush();
+
+      expect(mode()).toBe("word");
+    });
+
+    it("ignores a repeated chord", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      await chord({ ctrlKey: true, shiftKey: true, repeat: true });
+
+      expect(behavior.complete).not.toHaveBeenCalled();
+    });
+  });
+
   describe("effort and terse", () => {
     it("alt+. raises the effort from the document listener", () => {
       behavior = createBehavior();
@@ -971,7 +1081,9 @@ describe("BetterPrompt features", () => {
         "dismiss-suggestion": "escape",
         "regenerate-suggestion": "ctrl+.",
         "increase-effort": "alt+shift+.",
-        "decrease-effort": "alt+shift+,",
+        // A comma cannot be expressed: the host reads a bind as a
+        // comma-separated list, so the DOM listener serves Alt+Shift+, alone.
+        "decrease-effort": undefined,
         settings: undefined,
         "toggle-terse": "alt+t",
         "toggle-continuous": "alt+c",
