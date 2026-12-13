@@ -138,7 +138,7 @@ export default Plugin.define({
         ) {
           return { suggestions: [] };
         }
-        const count = typeof request.count === "number" ? request.count : 3;
+        const count = typeof request.count === "number" ? request.count : 2;
         const prompt = buildCompletionPrompt({
           mode: request.mode,
           text: request.text,

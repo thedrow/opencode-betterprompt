@@ -405,7 +405,7 @@ describe("WriteAssist features", () => {
       await flush();
 
       const input = behavior.complete.mock.calls[0][0];
-      expect(input).toMatchObject({ mode: "word", count: 1, terse: false });
+      expect(input).toMatchObject({ mode: "word", count: 2, terse: false });
       expect(keys(input.models)).toEqual(["subq/subq-savant-1.4"]);
       expect(textOf(behavior.container, ".writeassist-badge")).toContain(
         "Word · low",
@@ -1085,6 +1085,8 @@ describe("WriteAssist features", () => {
         "models",
         "download",
         "effort",
+        "count",
+        "hotkeys",
         "vale",
         "vale-config",
         "vale-style",

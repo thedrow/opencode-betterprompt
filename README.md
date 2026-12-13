@@ -69,7 +69,7 @@ correction are built into the plugin and are always active in the composer.
         "autoWord": true,
         "autoWordDelay": 900,
         "refreshDelay": 700,
-        "count": 3,
+        "count": 2,
         "quickModel": "provider/cheap-model",
         "smartModel": "provider/strong-model",
         "localModels": ["ollama/qwen2.5:0.5b"],
@@ -83,7 +83,7 @@ correction are built into the plugin and are always active in the composer.
         "valeStyle": "Microsoft",
         "effort": "medium",
         "effortLevels": [
-          { "name": "low", "model": "quick", "count": 1 },
+          { "name": "low", "model": "quick", "count": 2 },
           { "name": "medium", "model": "quick", "count": 3 },
           { "name": "high", "model": "smart", "variant": "high", "count": 5, "paid": true }
         ]
@@ -108,7 +108,8 @@ correction are built into the plugin and are always active in the composer.
   (default `900`).
 - `refreshDelay` - milliseconds to wait before refining open suggestions after
   you edit (default `700`).
-- `count` - how many alternatives to request (default 3, or 2 for paragraphs).
+- `count` - how many alternatives to request (default 2). Each effort level can
+  set its own `count`.
 - `quickModel` - model for word and paragraph completion, as
   `provider/model`. Defaults to the model selected in the composer.
 - `smartModel` - model for full-prompt completion. Defaults to the model
@@ -144,7 +145,7 @@ correction are built into the plugin and are always active in the composer.
   `name`, an optional `model` (`quick`, `smart`, or `provider/model`), an
   optional model `variant`, an optional suggestion `count`, and an optional
   `paid` flag that tries external models before local ones. The defaults are
-  low (1 suggestion), medium (3) and high (5, on the smart model, paid). The
+  low (2 suggestions), medium (3) and high (5, on the smart model, paid). The
   active level and whether it is paid or local-first show in the pill above
   the composer, which opens this settings page.
 

@@ -70,7 +70,7 @@ const VALE_STYLE_OPTIONS: { value: string; label: string }[] = [
 ];
 
 const DEFAULT_EFFORT: EffortLevel[] = [
-  { name: "low", model: "quick", count: 1 },
+  { name: "low", model: "quick", count: 2 },
   { name: "medium", model: "quick", count: 3 },
   { name: "high", model: "smart", count: 5, paid: true },
 ];
@@ -322,6 +322,12 @@ export default Plugin.define({
     const rawEffort = option("effort");
     const rawValeConfig = option("valeConfig");
     const rawValeStyle = option("valeStyle");
+    const initialCount = Number(option("count"));
+    const [countOverride, setCountOverride] = createSignal<number | undefined>(
+      Number.isFinite(initialCount) && initialCount > 0
+        ? Math.min(6, Math.trunc(initialCount))
+        : undefined,
+    );
     const [valeEnabled, setValeEnabled] = createSignal(
       option("vale") !== false,
     );
@@ -411,13 +417,12 @@ export default Plugin.define({
         : undefined;
     }
 
-    function countFor(mode: CompletionMode): number {
-      const configured = Number(option("count"));
-      if (Number.isFinite(configured) && configured > 0)
-        return Math.min(6, Math.trunc(configured));
+    function countFor(): number {
+      const configured = countOverride();
+      if (configured !== undefined) return configured;
       const effortCount = effort().count;
       if (typeof effortCount === "number") return effortCount;
-      return mode === "paragraph" ? 2 : 3;
+      return 2;
     }
 
     /** The model the current effort level asks for, before fallbacks. */
@@ -556,7 +561,7 @@ export default Plugin.define({
         );
         return;
       }
-      const count = auto ? 1 : countFor(mode);
+      const count = auto ? 1 : countFor();
       const id = ++sequence;
       const startedAt = Date.now();
       setPanel({
@@ -1170,6 +1175,15 @@ export default Plugin.define({
               <span class="writeassist-grow" />
               <span class="writeassist-keys writeassist-muted">
                 <span>
+                  <kbd>Ctrl+Space</kbd> word
+                </span>
+                <span>
+                  <kbd>Ctrl+Shift+Space</kbd> paragraph
+                </span>
+                <span>
+                  <kbd>Ctrl+Alt+Space</kbd> prompt
+                </span>
+                <span>
                   <kbd>Tab</kbd>
                   <kbd>Shift+Tab</kbd> next
                 </span>
@@ -1182,6 +1196,9 @@ export default Plugin.define({
                 <span>
                   <kbd>Alt+.</kbd>
                   <kbd>Alt+,</kbd> effort
+                </span>
+                <span>
+                  <kbd>Alt+T</kbd> terse
                 </span>
                 <span>
                   <kbd>Esc</kbd> close
@@ -1477,6 +1494,60 @@ export default Plugin.define({
                 </div>
               </div>
             </ui.SettingsRow>
+            <ui.SettingsRow
+              id="count"
+              title="Suggestions per request"
+              description="How many completion versions to request (1-6). The default is two. Set count in opencode.json to persist; each effort level can override it."
+            >
+              <ui.TextInput
+                label="Suggestions"
+                placeholder="2"
+                value={countOverride()?.toString() ?? ""}
+                onInput={(value) => {
+                  const count = Number(value);
+                  setCountOverride(
+                    Number.isFinite(count) && count > 0
+                      ? Math.min(6, Math.trunc(count))
+                      : undefined,
+                  );
+                }}
+              />
+            </ui.SettingsRow>
+          </ui.SettingsSection>
+          <ui.SettingsSection title="Hotkeys">
+            <ui.SettingsRow
+              id="hotkeys"
+              title="Keyboard shortcuts"
+              description="Every WriteAssist binding."
+            >
+              <div class="writeassist-settings-list">
+                <div>
+                  <kbd>Ctrl+Space</kbd> complete word
+                </div>
+                <div>
+                  <kbd>Ctrl+Shift+Space</kbd> complete paragraph
+                </div>
+                <div>
+                  <kbd>Ctrl+Alt+Space</kbd> complete prompt
+                </div>
+                <div>
+                  <kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> next / previous
+                  suggestion
+                </div>
+                <div>
+                  <kbd>Enter</kbd> accept · <kbd>Esc</kbd> dismiss
+                </div>
+                <div>
+                  <kbd>Ctrl+.</kbd> regenerate
+                </div>
+                <div>
+                  <kbd>Alt+.</kbd> / <kbd>Alt+,</kbd> effort up / down
+                </div>
+                <div>
+                  <kbd>Alt+T</kbd> terse mode
+                </div>
+              </div>
+            </ui.SettingsRow>
           </ui.SettingsSection>
           <ui.SettingsSection title="Prose">
             <ui.SettingsRow
@@ -1537,6 +1608,16 @@ export default Plugin.define({
           keywords: "ollama free tiny",
         },
         { id: "effort", title: "Effort levels", keywords: "effort hotkey" },
+        {
+          id: "count",
+          title: "Suggestions per request",
+          keywords: "count versions variants suggestions",
+        },
+        {
+          id: "hotkeys",
+          title: "Keyboard shortcuts",
+          keywords: "hotkeys keys bindings shortcuts",
+        },
         {
           id: "vale",
           title: "Vale style check",

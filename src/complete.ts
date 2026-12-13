@@ -62,7 +62,7 @@ const MODE_TASK: Record<CompletionMode, string> = {
 };
 
 function clampCount(count: number | undefined): number {
-  if (!Number.isFinite(count)) return 3;
+  if (!Number.isFinite(count)) return 2;
   return Math.max(1, Math.min(6, Math.trunc(count as number)));
 }
 
@@ -145,7 +145,7 @@ function cleanSuggestion(value: string): string {
  */
 export function parseSuggestions(
   raw: string,
-  count = 3,
+  count = 2,
   current?: string,
 ): string[] {
   const cleaned = stripFence(raw);
