@@ -23,7 +23,19 @@ type CommandItem = {
   run: () => void;
 };
 
-type Pill = { label: string; title: string; icon: string };
+type Pill = {
+  label: string;
+  title: string;
+  icon: string;
+  tone?: string;
+  rows?: Array<{
+    id: string;
+    label: string;
+    detail?: string;
+    tone?: string;
+    run?(): void;
+  }>;
+};
 
 type Mock = ReturnType<typeof vi.fn>;
 
@@ -1729,6 +1741,28 @@ describe("BetterPrompt features", () => {
       behavior.run("toggle-terse");
       expect(behavior.pill().label).toBe("low · terse");
       expect(behavior.pill().title).toContain("terse output");
+    });
+
+    it("marks the pill and paid effort rows when a paid level is active", () => {
+      behavior = createBehavior();
+      behavior.run("increase-effort");
+      behavior.run("increase-effort");
+
+      const view = behavior.pill();
+      // The host draws the capsule, so paid mode is shown by the icon tone,
+      // the label and the row details instead of a border.
+      expect(view.label).toContain("paid");
+      expect(view.tone).toBe("warning");
+      const high = view.rows?.find((row) => row.label === "high");
+      expect(high?.tone).toBe("warning");
+      expect(high?.detail).toContain("paid");
+
+      behavior.run("decrease-effort");
+      behavior.run("decrease-effort");
+      expect(behavior.pill().tone).toBeUndefined();
+      expect(
+        behavior.pill().rows?.find((row) => row.label === "low")?.tone,
+      ).toBe("success");
     });
 
     it("sends terse mode to the completion request", async () => {

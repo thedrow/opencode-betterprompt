@@ -593,7 +593,47 @@ export default Plugin.define({
 
     type Notice = { text: string; settings?: boolean };
     const [panel, setPanel] = createSignal<PanelState>(INITIAL);
-    const [effortIndex, setEffortIndex] = createSignal(initialEffort);
+
+    // Effort is per chat: the host keeps one screen mounted while the route
+    // moves between sessions, so the level is keyed by the routed session key
+    // instead of being one global signal. A session that has never been seen
+    // starts at the configured default.
+    type SessionEffort = { index: number; touched: boolean };
+    const defaultEffortIndex = (): number => {
+      // Continuous mode reasons more by default, unless effort was set.
+      if (rawEffort === undefined && continuous()) {
+        const byName = effortLevels.findIndex(
+          (level) => level.name === continuousEffortName,
+        );
+        if (byName >= 0) return byName;
+      }
+      return initialEffort;
+    };
+    const [sessionEfforts, setSessionEfforts] = createSignal<
+      ReadonlyMap<string, SessionEffort>
+    >(new Map());
+    const effortKey = (): string => ctx.sessions.current()?.key ?? "";
+    function effortStateFor(key = effortKey()): SessionEffort {
+      return (
+        sessionEfforts().get(key) ?? {
+          index: defaultEffortIndex(),
+          touched: false,
+        }
+      );
+    }
+    function updateEffort(key: string, patch: Partial<SessionEffort>) {
+      const next = new Map(sessionEfforts());
+      next.set(key, { ...effortStateFor(key), ...patch });
+      setSessionEfforts(next);
+    }
+    const effortIndex = (key = effortKey()): number =>
+      effortStateFor(key).index;
+    const setEffortIndex = (index: number, key = effortKey()): void =>
+      updateEffort(key, { index });
+    const effortTouched = (): boolean => effortStateFor().touched;
+    const setEffortTouched = (touched: boolean): void =>
+      updateEffort(effortKey(), { touched });
+
     const [terse, setTerse] = createSignal(terseOption);
     const [continuous, setContinuous] = createSignal(continuousOption);
     // Paid models for the combine request only; the session effort stays put.
@@ -650,8 +690,6 @@ export default Plugin.define({
     let suppressText: string | undefined;
     /** The in-flight completion, aborted when a newer request starts. */
     let inFlight: AbortController | undefined;
-    /** The user changed the effort level by hand. */
-    let effortTouched = false;
     /** The user dismissed the panel; continuous mode stays quiet until reopened. */
     let dismissed = false;
     /** The suggestion list, measured to count how many cards fit on a page. */
@@ -1443,7 +1481,7 @@ export default Plugin.define({
     }
 
     function changeEffort(delta: number) {
-      effortTouched = true;
+      setEffortTouched(true);
       const next = Math.max(
         0,
         Math.min(effortLevels.length - 1, effortIndex() + delta),
@@ -1481,7 +1519,7 @@ export default Plugin.define({
         clearTimeout(timer);
         timer = undefined;
       }
-      if (continuous() && !effortTouched) {
+      if (continuous() && !effortTouched()) {
         const index = effortLevels.findIndex(
           (level) => level.name === continuousEffortName,
         );
@@ -2717,7 +2755,7 @@ export default Plugin.define({
                       (level) => level.name === value,
                     );
                     if (index >= 0) {
-                      effortTouched = true;
+                      setEffortTouched(true);
                       setEffortIndex(index);
                       clearCache();
                     }
@@ -2933,8 +2971,12 @@ export default Plugin.define({
     // Keep the active effort and paid/local ordering visible above the composer.
     ctx.add(ComposerPill, {
       id: "mode",
-      show: () => {
-        const level = effort();
+      show: (input) => {
+        // The pill sits above one session's composer: show and set that
+        // session's effort, not the routed one's.
+        const key = input?.session?.key ?? effortKey();
+        const index = effortIndex(key);
+        const level = effortLevels[index] ?? effortLevels[0];
         const hasLocal = localModels.length > 0;
         const icon: "bolt" | "cube" = level.paid ? "bolt" : "cube";
         // Only claim "local" when a local model is actually configured.
@@ -2954,23 +2996,40 @@ export default Plugin.define({
         const title = `BetterPrompt ${level.name}: ${order}${terse() ? ", terse output" : ""}. Prompt completion always uses paid models first`;
         return {
           icon,
+          // The host owns the capsule and draws no border we can style, so a
+          // paid level is marked by the icon tone, the label and the rows.
+          tone: level.paid ? ("warning" as const) : undefined,
           // The host truncates the capsule, so the full reason stays in title.
           label: reason && text ? `${label} · ${reason}` : label,
           title: reason ? `${title}. ${reason}` : `${title}.`,
           // The pill doubles as the effort picker: one row per level.
-          rows: effortLevels.map((option, index) => ({
-            id: `effort-${index}`,
-            label: option.name,
-            icon: option.paid ? ("bolt" as const) : ("cube" as const),
-            tone: index === effortIndex() ? ("success" as const) : undefined,
-            detail:
-              index === effortIndex()
-                ? "active"
+          rows: effortLevels.map((option, row) => {
+            const active = row === index;
+            return {
+              id: `effort-${row}`,
+              label: option.name,
+              icon: option.paid ? ("bolt" as const) : ("cube" as const),
+              // Paid rows warn even when active: the capsule cannot show a
+              // border, so the icon color is the only paid indicator left.
+              tone: option.paid
+                ? ("warning" as const)
+                : active
+                  ? ("success" as const)
+                  : undefined,
+              detail: active
+                ? option.paid
+                  ? "active · paid"
+                  : "active"
                 : option.paid
                   ? "paid"
                   : option.model,
-            run: () => selectEffort(index),
-          })),
+              run: () => {
+                if (row === index) return;
+                setEffortIndex(row, key);
+                clearCache();
+              },
+            };
+          }),
         };
       },
     });

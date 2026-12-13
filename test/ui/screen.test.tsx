@@ -1,4 +1,4 @@
-import { Command, Slot } from "@opencode/plugin/gui";
+import { Command, ComposerPill, Slot } from "@opencode/plugin/gui";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,8 +20,13 @@ type Behavior = {
   container: HTMLElement;
   complete: ReturnType<typeof vi.fn>;
   setText: (value: string) => void;
-  switchChat: () => void;
+  switchChat: (key?: string) => void;
   run: (id: string) => void;
+  pill: () => {
+    label: string;
+    tone?: string;
+    rows?: Array<{ label: string; detail?: string; tone?: string }>;
+  };
   dispose: () => void;
 };
 
@@ -44,7 +49,8 @@ function chat(key: string): Chat {
 }
 
 function createBehavior(options: Record<string, unknown> = {}): Behavior {
-  let current = chat("chat-a");
+  const chats = new Map<string, Chat>([["chat-a", chat("chat-a")]]);
+  let current = chats.get("chat-a") as Chat;
   // The host keeps one screen mounted while the route moves between chats:
   // only the routed session key is reactive, the composer follows the route.
   const [route, setRoute] = createSignal(current.key);
@@ -104,15 +110,31 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
     (entry.props as () => { run: () => void })().run();
   };
 
+  const pill = () => {
+    const entry = added.find((item) => item.component === ComposerPill);
+    if (!entry) throw new Error("the plugin did not register the effort pill");
+    return (
+      entry.props as {
+        show: (input: { session: { key: string } }) => {
+          label: string;
+          tone?: string;
+          rows?: Array<{ label: string; detail?: string; tone?: string }>;
+        };
+      }
+    ).show({ session: { key: route() } });
+  };
+
   return {
     container,
     complete,
     setText: (value: string) => current.composer.setText(value),
-    switchChat: () => {
-      current = chat("chat-b");
+    switchChat: (key = "chat-b") => {
+      if (!chats.has(key)) chats.set(key, chat(key));
+      current = chats.get(key) as Chat;
       setRoute(current.key);
     },
     run,
+    pill,
     dispose,
   };
 }
@@ -183,5 +205,35 @@ describe("BetterPrompt chat switching", () => {
     behavior.setText("Hello world again");
     await advance(900);
     expect(signals).toHaveLength(2);
+  });
+
+  it("keeps a separate effort level per chat", () => {
+    behavior = createBehavior();
+    expect(behavior.pill().label).toBe("low");
+
+    behavior.run("increase-effort");
+    expect(behavior.pill().label).toBe("medium");
+
+    // A chat that has never been seen starts at the default.
+    behavior.switchChat();
+    expect(behavior.pill().label).toBe("low");
+    behavior.run("increase-effort");
+    behavior.run("increase-effort");
+    expect(behavior.pill().label).toBe("high · paid");
+
+    // Going back shows the first chat's own level.
+    behavior.switchChat("chat-a");
+    expect(behavior.pill().label).toBe("medium");
+  });
+
+  it("starts a new chat at the configured default effort", () => {
+    behavior = createBehavior({ effort: "medium" });
+    expect(behavior.pill().label).toBe("medium");
+
+    behavior.run("increase-effort");
+    expect(behavior.pill().label).toBe("high · paid");
+
+    behavior.switchChat();
+    expect(behavior.pill().label).toBe("medium");
   });
 });
