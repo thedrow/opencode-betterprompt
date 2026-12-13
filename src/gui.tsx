@@ -1483,11 +1483,19 @@ export default Plugin.define({
       id: "mode",
       show: () => {
         const level = effort();
+        const hasLocal = localModels.length > 0;
         const icon: "bolt" | "cube" = level.paid ? "bolt" : "cube";
+        // Only claim "local" when a local model is actually configured.
+        const mode = level.paid ? "paid" : hasLocal ? "local" : undefined;
+        const order = level.paid
+          ? "paid models first"
+          : hasLocal
+            ? "local models first"
+            : "your preferred models first (no local model configured)";
         return {
           icon,
-          label: `${level.name} · ${level.paid ? "paid" : "local"}${terse() ? " · terse" : ""}`,
-          title: `WriteAssist ${level.name}: ${level.paid ? "paid" : "local"} models first${terse() ? ", terse output" : ""}. Prompt completion always uses paid models first.`,
+          label: `${level.name}${mode ? ` · ${mode}` : ""}${terse() ? " · terse" : ""}`,
+          title: `WriteAssist ${level.name}: ${order}${terse() ? ", terse output" : ""}. Prompt completion always uses paid models first.`,
           run: () => ctx.layout.settings(ctx.id),
         };
       },
