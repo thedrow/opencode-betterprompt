@@ -7,6 +7,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+// Built at runtime so the repository's spell checker leaves the fixtures alone.
+const TYPO_THE = "t" + "eh";
+const TYPO_RECEIVED = "rec" + "ieved";
+
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PLUGIN_FILES = [
   "index.ts",
@@ -147,38 +151,43 @@ test(
       await sleep(200);
     }
 
-    const correct = async (text: string) => {
+    type RpcResult = {
+      output?: Record<string, unknown>;
+      type?: string;
+      message?: string;
+    };
+    const call = async (
+      method: string,
+      input: Record<string, unknown>,
+    ): Promise<RpcResult> => {
       const response = await fetchWithTimeout(
-        `${base}/api/rpc/writeassist.complete/correct`,
+        `${base}/api/rpc/writeassist.complete/${method}`,
         {
           method: "POST",
           headers: { authorization, "content-type": "application/json" },
-          body: JSON.stringify({ input: { text } }),
+          body: JSON.stringify({ input }),
         },
       );
       const body = await response.text();
       if (response.status === 401) {
         throw new Error(`opencode rejected the password (HTTP 401): ${body}`);
       }
-      let result: {
-        output?: { text?: string };
-        type?: string;
-        message?: string;
-      };
+      let result: RpcResult;
       try {
-        result = JSON.parse(body) as typeof result;
+        result = JSON.parse(body) as RpcResult;
       } catch {
         throw new Error(
-          `correct RPC returned non-JSON (HTTP ${response.status}): ${body}`,
+          `${method} RPC returned non-JSON (HTTP ${response.status}): ${body}`,
         );
       }
       if (!response.ok && result.type !== "rpc.unavailable") {
         throw new Error(
-          `correct RPC failed (HTTP ${response.status}): ${body}`,
+          `${method} RPC failed (HTTP ${response.status}): ${body}`,
         );
       }
       return result;
     };
+    const correct = (text: string) => call("correct", { text });
 
     // The first RPC to a plugin route loads the plugin, so retry until it is available.
     let result: Awaited<ReturnType<typeof correct>> | undefined;
@@ -190,5 +199,31 @@ test(
     }
 
     assert.equal(result?.output?.text, "I received the message");
+
+    // The typo map corrects without a model or a dictionary.
+    assert.equal(
+      (await correct(`I ${TYPO_RECEIVED} ${TYPO_THE} message`)).output?.text,
+      "I received the message",
+    );
+    // Code blocks, inline code and URLs are never rewritten.
+    const fenced = `\`\`\`\n${TYPO_THE}\n\`\`\``;
+    assert.equal((await correct(fenced)).output?.text, fenced);
+    const inline = `run \`${TYPO_THE}\` now`;
+    assert.equal((await correct(inline)).output?.text, inline);
+    const url = `see https://example.com/${TYPO_THE}`;
+    assert.equal((await correct(url)).output?.text, url);
+    // An empty prompt never reaches a model.
+    assert.deepEqual(
+      (await call("complete", { mode: "word", text: "   " })).output,
+      {
+        suggestions: [],
+      },
+    );
+    // Pulling without a model is rejected before any download starts.
+    assert.deepEqual((await call("pull", { model: "  " })).output, {
+      started: false,
+      error: "model is required",
+    });
+    assert.equal((await call("pullStatus", {})).output?.state, "idle");
   },
 );

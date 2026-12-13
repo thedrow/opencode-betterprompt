@@ -1,0 +1,1322 @@
+import {
+  Command,
+  ComposerPill,
+  SettingsPage,
+  Slot,
+} from "@opencode/plugin/gui";
+import { createSignal } from "solid-js";
+import { render } from "solid-js/web";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import plugin from "../../src/gui.tsx";
+import { polishSuggestion, type Finding } from "../../src/proselint.ts";
+
+type Added = { component: unknown; props: unknown };
+
+type CommandItem = {
+  id: string;
+  bind?: string;
+  enabled?: boolean;
+  hidden?: boolean;
+  run: () => void;
+};
+
+type Pill = { label: string; title: string; icon: string };
+
+type Mock = ReturnType<typeof vi.fn>;
+
+type Behavior = {
+  container: HTMLElement;
+  added: Added[];
+  setText: Mock & ((value: string) => void);
+  text: () => string;
+  press: (key: string, init?: KeyboardEventInit) => KeyboardEvent;
+  complete: Mock;
+  correct: Mock;
+  ollama: Mock;
+  pull: Mock;
+  pullStatus: Mock;
+  settings: Mock;
+  openExternal: Mock;
+  command: (id: string) => CommandItem;
+  run: (id: string) => void;
+  pill: () => Pill;
+  renderSettings: () => HTMLElement;
+  dispose: () => void;
+};
+
+// Built at runtime so the repository's spell checker leaves the fixtures alone.
+const TYPO_THE = "t" + "eh";
+const TYPO_RECEIVE = "rec" + "ieve";
+
+type SettingsProps = Record<string, unknown>;
+
+/** Minimal stand-ins for the host's settings components. */
+function settingsUi() {
+  return {
+    SettingsLayout: (props: SettingsProps) => (
+      <div class="ui-layout">
+        <h1>{props.title as string}</h1>
+        <p>{props.description as string}</p>
+        {props.children as never}
+      </div>
+    ),
+    SettingsSection: (props: SettingsProps) => (
+      <section class="ui-section">
+        <h2>{props.title as string}</h2>
+        {props.children as never}
+      </section>
+    ),
+    SettingsRow: (props: SettingsProps) => (
+      <div class="ui-row" data-id={props.id as string}>
+        <div class="ui-row-title">{props.title as string}</div>
+        <div class="ui-row-description">{props.description as string}</div>
+        <div class="ui-row-control">{props.children as never}</div>
+      </div>
+    ),
+    Switch: (props: SettingsProps) => (
+      <input
+        type="checkbox"
+        checked={props.checked as boolean}
+        onChange={(event) =>
+          (props.onChange as (checked: boolean) => void)(
+            event.currentTarget.checked,
+          )
+        }
+      />
+    ),
+    TextInput: (props: SettingsProps) => (
+      <input
+        value={props.value as string}
+        placeholder={props.placeholder as string}
+        onInput={(event) =>
+          (props.onInput as (value: string) => void)(event.currentTarget.value)
+        }
+      />
+    ),
+    Select: (props: SettingsProps) => (
+      <select
+        value={props.value as string}
+        onChange={(event) =>
+          (props.onChange as (value: string) => void)(event.currentTarget.value)
+        }
+      >
+        {(props.options as Array<{ value: string; label: string }>).map(
+          (option) => (
+            <option value={option.value}>{option.label}</option>
+          ),
+        )}
+      </select>
+    ),
+  };
+}
+
+function createBehavior(options: Record<string, unknown> = {}): Behavior {
+  const [text, setTextSignal] = createSignal("");
+  const setText = vi.fn((value: string) => setTextSignal(value));
+  const settings = vi.fn();
+  const openExternal = vi.fn();
+  const complete = vi.fn(async () => ({
+    suggestions: ["We fixed the login bug by retrying the request."],
+    model: { providerID: "subq", modelID: "savant" },
+  }));
+  const correct = vi.fn(async () => undefined);
+  const ollama = vi.fn(async () => ({ available: false, models: [] }));
+  const pull = vi.fn(async () => ({ started: true }));
+  const pullStatus = vi.fn(async () => ({ state: "idle" }));
+
+  const added: Added[] = [];
+  const composer = {
+    text,
+    focused: () => true,
+    setText,
+    focus: vi.fn(),
+    model: () => ({
+      providerID: "subq",
+      modelID: "subq-savant-1.4",
+      variant: "max",
+    }),
+  };
+  const base: Record<string, unknown> = {
+    id: "writeassist",
+    options,
+    add: (component: unknown, props: unknown) =>
+      added.push({ component, props }),
+    screen: { current: () => ({ composer }) },
+    client: { rpc: () => ({ complete, correct, ollama, pull, pullStatus }) },
+    layout: { settings },
+    system: { openExternal },
+    ui: settingsUi(),
+  };
+  // Any other host API the setup touches becomes a harmless stub.
+  const ctx = new Proxy(base, {
+    get(target, prop) {
+      if (prop in target) return target[prop as string];
+      return () => undefined;
+    },
+  }) as unknown as Parameters<NonNullable<typeof plugin.setup>>[0];
+  const cleanup = plugin.setup?.(ctx) as unknown as (() => void) | undefined;
+
+  const slot = added.find((entry) => entry.component === Slot);
+  if (!slot) throw new Error("the plugin did not register a slot");
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const disposeRender = render(
+    () => (slot.props as { render: () => unknown }).render() as never,
+    container,
+  );
+
+  const extraDisposers: Array<() => void> = [];
+
+  const entryFor = (component: unknown) => {
+    const entry = added.find((item) => item.component === component);
+    if (!entry) throw new Error(`nothing registered for ${String(component)}`);
+    return entry;
+  };
+
+  const command = (id: string): CommandItem => {
+    const entry = added.find(
+      (item) =>
+        item.component === Command &&
+        (item.props as () => CommandItem)().id === id,
+    );
+    if (!entry) throw new Error(`command ${id} is not registered`);
+    return (entry.props as () => CommandItem)();
+  };
+
+  const press = (key: string, init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    document.dispatchEvent(event);
+    return event;
+  };
+
+  const pill = (): Pill =>
+    (
+      entryFor(ComposerPill).props as {
+        show: () => Pill;
+      }
+    ).show();
+
+  const renderSettings = (): HTMLElement => {
+    const page = entryFor(SettingsPage).props as {
+      render: (input: { target?: string }) => unknown;
+    };
+    const target = document.createElement("div");
+    document.body.appendChild(target);
+    extraDisposers.push(
+      render(() => page.render({}) as never, target) as () => void,
+    );
+    return target;
+  };
+
+  return {
+    container,
+    added,
+    setText,
+    text,
+    press,
+    complete,
+    correct,
+    ollama,
+    pull,
+    pullStatus,
+    settings,
+    openExternal,
+    command,
+    run: (id: string) => command(id).run(),
+    pill,
+    renderSettings,
+    dispose: () => {
+      disposeRender();
+      for (const dispose of extraDisposers) dispose();
+      cleanup?.();
+    },
+  };
+}
+
+const flush = async () => {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+};
+
+async function advance(ms: number) {
+  await vi.advanceTimersByTimeAsync(ms);
+  await flush();
+}
+
+function textOf(container: HTMLElement, selector: string): string {
+  return container.querySelector(selector)?.textContent ?? "";
+}
+
+function keys(
+  models: Array<{ providerID: string; modelID: string }>,
+): string[] {
+  return models.map((model) => `${model.providerID}/${model.modelID}`);
+}
+
+function button(container: HTMLElement, label: string | RegExp) {
+  return [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+    (element) =>
+      typeof label === "string"
+        ? element.textContent?.trim() === label
+        : label.test(element.textContent ?? ""),
+  );
+}
+
+describe("WriteAssist features", () => {
+  let behavior: Behavior | undefined;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    document.body.innerHTML = "";
+  });
+
+  afterEach(() => {
+    behavior?.dispose();
+    behavior = undefined;
+    vi.useRealTimers();
+    document.body.innerHTML = "";
+  });
+
+  describe("autocorrect through the document keydown listener", () => {
+    it("corrects a mapped typo when space is typed", () => {
+      behavior = createBehavior();
+      behavior.setText(TYPO_THE);
+
+      const event = behavior.press(" ");
+
+      expect(behavior.setText).toHaveBeenCalledWith("the ");
+      expect(event.defaultPrevented).toBe(true);
+    });
+
+    it("corrects on punctuation", () => {
+      behavior = createBehavior();
+      behavior.setText(TYPO_RECEIVE);
+
+      behavior.press(".");
+
+      expect(behavior.setText).toHaveBeenCalledWith("receive.");
+    });
+
+    it("does not correct when the caret is not at the end", () => {
+      behavior = createBehavior();
+      const editor = document.createElement("textarea");
+      editor.value = "the foo";
+      document.body.appendChild(editor);
+      editor.selectionStart = 3;
+      editor.selectionEnd = 3;
+      // happy-dom does not move focus on `focus()`, so the caret position is
+      // only visible to the plugin through `document.activeElement`.
+      Object.defineProperty(document, "activeElement", {
+        configurable: true,
+        get: () => editor,
+      });
+      behavior.setText("the foo");
+      behavior.setText.mockClear();
+
+      behavior.press(" ");
+      delete (document as unknown as Record<string, unknown>).activeElement;
+
+      expect(behavior.setText).not.toHaveBeenCalled();
+    });
+
+    it("leaves a protected URL alone", async () => {
+      behavior = createBehavior();
+      behavior.setText("see https://example.com/teh");
+      behavior.setText.mockClear();
+
+      behavior.press(" ");
+      await flush();
+
+      expect(behavior.setText).not.toHaveBeenCalled();
+    });
+
+    it("leaves text that already ends in whitespace alone", () => {
+      behavior = createBehavior();
+      behavior.setText("the ");
+      behavior.setText.mockClear();
+
+      behavior.press(" ");
+
+      expect(behavior.setText).not.toHaveBeenCalled();
+    });
+
+    it("applies a server correction when the typo map has no answer", async () => {
+      behavior = createBehavior();
+      behavior.correct.mockResolvedValue({ text: "zebra repaired" });
+      behavior.setText("zebra blorpt");
+
+      behavior.press(" ");
+      await flush();
+
+      expect(behavior.correct).toHaveBeenCalledWith({
+        text: "zebra blorpt",
+        lang: undefined,
+      });
+      expect(behavior.setText).toHaveBeenCalledWith("zebra repaired");
+    });
+
+    it("asks the server about a word only once", async () => {
+      behavior = createBehavior();
+      behavior.correct.mockResolvedValue({ text: "zebra repaired" });
+      behavior.setText("zebra blorpt");
+      behavior.press(" ");
+      await flush();
+
+      behavior.setText.mockClear();
+      behavior.setText("zebra blorpt");
+      behavior.setText.mockClear();
+      behavior.press(" ");
+      await flush();
+
+      expect(behavior.correct).toHaveBeenCalledTimes(1);
+      expect(behavior.setText).toHaveBeenCalledWith("zebra repaired");
+    });
+
+    it("drops a server correction when the text changed meanwhile", async () => {
+      behavior = createBehavior();
+      let resolveCorrect!: (value: { text: string } | undefined) => void;
+      behavior.correct.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveCorrect = resolve;
+          }),
+      );
+      behavior.setText("zebra blorpt");
+      behavior.press(" ");
+
+      behavior.setText("zebra other");
+      resolveCorrect({ text: "zebra repaired" });
+      await flush();
+
+      expect(behavior.setText).not.toHaveBeenCalledWith("zebra repaired");
+    });
+  });
+
+  describe("completions", () => {
+    it("shows a word completion's delta on the card and the full text in the preview", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-word");
+      await flush();
+
+      const input = behavior.complete.mock.calls[0][0];
+      expect(input).toMatchObject({ mode: "word", count: 1, terse: false });
+      expect(keys(input.models)).toEqual(["subq/subq-savant-1.4"]);
+      expect(textOf(behavior.container, ".writeassist-badge")).toContain(
+        "Word · low",
+      );
+      expect(textOf(behavior.container, ".writeassist-text")).toBe(
+        "by retrying the request.",
+      );
+      expect(textOf(behavior.container, ".writeassist-preview")).toBe(
+        "We fixed the login bug by retrying the request.",
+      );
+    });
+
+    it("shows paragraph completions as ghost text", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug by");
+
+      behavior.run("complete-paragraph");
+      await flush();
+
+      expect(behavior.complete.mock.calls[0][0]).toMatchObject({
+        mode: "paragraph",
+      });
+      expect(textOf(behavior.container, ".writeassist-badge")).toContain(
+        "Paragraph · low",
+      );
+      expect(textOf(behavior.container, ".writeassist-ghost")).toBe(
+        " retrying the request.",
+      );
+    });
+
+    it("requests prompt completions and previews the whole suggestion", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-prompt");
+      await flush();
+
+      expect(behavior.complete.mock.calls[0][0]).toMatchObject({
+        mode: "prompt",
+      });
+      expect(textOf(behavior.container, ".writeassist-badge")).toContain(
+        "Prompt · low",
+      );
+      expect(textOf(behavior.container, ".writeassist-ghost")).toBe(
+        " by retrying the request.",
+      );
+      expect(textOf(behavior.container, ".writeassist-preview")).toBe(
+        "We fixed the login bug by retrying the request.",
+      );
+    });
+
+    it("asks for as many suggestions as the effort level allows", async () => {
+      behavior = createBehavior();
+      behavior.run("increase-effort");
+      behavior.run("increase-effort");
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-word");
+      await flush();
+
+      expect(behavior.complete.mock.calls[0][0].count).toBe(5);
+    });
+
+    it("opens an automatic word suggestion after the delay", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      await advance(899);
+      expect(behavior.complete).not.toHaveBeenCalled();
+      await advance(1);
+
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+      expect(behavior.complete.mock.calls[0][0]).toMatchObject({
+        mode: "word",
+        count: 1,
+      });
+      expect(textOf(behavior.container, ".writeassist-badge")).toContain(
+        "Word · low · auto",
+      );
+    });
+
+    it("honours autoWord: false", async () => {
+      behavior = createBehavior({ autoWord: false });
+      behavior.setText("We fixed the login bug");
+
+      await advance(2_000);
+
+      expect(behavior.complete).not.toHaveBeenCalled();
+    });
+
+    it("clamps autoWordDelay to 250ms", async () => {
+      behavior = createBehavior({ autoWordDelay: 100 });
+      behavior.setText("We fixed the login bug");
+
+      await advance(249);
+      expect(behavior.complete).not.toHaveBeenCalled();
+      await advance(1);
+
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+    });
+
+    it("closes an automatic panel when a space ends the word", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+      await advance(900);
+      expect(
+        behavior.container.querySelector(".writeassist-panel"),
+      ).not.toBeNull();
+
+      behavior.setText("We fixed the login bug ");
+      await flush();
+
+      expect(behavior.container.querySelector(".writeassist-panel")).toBeNull();
+    });
+
+    it("refreshes an open panel when the text is edited", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+      await advance(900);
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+
+      behavior.setText("We fixed the login bug by retrying");
+      await advance(699);
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+      await advance(1);
+
+      expect(behavior.complete).toHaveBeenCalledTimes(2);
+    });
+
+    it("does nothing for an empty prompt", async () => {
+      behavior = createBehavior();
+
+      behavior.run("complete-word");
+      await flush();
+
+      expect(behavior.complete).not.toHaveBeenCalled();
+      expect(behavior.container.querySelector(".writeassist-panel")).toBeNull();
+    });
+
+    it("shows a failed request in the panel", async () => {
+      behavior = createBehavior();
+      behavior.complete.mockRejectedValue(new Error("model exploded"));
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-word");
+      await flush();
+
+      expect(textOf(behavior.container, ".writeassist-error")).toBe(
+        "model exploded",
+      );
+      expect(textOf(behavior.container, ".writeassist-panel")).toContain(
+        "Check `quickModel` / `smartModel`",
+      );
+    });
+  });
+
+  describe("suggestion navigation", () => {
+    async function open(
+      suggestions = ["first suggestion", "second suggestion"],
+    ) {
+      behavior = createBehavior();
+      behavior.complete.mockResolvedValue({
+        suggestions,
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+      return behavior;
+    }
+
+    it("cycles forward with the next button and wraps around", async () => {
+      const current = await open();
+      const next = current.container.querySelector<HTMLButtonElement>(
+        'button[title="Next suggestion (Tab)"]',
+      );
+      expect(
+        current.container.querySelector(".writeassist-card-active")
+          ?.textContent,
+      ).toContain("first suggestion");
+
+      next?.click();
+      expect(
+        current.container.querySelector(".writeassist-card-active")
+          ?.textContent,
+      ).toContain("second suggestion");
+      expect(textOf(current.container, ".writeassist-muted")).not.toBe("");
+
+      next?.click();
+      expect(
+        current.container.querySelector(".writeassist-card-active")
+          ?.textContent,
+      ).toContain("first suggestion");
+    });
+
+    it("cycles backward with the previous button", async () => {
+      const current = await open();
+      current.container
+        .querySelector<HTMLButtonElement>(
+          'button[title="Previous suggestion (Shift+Tab)"]',
+        )
+        ?.click();
+
+      expect(
+        current.container.querySelector(".writeassist-card-active")
+          ?.textContent,
+      ).toContain("second suggestion");
+    });
+
+    it("accepts the active suggestion into the composer from its card", async () => {
+      const current = await open();
+      const cards =
+        current.container.querySelectorAll<HTMLButtonElement>(
+          ".writeassist-card",
+        );
+      cards[1].click();
+
+      expect(current.setText).toHaveBeenCalledWith("second suggestion");
+      expect(current.container.querySelector(".writeassist-panel")).toBeNull();
+    });
+
+    it("regenerates the suggestions", async () => {
+      const current = await open();
+      current.complete.mockResolvedValue({
+        suggestions: ["a fresh suggestion"],
+        model: { providerID: "subq", modelID: "savant" },
+      });
+
+      current.container
+        .querySelector<HTMLButtonElement>('button[title="Regenerate (Ctrl+.)"]')
+        ?.click();
+      await flush();
+
+      expect(current.complete).toHaveBeenCalledTimes(2);
+      expect(
+        current.container.querySelector(".writeassist-card-active")
+          ?.textContent,
+      ).toContain("a fresh suggestion");
+    });
+
+    it("enables navigation only while suggestions are open", async () => {
+      behavior = createBehavior();
+      expect(behavior.command("next-suggestion").enabled).toBe(false);
+      expect(behavior.command("accept-suggestion").enabled).toBe(false);
+      expect(behavior.command("dismiss-suggestion").enabled).toBe(false);
+
+      behavior.complete.mockResolvedValue({
+        suggestions: ["first suggestion"],
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+
+      expect(behavior.command("next-suggestion").enabled).toBe(true);
+      expect(behavior.command("accept-suggestion").enabled).toBe(true);
+      expect(behavior.command("dismiss-suggestion").enabled).toBe(true);
+    });
+  });
+
+  describe("effort and terse", () => {
+    it("alt+. raises the effort from the document listener", () => {
+      behavior = createBehavior();
+      expect(behavior.pill().label).toBe("low");
+
+      behavior.press(".", { altKey: true });
+
+      expect(behavior.pill().label).toBe("medium");
+    });
+
+    it("alt+, lowers the effort from the document listener", () => {
+      behavior = createBehavior();
+      behavior.press(".", { altKey: true });
+      expect(behavior.pill().label).toBe("medium");
+
+      behavior.press(",", { altKey: true });
+
+      expect(behavior.pill().label).toBe("low");
+    });
+
+    it("ignores a repeated effort key", () => {
+      behavior = createBehavior();
+
+      behavior.press(".", { altKey: true, repeat: true });
+
+      expect(behavior.pill().label).toBe("low");
+    });
+
+    it("does not double-apply a keydown and its command within 250ms", async () => {
+      behavior = createBehavior();
+      behavior.press(".", { altKey: true });
+      expect(behavior.pill().label).toBe("medium");
+
+      behavior.run("increase-effort");
+      expect(behavior.pill().label).toBe("medium");
+
+      await advance(250);
+      behavior.run("increase-effort");
+      expect(behavior.pill().label).toBe("high · paid");
+    });
+
+    it("reports the maximum effort", () => {
+      behavior = createBehavior();
+      behavior.run("increase-effort");
+      behavior.run("increase-effort");
+
+      behavior.run("increase-effort");
+
+      expect(textOf(behavior.container, ".writeassist-notice")).toContain(
+        "Effort: high (maximum)",
+      );
+    });
+
+    it("reports the minimum effort", () => {
+      behavior = createBehavior();
+
+      behavior.press(",", { altKey: true });
+
+      expect(textOf(behavior.container, ".writeassist-notice")).toContain(
+        "Effort: low (minimum)",
+      );
+    });
+
+    it("labels the pill for local, paid and terse states", () => {
+      behavior = createBehavior();
+      expect(behavior.pill()).toMatchObject({ label: "low", icon: "cube" });
+      expect(behavior.pill().title).toContain("no local model configured");
+      behavior.dispose();
+
+      behavior = createBehavior({ localModels: ["ollama/qwen2.5:0.5b"] });
+      expect(behavior.pill()).toMatchObject({
+        label: "low · local",
+        icon: "cube",
+      });
+      expect(behavior.pill().title).toContain("local models first");
+      behavior.dispose();
+
+      behavior = createBehavior({ localModels: ["ollama/qwen2.5:0.5b"] });
+      behavior.run("increase-effort");
+      behavior.run("increase-effort");
+      expect(behavior.pill()).toMatchObject({
+        label: "high · paid",
+        icon: "bolt",
+      });
+      expect(behavior.pill().title).toContain("paid models first");
+      behavior.dispose();
+
+      behavior = createBehavior();
+      behavior.run("toggle-terse");
+      expect(behavior.pill().label).toBe("low · terse");
+      expect(behavior.pill().title).toContain("terse output");
+    });
+
+    it("sends terse mode to the completion request", async () => {
+      behavior = createBehavior();
+      behavior.run("toggle-terse");
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-word");
+      await flush();
+
+      expect(behavior.complete.mock.calls[0][0].terse).toBe(true);
+    });
+
+    it("alt+t is a host command, not a document listener", () => {
+      behavior = createBehavior();
+
+      behavior.press("t", { altKey: true });
+      expect(behavior.pill().label).toBe("low");
+
+      behavior.run("toggle-terse");
+      expect(behavior.pill().label).toBe("low · terse");
+    });
+  });
+
+  describe("hotkeys", () => {
+    async function openPanel(
+      suggestions = ["first suggestion", "second suggestion"],
+    ) {
+      behavior = createBehavior();
+      behavior.complete.mockResolvedValue({
+        suggestions,
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+      return behavior;
+    }
+
+    it("enumerates the real key bindings", () => {
+      behavior = createBehavior();
+      const binds: Record<string, string | undefined> = {
+        "complete-word": "ctrl+space",
+        "complete-paragraph": "ctrl+shift+space",
+        "complete-prompt": "ctrl+alt+space",
+        "next-suggestion": "tab",
+        "previous-suggestion": "shift+tab",
+        "accept-suggestion": "enter",
+        "dismiss-suggestion": "escape",
+        "regenerate-suggestion": "ctrl+.",
+        "increase-effort": "alt+.",
+        "decrease-effort": "alt+,",
+        settings: undefined,
+        "toggle-terse": "alt+t",
+      };
+      for (const [id, bind] of Object.entries(binds)) {
+        expect(behavior.command(id).bind, id).toBe(bind);
+      }
+    });
+
+    it("ctrl+space (complete-word command) requests a word completion", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-word");
+      await flush();
+
+      expect(behavior.complete.mock.calls[0][0]).toMatchObject({
+        mode: "word",
+      });
+    });
+
+    it("ctrl+shift+space (complete-paragraph command) requests a paragraph", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-paragraph");
+      await flush();
+
+      expect(behavior.complete.mock.calls[0][0]).toMatchObject({
+        mode: "paragraph",
+      });
+    });
+
+    it("ctrl+alt+space (complete-prompt command) requests a prompt completion", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-prompt");
+      await flush();
+
+      expect(behavior.complete.mock.calls[0][0]).toMatchObject({
+        mode: "prompt",
+      });
+    });
+
+    it("tab (next-suggestion command) cycles forward", async () => {
+      const current = await openPanel();
+
+      current.run("next-suggestion");
+
+      expect(
+        current.container.querySelector(".writeassist-card-active")
+          ?.textContent,
+      ).toContain("second suggestion");
+    });
+
+    it("shift+tab (previous-suggestion command) cycles backward", async () => {
+      const current = await openPanel();
+
+      current.run("previous-suggestion");
+
+      expect(
+        current.container.querySelector(".writeassist-card-active")
+          ?.textContent,
+      ).toContain("second suggestion");
+    });
+
+    it("enter (accept-suggestion command) accepts into the composer", async () => {
+      const current = await openPanel();
+
+      current.run("accept-suggestion");
+
+      expect(current.setText).toHaveBeenCalledWith("first suggestion");
+      expect(current.container.querySelector(".writeassist-panel")).toBeNull();
+    });
+
+    it("escape (dismiss-suggestion command) closes the panel", async () => {
+      const current = await openPanel();
+
+      current.run("dismiss-suggestion");
+
+      expect(current.container.querySelector(".writeassist-panel")).toBeNull();
+    });
+
+    it("ctrl+. (regenerate-suggestion command) retries the request", async () => {
+      const current = await openPanel();
+
+      current.run("regenerate-suggestion");
+      await flush();
+
+      expect(current.complete).toHaveBeenCalledTimes(2);
+      expect(current.complete.mock.calls[1][0]).toMatchObject({ mode: "word" });
+    });
+
+    it("ctrl+. (regenerate-suggestion command) retries after an error", async () => {
+      behavior = createBehavior();
+      behavior.complete.mockRejectedValueOnce(new Error("boom"));
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+      expect(textOf(behavior.container, ".writeassist-error")).toBe("boom");
+
+      behavior.run("regenerate-suggestion");
+      await flush();
+
+      expect(behavior.complete).toHaveBeenCalledTimes(2);
+      expect(behavior.container.querySelector(".writeassist-error")).toBeNull();
+      expect(
+        behavior.container.querySelector(".writeassist-card-active"),
+      ).not.toBeNull();
+    });
+
+    it("alt+. (document listener) raises the effort", () => {
+      behavior = createBehavior();
+
+      behavior.press(".", { altKey: true });
+
+      expect(behavior.pill().label).toBe("medium");
+    });
+
+    it("alt+, (document listener) lowers the effort", () => {
+      behavior = createBehavior();
+      behavior.press(".", { altKey: true });
+
+      behavior.press(",", { altKey: true });
+
+      expect(behavior.pill().label).toBe("low");
+    });
+
+    it("alt+t (toggle-terse command) toggles terse mode", () => {
+      behavior = createBehavior();
+
+      behavior.run("toggle-terse");
+      expect(behavior.pill().label).toBe("low · terse");
+      expect(textOf(behavior.container, ".writeassist-notice")).toContain(
+        "Terse mode on",
+      );
+
+      behavior.run("toggle-terse");
+      expect(behavior.pill().label).toBe("low");
+      expect(textOf(behavior.container, ".writeassist-notice")).toContain(
+        "Terse mode off",
+      );
+    });
+  });
+
+  describe("model fallback", () => {
+    it("tries local models first at low effort and paid models first at high effort", async () => {
+      behavior = createBehavior({
+        quickModel: "subq/quick",
+        smartModel: "subq/smart",
+        localModels: ["ollama/qwen2.5:0.5b"],
+        fallbackModels: ["other/fallback"],
+      });
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+      expect(keys(behavior.complete.mock.calls[0][0].models)).toEqual([
+        "ollama/qwen2.5:0.5b",
+        "subq/quick",
+        "subq/smart",
+        "other/fallback",
+        "subq/subq-savant-1.4",
+      ]);
+
+      behavior.run("dismiss-suggestion");
+      behavior.run("increase-effort");
+      behavior.run("increase-effort");
+      behavior.run("complete-word");
+      await flush();
+      expect(keys(behavior.complete.mock.calls[1][0].models)).toEqual([
+        "subq/smart",
+        "subq/quick",
+        "other/fallback",
+        "ollama/qwen2.5:0.5b",
+        "subq/subq-savant-1.4",
+      ]);
+    });
+
+    it("puts external models before local ones for prompt completion", async () => {
+      behavior = createBehavior({
+        quickModel: "subq/quick",
+        localModels: ["ollama/tiny"],
+      });
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-prompt");
+      await flush();
+
+      expect(keys(behavior.complete.mock.calls[0][0].models)).toEqual([
+        "subq/quick",
+        "ollama/tiny",
+        "subq/subq-savant-1.4",
+      ]);
+    });
+
+    it("tries the recently successful model first next time", async () => {
+      behavior = createBehavior();
+      behavior.complete.mockResolvedValue({
+        suggestions: ["first suggestion"],
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+
+      behavior.run("regenerate-suggestion");
+      await flush();
+
+      expect(keys(behavior.complete.mock.calls[1][0].models)[0]).toBe(
+        "subq/savant",
+      );
+    });
+
+    it("notifies once per failure episode and reports recovery", async () => {
+      const current = createBehavior();
+      behavior = current;
+      current.complete.mockRejectedValue(new Error("boom"));
+      current.setText("We fixed the login bug");
+      await advance(900);
+      expect(current.complete).toHaveBeenCalledTimes(1);
+      const notices = () =>
+        current.container.querySelectorAll(".writeassist-notice");
+      expect(notices()).toHaveLength(1);
+      expect(notices()[0].textContent).toContain(
+        "Completions unavailable: boom",
+      );
+      expect(notices()[0].textContent).toContain("Retrying in 2s");
+
+      // Automatic requests stay quiet while backing off.
+      behavior.setText("We fixed the login bug again");
+      await advance(900);
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+
+      // A manual retry reports the error in the panel, not a second notice.
+      behavior.run("complete-word");
+      await flush();
+      expect(behavior.complete).toHaveBeenCalledTimes(2);
+      expect(notices()).toHaveLength(1);
+      expect(textOf(behavior.container, ".writeassist-error")).toBe("boom");
+
+      behavior.complete.mockResolvedValue({
+        suggestions: ["We fixed the login bug by retrying the request."],
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      behavior.run("regenerate-suggestion");
+      await flush();
+
+      expect(notices()[0]?.textContent).toContain(
+        "Completion model recovered.",
+      );
+      expect(behavior.container.querySelector(".writeassist-error")).toBeNull();
+    });
+  });
+
+  describe("settings page", () => {
+    it("registers the slot and searchable settings entries", () => {
+      behavior = createBehavior();
+      const slot = behavior.added.find((item) => item.component === Slot);
+      if (!slot) throw new Error("the plugin did not register a slot");
+      expect((slot.props as { at: string }).at).toBe("window.bottom");
+
+      const pageEntry = behavior.added.find(
+        (item) => item.component === SettingsPage,
+      );
+      if (!pageEntry) throw new Error("the plugin did not register settings");
+      const page = pageEntry.props as {
+        id: string;
+        title: string;
+        entries: Array<{ id: string }>;
+      };
+      expect(page.id).toBe("writeassist");
+      expect(page.title).toBe("WriteAssist");
+      expect(page.entries.map((entry) => entry.id)).toEqual([
+        "models",
+        "download",
+        "effort",
+        "vale",
+        "vale-config",
+        "vale-style",
+      ]);
+    });
+
+    it("renders the model, download and effort rows", async () => {
+      behavior = createBehavior();
+
+      const settings = behavior.renderSettings();
+      await flush();
+
+      expect(textOf(settings, "h1")).toBe("WriteAssist");
+      expect(textOf(settings, '[data-id="models"]')).toContain(
+        "Quick: composer model",
+      );
+      expect(textOf(settings, '[data-id="models"]')).toContain(
+        "Smart: composer model",
+      );
+      expect(textOf(settings, '[data-id="models"]')).toContain("Local: none");
+      expect(textOf(settings, '[data-id="models"]')).toContain(
+        "Fallbacks: none",
+      );
+      expect(textOf(settings, '[data-id="effort"]')).toContain(
+        "low → medium → high (paid)",
+      );
+      expect(textOf(settings, '[data-id="download"]')).toContain(
+        "Ollama is not running",
+      );
+      expect(textOf(settings, '[data-id="download"]')).toContain(
+        "ollama pull qwen2.5:0.5b",
+      );
+      expect(
+        button(settings, "Download qwen2.5:0.5b (Ollama not running)")
+          ?.disabled,
+      ).toBe(true);
+    });
+
+    it("lists the configured models", async () => {
+      behavior = createBehavior({
+        quickModel: "subq/quick",
+        smartModel: "subq/smart",
+        localModels: ["ollama/tiny"],
+        fallbackModels: ["other/fb"],
+      });
+
+      const settings = behavior.renderSettings();
+      await flush();
+
+      expect(textOf(settings, '[data-id="models"]')).toContain(
+        "Quick: subq/quick",
+      );
+      expect(textOf(settings, '[data-id="models"]')).toContain(
+        "Smart: subq/smart",
+      );
+      expect(textOf(settings, '[data-id="models"]')).toContain(
+        "Local: ollama/tiny",
+      );
+      expect(textOf(settings, '[data-id="models"]')).toContain(
+        "Fallbacks: other/fb",
+      );
+    });
+
+    it("renders the Vale controls and feeds them into the request", async () => {
+      behavior = createBehavior();
+      const settings = behavior.renderSettings();
+      await flush();
+
+      const toggle = settings.querySelector<HTMLInputElement>(
+        '[data-id="vale"] input[type="checkbox"]',
+      );
+      expect(toggle?.checked).toBe(true);
+      if (!toggle) throw new Error("the Vale switch did not render");
+      toggle.checked = false;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+
+      const input = settings.querySelector<HTMLInputElement>(
+        '[data-id="vale-config"] input',
+      );
+      if (!input) throw new Error("the Vale config input did not render");
+      input.value = "/tmp/.vale.ini";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+
+      const select = settings.querySelector<HTMLSelectElement>(
+        '[data-id="vale-style"] select',
+      );
+      if (!select) throw new Error("the Vale profile select did not render");
+      select.value = "Google";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-prompt");
+      await flush();
+
+      expect(behavior.complete.mock.calls[0][0].vale).toEqual({
+        enabled: false,
+        config: "/tmp/.vale.ini",
+        style: "Google",
+      });
+    });
+
+    it("opens the model galleries", async () => {
+      behavior = createBehavior();
+      const settings = behavior.renderSettings();
+      await flush();
+
+      button(settings, "Browse models")?.click();
+      button(settings, "OpenCode models")?.click();
+      button(settings, "DwarfStar")?.click();
+
+      expect(behavior.openExternal).toHaveBeenCalledWith(
+        "https://ollama.com/library/qwen2.5",
+      );
+      expect(behavior.openExternal).toHaveBeenCalledWith(
+        "https://opencode.ai/docs/models",
+      );
+      expect(behavior.openExternal).toHaveBeenCalledWith(
+        "https://github.com/antirez/ds4",
+      );
+    });
+
+    it("downloads a small local model and follows its progress", async () => {
+      behavior = createBehavior();
+      behavior.ollama.mockResolvedValue({
+        available: true,
+        models: ["qwen2.5:0.5b", "llama3"],
+      });
+      behavior.pullStatus.mockResolvedValue({
+        state: "done",
+        status: "success",
+      });
+      const settings = behavior.renderSettings();
+      await flush();
+      expect(textOf(settings, '[data-id="download"]')).toContain(
+        "Ollama is running (2 models installed)",
+      );
+
+      button(settings, "Download qwen2.5:0.5b")?.click();
+      await flush();
+      expect(behavior.pull).toHaveBeenCalledWith({ model: "qwen2.5:0.5b" });
+      expect(textOf(settings, '[data-id="download"]')).toContain(
+        "Downloading qwen2.5:0.5b: starting",
+      );
+      expect(
+        settings
+          .querySelector(".writeassist-progress span")
+          ?.getAttribute("style"),
+      ).toContain("5%");
+
+      await advance(1_000);
+
+      expect(textOf(settings, '[data-id="download"]')).toContain(
+        "Downloaded qwen2.5:0.5b",
+      );
+      expect(behavior.pullStatus).toHaveBeenCalled();
+    });
+
+    it("refreshes the Ollama status", async () => {
+      behavior = createBehavior();
+      behavior.ollama.mockResolvedValue({ available: true, models: [] });
+      const settings = behavior.renderSettings();
+      await flush();
+      expect(behavior.ollama).toHaveBeenCalledTimes(1);
+
+      button(settings, "Refresh")?.click();
+      await flush();
+
+      expect(behavior.ollama).toHaveBeenCalledTimes(2);
+      expect(textOf(settings, '[data-id="download"]')).toContain(
+        "Ollama is running",
+      );
+    });
+  });
+
+  describe("proselint polish", () => {
+    const finding = (check: string): Finding => ({
+      check,
+      message: `${check} issue`,
+      line: 1,
+      column: 1,
+    });
+
+    it("keeps the text when the linter finds nothing", async () => {
+      const lint = vi.fn(() => []);
+      const repair = vi.fn(async () => "changed");
+
+      expect(await polishSuggestion("text", lint, repair)).toBe("text");
+      expect(repair).not.toHaveBeenCalled();
+    });
+
+    it("accepts a repair that has fewer findings", async () => {
+      const lint = vi.fn((value: string) =>
+        value === "bad text" ? [finding("a"), finding("b")] : [],
+      );
+      const repair = vi.fn(async () => "good text");
+
+      expect(await polishSuggestion("bad text", lint, repair)).toBe(
+        "good text",
+      );
+    });
+
+    it("rejects a repair that does not reduce the findings", async () => {
+      const lint = vi.fn(() => [finding("a"), finding("b")]);
+      const repair = vi.fn(async () => "still bad");
+
+      expect(await polishSuggestion("bad text", lint, repair)).toBe("bad text");
+    });
+
+    it("rejects an empty repair", async () => {
+      const lint = vi.fn(() => [finding("a")]);
+      const repair = vi.fn(async () => "   ");
+
+      expect(await polishSuggestion("bad text", lint, repair)).toBe("bad text");
+    });
+
+    it("keeps the text when the linter throws", async () => {
+      const lint = vi.fn(() => {
+        throw new Error("lint failed");
+      });
+      const repair = vi.fn(async () => "good text");
+
+      expect(await polishSuggestion("bad text", lint, repair)).toBe("bad text");
+      expect(repair).not.toHaveBeenCalled();
+    });
+
+    it("keeps the text when the repair throws", async () => {
+      const lint = vi.fn(() => [finding("a")]);
+      const repair = vi.fn(async () => {
+        throw new Error("repair failed");
+      });
+
+      expect(await polishSuggestion("bad text", lint, repair)).toBe("bad text");
+    });
+  });
+});
