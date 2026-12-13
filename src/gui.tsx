@@ -204,11 +204,12 @@ const CSS = `
 .betterprompt-hint {
   display: flex;
   align-items: center;
-  gap: 2px 10px;
+  gap: 3px 12px;
   flex-wrap: wrap;
   white-space: nowrap;
-  font-size: 10px;
-  line-height: 1.4;
+  font-size: 11px;
+  line-height: 1.5;
+  color: color-mix(in srgb, CanvasText 85%, transparent);
   flex: none;
 }
 .betterprompt-key-group {
@@ -224,21 +225,23 @@ const CSS = `
 .betterprompt-key { display: inline-flex; align-items: center; gap: 2px; }
 .betterprompt-hint kbd {
   font: inherit;
-  font-size: 9px;
+  font-size: 10px;
+  font-weight: 600;
   line-height: 1.5;
-  padding: 0 3px;
+  padding: 0 4px;
   border-radius: 3px;
-  color: color-mix(in srgb, AccentColor 80%, CanvasText);
-  border: 1px solid color-mix(in srgb, AccentColor 40%, transparent);
-  background: color-mix(in srgb, AccentColor 10%, transparent);
+  color: AccentColor;
+  border: 1px solid color-mix(in srgb, AccentColor 55%, transparent);
+  background: color-mix(in srgb, AccentColor 15%, transparent);
 }
 .betterprompt-settings-list kbd {
   font-size: 10px;
+  font-weight: 600;
   padding: 0 4px;
   border-radius: 3px;
-  color: color-mix(in srgb, AccentColor 80%, CanvasText);
-  border: 1px solid color-mix(in srgb, AccentColor 40%, transparent);
-  background: color-mix(in srgb, AccentColor 10%, transparent);
+  color: AccentColor;
+  border: 1px solid color-mix(in srgb, AccentColor 55%, transparent);
+  background: color-mix(in srgb, AccentColor 15%, transparent);
 }
 .betterprompt-spinner {
   width: 9px;
@@ -1387,7 +1390,7 @@ export default Plugin.define({
             <Show when={current()}>
               <div class="betterprompt-preview">{preview()}</div>
             </Show>
-            <span class="betterprompt-hint betterprompt-muted">
+            <span class="betterprompt-hint">
               <span class="betterprompt-key-group">
                 <span class="betterprompt-key">
                   <kbd>Ctrl+Space</kbd> word
