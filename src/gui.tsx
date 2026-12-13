@@ -228,8 +228,17 @@ const CSS = `
   line-height: 1.5;
   padding: 0 3px;
   border-radius: 3px;
-  border: 1px solid color-mix(in srgb, CanvasText 22%, transparent);
-  background: color-mix(in srgb, CanvasText 6%, transparent);
+  color: color-mix(in srgb, AccentColor 80%, CanvasText);
+  border: 1px solid color-mix(in srgb, AccentColor 40%, transparent);
+  background: color-mix(in srgb, AccentColor 10%, transparent);
+}
+.writeassist-settings-list kbd {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 3px;
+  color: color-mix(in srgb, AccentColor 80%, CanvasText);
+  border: 1px solid color-mix(in srgb, AccentColor 40%, transparent);
+  background: color-mix(in srgb, AccentColor 10%, transparent);
 }
 .writeassist-spinner {
   width: 9px;
