@@ -17,6 +17,8 @@ export type CompletionRequest = {
   hint?: string;
   /** Terse ("caveman") output: only words that carry meaning. */
   terse?: boolean;
+  /** Extra style guidance, e.g. a skill document tuned by the optimizer. */
+  skill?: string;
 };
 
 export type Tone = "formal" | "casual" | "terse" | "neutral";
@@ -90,6 +92,10 @@ export function buildCompletionPrompt(request: CompletionRequest): string {
     request.terse
       ? "- Terse mode is on: be telegraphic. Drop greetings, filler and restated context; keep only words that carry meaning."
       : "",
+    request.skill
+      ? "STYLE GUIDE (follow unless it conflicts with the rules above):"
+      : "",
+    request.skill ?? "",
     "",
     hint ? "EARLIER SUGGESTION THE USER IS REFINING:" : "",
     hint ? "<<<" : "",

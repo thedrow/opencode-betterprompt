@@ -76,6 +76,7 @@ correction are built into the plugin and are always active in the composer.
         "ollamaUrl": "http://127.0.0.1:11434",
         "fallbackModels": ["provider/backup-model"],
         "preferredTTL": 300000,
+        "completionSkill": "- Prefer concrete, runnable wording.",
         "effort": "medium",
         "effortLevels": [
           { "name": "low", "model": "quick", "count": 1 },
@@ -118,6 +119,9 @@ correction are built into the plugin and are always active in the composer.
 - `preferredTTL` - how long a model that answered stays preferred, in
   milliseconds (default `300000`). After it expires, local and stronger models
   are tried again.
+- `completionSkill` - extra style guidance appended to every completion
+  prompt. `npm run optimize` tunes this text against a rubric and writes the
+  best version to `evals/best_skill.md`.
 - `effort` - initial effort level, by name or index (default `medium`).
 - `effortLevels` - the levels cycled by `Alt+.` / `Alt+,`. Each level has a
   `name`, an optional `model` (`quick`, `smart`, or `provider/model`), an
@@ -182,6 +186,15 @@ computed locally from measured durations; it does not spend an extra model call.
 `npm test` runs the unit tests plus a headless end-to-end test that starts a real
 OpenCode server (`opencode serve`) with an isolated HOME, loads the local plugin,
 and calls its RPC. It skips when `opencode` or `aspell` is not installed.
+
+`npm run optimize` tunes the completion style guide with a local
+SkillOpt-style loop: it scores completions against the rubric in
+`evals/completion-cases.json`, asks the model for one bounded guide edit, and
+keeps the edit only when the validation split improves. Model calls go through
+the local OpenCode server and default to the free `subq/subq-savant-1.4` model
+at the `max` reasoning variant. Pass `--dry-run` to score without editing, or
+`--epochs N --count N` to change the budget. A failed model call is reported
+once; the loop then keeps the best guide so far.
 
 ## Development environment
 

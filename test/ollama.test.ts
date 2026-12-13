@@ -1,17 +1,26 @@
 import assert from "node:assert/strict";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import { test } from "node:test";
 import { ollamaModels, parsePullLine, pullOllamaModel } from "../src/ollama.ts";
 
 test("parses pull progress lines", () => {
-  const progress = parsePullLine('{"status":"downloading","completed":50,"total":100}');
+  const progress = parsePullLine(
+    '{"status":"downloading","completed":50,"total":100}',
+  );
   assert.equal(progress?.status, "downloading");
   assert.equal(progress?.completed, 50);
   assert.equal(progress?.total, 100);
   assert.equal(progress?.error, undefined);
   assert.equal(parsePullLine("not json"), undefined);
   assert.equal(parsePullLine("   "), undefined);
-  assert.equal(parsePullLine('{"error":"model not found"}')?.error, "model not found");
+  assert.equal(
+    parsePullLine('{"error":"model not found"}')?.error,
+    "model not found",
+  );
 });
 
 async function withServer(

@@ -58,6 +58,11 @@ export default Plugin.define({
       typeof ctx.options?.ollamaUrl === "string"
         ? ctx.options.ollamaUrl.replace(/\/+$/, "")
         : "http://127.0.0.1:11434";
+    // Style guide tuned by `npm run optimize` (see evals/).
+    const completionSkill =
+      typeof ctx.options?.completionSkill === "string"
+        ? ctx.options.completionSkill
+        : undefined;
     let pullState: PullState = { state: "idle" };
 
     const promptHook = await ctx.session.hook("prompt", (event) => {
@@ -93,6 +98,7 @@ export default Plugin.define({
           count,
           hint: typeof request.hint === "string" ? request.hint : undefined,
           terse: request.terse === true,
+          skill: completionSkill,
         });
         const candidates = uniqueModels(
           Array.isArray(request.models) && request.models.length > 0

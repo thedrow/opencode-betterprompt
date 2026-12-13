@@ -34,6 +34,7 @@
   "homepage": "https://github.com/thedrow/opencode-writeassist#readme",
   "scripts": {
     "build": "vite build",
+    "optimize": "node --experimental-strip-types scripts/optimize-skill.ts",
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },

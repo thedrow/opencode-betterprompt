@@ -286,7 +286,8 @@ export default Plugin.define({
     // Phones and tablets already have keyboard autocorrect, and the plugin's
     // UI is not shown there, so only correct on touch devices when asked.
     const coarsePointer =
-      typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+      typeof matchMedia === "function" &&
+      matchMedia("(pointer: coarse)").matches;
     const autocorrectTouch = option("autocorrectTouch") === true;
     const rawQuick = option("quickModel");
     const rawSmart = option("smartModel");
@@ -1384,7 +1385,9 @@ export default Plugin.define({
               type="button"
               class="writeassist-button"
               title="DwarfStar: a local inference engine for Metal, CUDA and ROCm"
-              onClick={() => ctx.system.openExternal("https://github.com/antirez/ds4")}
+              onClick={() =>
+                ctx.system.openExternal("https://github.com/antirez/ds4")
+              }
             >
               DwarfStar
             </button>

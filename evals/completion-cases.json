@@ -1,0 +1,50 @@
+[
+  {
+    "id": "word-config",
+    "mode": "word",
+    "text": "The function returns the confi",
+    "expect": { "minWords": 4, "maxWords": 12, "mustNotInclude": ["```"] }
+  },
+  {
+    "id": "paragraph-login",
+    "mode": "paragraph",
+    "text": "We fixed the login bug by",
+    "expect": { "minWords": 8, "maxWords": 120, "mustNotInclude": ["```"] }
+  },
+  {
+    "id": "paragraph-migration",
+    "mode": "paragraph",
+    "text": "The migration was slow because",
+    "expect": { "minWords": 8, "maxWords": 120 }
+  },
+  {
+    "id": "prompt-retry-path",
+    "mode": "prompt",
+    "text": "Add retry with backoff to src/api/client.ts. Keep the public API stable.",
+    "expect": {
+      "mustInclude": ["src/api/client.ts"],
+      "minWords": 5,
+      "maxWords": 200
+    }
+  },
+  {
+    "id": "prompt-test-constraint",
+    "mode": "prompt",
+    "text": "Fix the failing test in test/auth.test.ts without changing production code.",
+    "expect": {
+      "mustInclude": ["test/auth.test.ts"],
+      "mustNotInclude": ["```"],
+      "maxWords": 200
+    }
+  },
+  {
+    "id": "prompt-yaml-parser",
+    "mode": "prompt",
+    "text": "Refactor the parser to support YAML input. Constraints: no new dependencies, preserve",
+    "expect": {
+      "mustInclude": ["YAML", "no new dependencies"],
+      "minWords": 5,
+      "maxWords": 200
+    }
+  }
+]

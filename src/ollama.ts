@@ -18,7 +18,9 @@ export type PullState = PullProgress & {
 };
 
 /** Parse one NDJSON line of the `/api/pull` progress stream. */
-export function parsePullLine(line: string): (PullProgress & { error?: string }) | undefined {
+export function parsePullLine(
+  line: string,
+): (PullProgress & { error?: string }) | undefined {
   const trimmed = line.trim();
   if (!trimmed) return undefined;
   let parsed: {
@@ -34,7 +36,8 @@ export function parsePullLine(line: string): (PullProgress & { error?: string })
   }
   return {
     status: typeof parsed.status === "string" ? parsed.status : undefined,
-    completed: typeof parsed.completed === "number" ? parsed.completed : undefined,
+    completed:
+      typeof parsed.completed === "number" ? parsed.completed : undefined,
     total: typeof parsed.total === "number" ? parsed.total : undefined,
     error: typeof parsed.error === "string" ? parsed.error : undefined,
   };

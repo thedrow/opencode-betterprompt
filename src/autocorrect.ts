@@ -205,7 +205,10 @@ function bestSuggestion(
     if (!/^[A-Za-z']+$/.test(candidate)) continue;
     const candidateLower = candidate.toLowerCase();
     // Dropping trailing letters is truncation, not a fix (rtk -> rt).
-    if (candidateLower.length < lower.length && lower.startsWith(candidateLower)) {
+    if (
+      candidateLower.length < lower.length &&
+      lower.startsWith(candidateLower)
+    ) {
       continue;
     }
     const distance = editDistance(lower, candidateLower);
