@@ -205,3 +205,36 @@ export function completionDelta(base: string, suggestion: string): string {
   while (index < limit && base[index] === suggestion[index]) index++;
   return suggestion.slice(index).trimStart();
 }
+
+const WORD_CHAR = /[\p{L}\p{M}'’-]/u;
+
+/**
+ * Keep a word-mode suggestion to the word it completes.
+ *
+ * Models sometimes answer a word completion with a whole paragraph, or with
+ * only the tail of the word. Anchor the answer at the typed text and keep at
+ * most the first word of the new part, so the suggestion always extends what
+ * the user typed.
+ */
+export function normalizeWordSuggestion(
+  text: string,
+  suggestion: string,
+): string {
+  const lastWord = text.match(/[\p{L}\p{M}'’-]*$/u)?.[0] ?? "";
+  const stem = text.slice(0, text.length - lastWord.length);
+  let anchored = suggestion.trim();
+  if (!anchored.startsWith(text)) {
+    // The model repeated the partial word, or returned only its tail.
+    anchored =
+      lastWord && anchored.startsWith(lastWord)
+        ? stem + anchored
+        : text + anchored;
+  }
+  let start = text.length;
+  while (start < anchored.length && /\s/u.test(anchored[start] ?? "")) start++;
+  let end = start;
+  while (end < anchored.length && WORD_CHAR.test(anchored[end] ?? "")) end++;
+  // Nothing but separators or no word at all: the suggestion adds nothing.
+  if (end === start) return text;
+  return anchored.slice(0, end);
+}

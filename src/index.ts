@@ -4,7 +4,11 @@ import { fileURLToPath } from "node:url";
 import { Plugin } from "@opencode/plugin";
 import { aspellSuggester } from "./aspell";
 import { autocorrectText } from "./autocorrect";
-import { buildCompletionPrompt, parseSuggestions } from "./complete";
+import {
+  buildCompletionPrompt,
+  normalizeWordSuggestion,
+  parseSuggestions,
+} from "./complete";
 import { uniqueModels } from "./models";
 import { ollamaModels, pullOllamaModel, type PullState } from "./ollama";
 import {
@@ -193,6 +197,21 @@ export default Plugin.define({
             } catch {
               // A completion never fails because of the style pass.
             }
+          }
+          // Word completions stay one word: models sometimes answer with a
+          // paragraph, or only the tail of the word.
+          if (request.mode === "word") {
+            const seen = new Set<string>();
+            suggestions = suggestions
+              .map((suggestion) =>
+                normalizeWordSuggestion(request.text, suggestion),
+              )
+              .filter((suggestion) => {
+                if (suggestion === request.text || seen.has(suggestion))
+                  return false;
+                seen.add(suggestion);
+                return true;
+              });
           }
           return notice
             ? { suggestions, model, notice }

@@ -194,6 +194,77 @@ describe("BetterPrompt UI", () => {
     ).toContain("second suggestion");
   });
 
+  it("keeps the panel open with a No results row for an empty manual result", async () => {
+    behavior = createBehavior();
+    behavior.complete.mockResolvedValue({
+      suggestions: [],
+      model: { providerID: "subq", modelID: "savant" },
+    });
+    behavior.setText("We fixed the login bug");
+
+    behavior.run("complete-word");
+    await flush();
+
+    expect(
+      behavior.container.querySelector(".betterprompt-panel"),
+    ).not.toBeNull();
+    expect(text(behavior.container, ".betterprompt-empty")).toContain(
+      "No results",
+    );
+  });
+
+  it("lists suggestions as full-width rows", async () => {
+    behavior = createBehavior();
+    behavior.complete.mockResolvedValue({
+      suggestions: ["first suggestion", "second suggestion"],
+      model: { providerID: "subq", modelID: "savant" },
+    });
+    behavior.setText("We fixed the login bug");
+
+    behavior.run("complete-word");
+    await flush();
+
+    const list = behavior.container.querySelector(".betterprompt-cards");
+    expect(list?.children.length).toBe(2);
+    const card = list?.querySelector<HTMLButtonElement>(".betterprompt-card");
+    expect(card?.tabIndex).toBe(-1);
+  });
+
+  it("does not steal focus when a panel control is pressed", async () => {
+    behavior = createBehavior();
+    behavior.setText("We fixed the login bug");
+
+    behavior.run("complete-word");
+    await flush();
+
+    const card =
+      behavior.container.querySelector<HTMLButtonElement>(".betterprompt-card");
+    expect(card).not.toBeNull();
+    const event = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+    });
+    card?.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("sends the previous suggestions as context in continuous mode", async () => {
+    behavior = createBehavior({ continuous: true });
+    behavior.complete.mockResolvedValue({
+      suggestions: ["We fixed the login bug by retrying the request."],
+      model: { providerID: "subq", modelID: "savant" },
+    });
+    behavior.setText("We fixed the login bug");
+    await advance(900);
+
+    behavior.setText("We fixed the login bug by");
+    await advance(700);
+
+    const calls = behavior.complete.mock.calls as unknown[][];
+    const last = calls[calls.length - 1]?.[0] as Record<string, unknown>;
+    expect(last.hint).toContain("We fixed the login bug by retrying");
+  });
+
   it("marks the first suggestion as recommended at medium effort", async () => {
     behavior = createBehavior();
     behavior.complete.mockResolvedValue({

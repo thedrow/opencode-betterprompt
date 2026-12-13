@@ -4,6 +4,7 @@ import {
   buildCompletionPrompt,
   completionDelta,
   detectTone,
+  normalizeWordSuggestion,
   parseSuggestions,
 } from "../src/complete.ts";
 
@@ -75,6 +76,25 @@ test("mentions the earlier suggestion when refining", () => {
 test("computes the new part of a word completion", () => {
   assert.equal(completionDelta("I rec", "I receive"), "eive");
   assert.equal(completionDelta("same", "same"), "");
+});
+
+test("keeps word completions to a single word", () => {
+  // A paragraph answer is cut back to the completed word.
+  assert.equal(
+    normalizeWordSuggestion("I rec", "I receive the whole message"),
+    "I receive",
+  );
+  // A tail-only answer is anchored at the text.
+  assert.equal(
+    normalizeWordSuggestion("I rec", "eive the message"),
+    "I receive",
+  );
+  // The model repeats the partial word instead of completing it.
+  assert.equal(normalizeWordSuggestion("I rec", "received"), "I received");
+  // Nothing word-like follows: the suggestion is the text itself.
+  assert.equal(normalizeWordSuggestion("same", "same"), "same");
+  // A completed word at the end of a sentence stays intact.
+  assert.equal(normalizeWordSuggestion("Hello ", "Hello world"), "Hello world");
 });
 
 test("detects the author's tone", () => {

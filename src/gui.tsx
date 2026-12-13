@@ -288,17 +288,23 @@ const CSS = `
   font-size: 12px;
 }
 .betterprompt-button:hover { background: color-mix(in srgb, CanvasText 10%, transparent); opacity: 1; }
-.betterprompt-cards { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 0; flex: none; }
+.betterprompt-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding-right: 2px;
+}
 .betterprompt-card {
   all: unset;
   cursor: pointer;
   display: flex;
   gap: 6px;
   align-items: flex-start;
-  min-width: 170px;
-  max-width: 300px;
-  flex: 1 0 auto;
-  padding: 5px 8px;
+  flex: none;
+  padding: 4px 8px;
   border-radius: 6px;
   border: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
   background: color-mix(in srgb, CanvasText 3%, transparent);
@@ -355,8 +361,9 @@ const CSS = `
   word-break: break-word;
 }
 .betterprompt-preview {
-  /* Fills whatever height the fixed-size panel has left, then scrolls. */
-  flex: 1 1 auto;
+  /* The full active suggestion, capped so the list keeps the room. */
+  flex: 0 1 auto;
+  max-height: 28%;
   min-height: 0;
   overflow: auto;
   padding: 4px 6px;
@@ -366,6 +373,7 @@ const CSS = `
   background: color-mix(in srgb, CanvasText 4%, transparent);
   opacity: 0.85;
 }
+.betterprompt-empty { padding: 6px 4px; font-style: italic; }
 .betterprompt-ghost {
   font-style: italic;
   opacity: 0.55;
@@ -763,6 +771,13 @@ export default Plugin.define({
       inFlight = controller;
 
       const count = auto ? 1 : countFor();
+      // Continuous mode evolves an existing suggestion: give the model the
+      // suggestions the user is already looking at as extra context.
+      const previous = untrack(panel).suggestions.slice(0, 3);
+      const hint =
+        auto && continuous() && previous.length > 0
+          ? previous.join("\n---\n")
+          : undefined;
       const id = ++sequence;
       const startedAt = Date.now();
       setPanel({
@@ -784,6 +799,7 @@ export default Plugin.define({
           mode,
           text,
           count,
+          hint,
           terse: terse(),
           models,
           model: models[0],
@@ -817,7 +833,9 @@ export default Plugin.define({
           loading: false,
           suggestions,
           index: 0,
-          open: suggestions.length > 0,
+          // A manual request always answers: an empty result shows
+          // "No results" instead of silently closing the panel.
+          open: suggestions.length > 0 || !auto,
           model: result?.model ?? state.model,
           duration,
           eta: undefined,
@@ -1470,6 +1488,8 @@ export default Plugin.define({
                   <button
                     type="button"
                     class="betterprompt-button"
+                    tabIndex={-1}
+                    onMouseDown={(event) => event.preventDefault()}
                     onClick={() => cycle(-1)}
                     title="Previous suggestion (Shift+Tab)"
                   >
@@ -1478,6 +1498,8 @@ export default Plugin.define({
                   <button
                     type="button"
                     class="betterprompt-button"
+                    tabIndex={-1}
+                    onMouseDown={(event) => event.preventDefault()}
                     onClick={() => cycle(1)}
                     title="Next suggestion (Tab)"
                   >
@@ -1487,6 +1509,8 @@ export default Plugin.define({
                 <button
                   type="button"
                   class="betterprompt-button"
+                  tabIndex={-1}
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={() => regenerate()}
                   title="Regenerate (Ctrl+.)"
                 >
@@ -1495,6 +1519,8 @@ export default Plugin.define({
                 <button
                   type="button"
                   class="betterprompt-button"
+                  tabIndex={-1}
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={() => dismissPanel()}
                   title="Close (Esc)"
                 >
@@ -1569,6 +1595,8 @@ export default Plugin.define({
                       "betterprompt-card-recommended":
                         index() === 0 && recommendedReason() !== undefined,
                     }}
+                    tabIndex={-1}
+                    onMouseDown={(event) => event.preventDefault()}
                     onClick={() => accept(index())}
                     onMouseEnter={() => select(index())}
                     title={suggestion}
@@ -1581,6 +1609,18 @@ export default Plugin.define({
                   </button>
                 )}
               </For>
+              <Show
+                when={
+                  !panel().loading &&
+                  !panel().confirm &&
+                  panel().error === undefined &&
+                  panel().suggestions.length === 0
+                }
+              >
+                <div class="betterprompt-empty betterprompt-muted">
+                  No results
+                </div>
+              </Show>
             </div>
             <Show when={recommendedReason()}>
               {(reason) => (

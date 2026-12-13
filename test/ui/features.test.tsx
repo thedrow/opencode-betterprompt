@@ -566,7 +566,7 @@ describe("BetterPrompt features", () => {
     });
     it("keeps a hotkey request from being replaced by a pending automatic word hint", async () => {
       behavior = createBehavior();
-      // The paragraph request finds nothing, so the panel closes...
+      // The paragraph request finds nothing, so the panel shows No results...
       behavior.complete.mockResolvedValueOnce({
         suggestions: [],
         model: { providerID: "subq", modelID: "savant" },
@@ -580,7 +580,10 @@ describe("BetterPrompt features", () => {
       expect(behavior.complete).toHaveBeenCalledTimes(1);
       expect(
         behavior.container.querySelector(".betterprompt-panel"),
-      ).toBeNull();
+      ).not.toBeNull();
+      expect(
+        behavior.container.querySelector(".betterprompt-empty"),
+      ).not.toBeNull();
     });
   });
 
