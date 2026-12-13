@@ -78,6 +78,9 @@ correction are built into the plugin and are always active in the composer.
         "preferredTTL": 300000,
         "completionSkill": "- Prefer concrete, runnable wording.",
         "proselint": true,
+        "vale": true,
+        "valeConfig": "/home/you/.vale.ini",
+        "valeStyle": "Microsoft",
         "effort": "medium",
         "effortLevels": [
           { "name": "low", "model": "quick", "count": 1 },
@@ -127,6 +130,15 @@ correction are built into the plugin and are always active in the composer.
   `proselint` is installed on the server (default `true`). Each suggestion with
   findings gets one bounded repair call, and the repair is kept only when it
   strictly reduces the findings. Set `false` to disable the pass.
+- `vale` - check full-prompt suggestions with Vale (default `true`). See
+  [Prose style checks](#prose-style-checks).
+- `valeConfig` - full path to a Vale config file, such as
+  `/home/you/.vale.ini`. It is passed as `vale --config <path>` and wins over
+  `valeStyle`.
+- `valeStyle` - built-in Vale profile used when `valeConfig` is unset:
+  `default` (Vale's own config discovery), `Microsoft`, `Google`, `proselint`
+  or `write-good`. The profile's style package is downloaded with `vale sync`
+  on first use.
 - `effort` - initial effort level, by name or index (default `medium`).
 - `effortLevels` - the levels cycled by `Alt+.` / `Alt+,`. Each level has a
   `name`, an optional `model` (`quick`, `smart`, or `provider/model`), an
@@ -180,6 +192,32 @@ pick another provider.
   variant, and number of suggestions. The current level is shown in the bar, and
   the bar always lists the active hotkeys.
 
+## Prose style checks
+
+Full-prompt completions can be checked with [Vale](https://vale.sh), the prose
+linter. The pass runs when `vale` is on (the default) and a profile is
+configured: either `valeConfig`, a full path to a `.vale.ini` passed as
+`vale --config <path>`, or `valeStyle`, one of the built-in profiles (`default`
+for Vale's own discovery, `Microsoft`, `Google`, `proselint`, `write-good`). With
+neither set, a `.vale.ini` found by Vale's default discovery is used, and when
+there is none the pass quietly does nothing.
+
+- Findings trigger one bounded repair call to the same model, listing them. The
+  repaired prompt is accepted only when it has strictly fewer findings;
+  otherwise the original suggestion is kept.
+- A Vale failure - a missing binary, an invalid config path, a timeout or
+  unparsable output - is shown in the notice bar and fed back to the model
+  once: it is told the previous answer was wrong and asked to rewrite the prompt
+  so it passes the check. If the retry still fails, the original suggestion is
+  kept and the final error stays visible.
+- A completion never fails because of Vale; the worst case is the original
+  suggestion plus a notice.
+
+The settings page (**Settings > Extensions > WriteAssist**) has the same
+controls - a switch, a config path field and a built-in profile selector - for
+the current window. Set `vale`, `valeConfig` and `valeStyle` in `opencode.json`
+to persist them.
+
 ## License
 
 MIT
@@ -225,7 +263,7 @@ devenv shell
 npm test
 ```
 
-`aspell` and `proselint` are provided by the shell for the server-side
-dictionary and the full-prompt prose lint. Copier
+`aspell`, `proselint` and `vale` are provided by the shell for the
+server-side dictionary and the full-prompt prose linting. Copier
 metadata lives in `.copier-answers.yml`; refresh the scaffold with
 `copier update`.

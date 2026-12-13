@@ -26,12 +26,22 @@ export type CompletionInput = {
   models?: CompletionModel[];
   /** First candidate, kept for older clients of this contract. */
   model?: CompletionModel;
+  /** Per-request Vale choices from the settings page; overrides the options. */
+  vale?: {
+    enabled?: boolean;
+    /** Full path to a Vale config file. */
+    config?: string;
+    /** Built-in Vale profile. */
+    style?: string;
+  };
 };
 
 export type CompletionOutput = {
   suggestions: string[];
   /** The model that produced the suggestions, when the server knows it. */
   model?: CompletionModel;
+  /** A user-facing message, e.g. when the Vale style check failed. */
+  notice?: string;
 };
 
 export type CorrectInput = {
@@ -76,6 +86,14 @@ export const Complete = Rpc.define({
             },
             required: ["providerID", "modelID"],
           },
+          vale: {
+            type: "object",
+            properties: {
+              enabled: { type: "boolean" },
+              config: { type: "string" },
+              style: { type: "string" },
+            },
+          },
         },
         required: ["mode", "text"],
       },
@@ -83,6 +101,7 @@ export const Complete = Rpc.define({
         type: "object",
         properties: {
           suggestions: { type: "array", items: { type: "string" } },
+          notice: { type: "string" },
           model: {
             type: "object",
             properties: {

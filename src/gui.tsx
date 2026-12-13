@@ -60,6 +60,15 @@ type EffortLevel = {
   paid?: boolean;
 };
 
+/** The built-in Vale profiles offered in the settings page. */
+const VALE_STYLE_OPTIONS: { value: string; label: string }[] = [
+  { value: "default", label: "Default discovery" },
+  { value: "Microsoft", label: "Microsoft" },
+  { value: "Google", label: "Google" },
+  { value: "proselint", label: "proselint" },
+  { value: "write-good", label: "write-good" },
+];
+
 const DEFAULT_EFFORT: EffortLevel[] = [
   { name: "low", model: "quick", count: 1 },
   { name: "medium", model: "quick", count: 3 },
@@ -311,6 +320,17 @@ export default Plugin.define({
     );
     const effortLevels = parseEffortLevels(option("effortLevels"));
     const rawEffort = option("effort");
+    const rawValeConfig = option("valeConfig");
+    const rawValeStyle = option("valeStyle");
+    const [valeEnabled, setValeEnabled] = createSignal(
+      option("vale") !== false,
+    );
+    const [valeConfig, setValeConfig] = createSignal(
+      typeof rawValeConfig === "string" ? rawValeConfig : "",
+    );
+    const [valeStyle, setValeStyle] = createSignal(
+      typeof rawValeStyle === "string" ? rawValeStyle : "default",
+    );
     const initialEffort = (() => {
       if (typeof rawEffort === "string") {
         const byName = effortLevels.findIndex(
@@ -561,6 +581,11 @@ export default Plugin.define({
           terse: terse(),
           models,
           model: models[0],
+          vale: {
+            enabled: valeEnabled(),
+            config: valeConfig().trim() || undefined,
+            style: valeStyle(),
+          },
         };
         const result = (await ctx.client
           .rpc(Complete)
@@ -571,6 +596,10 @@ export default Plugin.define({
         if (result?.model)
           preferred[mode] = { model: result.model, at: Date.now() };
         recordSuccess();
+        // The style pass could not run or could not be repaired; say so
+        // instead of silently returning unchecked suggestions.
+        if (typeof result?.notice === "string" && result.notice)
+          flash(result.notice, true, 6000);
         const suggestions = Array.isArray(result?.suggestions)
           ? result.suggestions.filter(
               (suggestion) =>
@@ -1024,7 +1053,7 @@ export default Plugin.define({
                   class="writeassist-button"
                   onClick={() => ctx.layout.settings("writeassist")}
                 >
-                  Model settings
+                  Settings
                 </button>
               </Show>
             </div>
@@ -1449,6 +1478,43 @@ export default Plugin.define({
               </div>
             </ui.SettingsRow>
           </ui.SettingsSection>
+          <ui.SettingsSection title="Prose">
+            <ui.SettingsRow
+              id="vale"
+              title="Vale style check"
+              description="Checks full-prompt completions with Vale. Set vale, valeConfig and valeStyle in opencode.json to persist these choices."
+            >
+              <ui.Switch
+                label="Enable Vale"
+                checked={valeEnabled()}
+                onChange={(checked) => setValeEnabled(checked)}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="vale-config"
+              title="Vale config file"
+              description="Full path to a .vale.ini. Takes precedence over the built-in profile."
+            >
+              <ui.TextInput
+                label="Vale config path"
+                placeholder="/home/you/.vale.ini"
+                value={valeConfig()}
+                onInput={(value) => setValeConfig(value)}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="vale-style"
+              title="Built-in Vale profile"
+              description="Used when no config file is set. Its style package is downloaded on first use."
+            >
+              <ui.Select
+                label="Vale profile"
+                options={VALE_STYLE_OPTIONS}
+                value={valeStyle()}
+                onChange={(value) => setValeStyle(value)}
+              />
+            </ui.SettingsRow>
+          </ui.SettingsSection>
         </ui.SettingsLayout>
       );
     }
@@ -1471,6 +1537,21 @@ export default Plugin.define({
           keywords: "ollama free tiny",
         },
         { id: "effort", title: "Effort levels", keywords: "effort hotkey" },
+        {
+          id: "vale",
+          title: "Vale style check",
+          keywords: "vale prose lint style",
+        },
+        {
+          id: "vale-config",
+          title: "Vale config file",
+          keywords: "vale config ini path",
+        },
+        {
+          id: "vale-style",
+          title: "Built-in Vale profile",
+          keywords: "vale microsoft google proselint write-good",
+        },
       ],
       render: () => <Settings />,
     });

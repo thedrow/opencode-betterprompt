@@ -14,8 +14,47 @@ import {
   polishSuggestion,
 } from "./proselint";
 import { Complete, type CompletionInput, type CorrectInput } from "./rpc-def";
+import {
+  buildValeRepairPrompt,
+  valeLinter,
+  valePass,
+  type ValeSettings,
+  type ValeStyle,
+} from "./vale";
 
 const here = dirname(fileURLToPath(import.meta.url));
+
+const VALE_STYLES = new Set<string>([
+  "default",
+  "Microsoft",
+  "Google",
+  "proselint",
+  "write-good",
+]);
+
+/**
+ * Vale settings from the plugin options, with the GUI's per-request choices
+ * layered on top (`vale`, `valeConfig`, `valeStyle` in opencode.json).
+ */
+function valeSettings(
+  options: Record<string, unknown> | undefined,
+  overrides: { enabled?: boolean; config?: string; style?: string } | undefined,
+): ValeSettings {
+  const enabled = overrides?.enabled ?? options?.vale !== false;
+  const rawConfig = overrides?.config ?? options?.valeConfig;
+  const rawStyle = overrides?.style ?? options?.valeStyle;
+  return {
+    enabled,
+    config:
+      typeof rawConfig === "string" && rawConfig.trim()
+        ? rawConfig.trim()
+        : undefined,
+    style:
+      typeof rawStyle === "string" && VALE_STYLES.has(rawStyle)
+        ? (rawStyle as ValeStyle)
+        : undefined,
+  };
+}
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -113,6 +152,52 @@ export default Plugin.define({
             ? request.models
             : [request.model],
         );
+        const vale = valeSettings(ctx.options, request.vale);
+
+        const generate = async (
+          text: string,
+          model?: { providerID: string; modelID: string; variant?: string },
+        ): Promise<string> => {
+          const result = model
+            ? await ctx.experimental.generate.text({
+                prompt: text,
+                model: {
+                  id: model.modelID,
+                  providerID: model.providerID,
+                  variant: model.variant,
+                },
+              })
+            : await ctx.experimental.generate.text({ prompt: text });
+          return result.text;
+        };
+
+        // Vale checks full-prompt completions only: word and paragraph
+        // suggestions are fragments, and the pass may add one model call.
+        const finish = async (
+          raw: string,
+          model?: { providerID: string; modelID: string; variant?: string },
+        ) => {
+          let suggestions = parseSuggestions(raw, count, request.text);
+          suggestions = await polish(suggestions, model);
+          let notice: string | undefined;
+          if (vale.enabled && request.mode === "prompt" && suggestions.length) {
+            try {
+              const passed = await valePass(suggestions, {
+                lint: valeLinter(vale),
+                repair: (text, findings) =>
+                  generate(buildValeRepairPrompt(text, findings), model),
+                regenerate: (regeneration) => generate(regeneration, model),
+              });
+              suggestions = passed.suggestions;
+              notice = passed.notice;
+            } catch {
+              // A completion never fails because of the style pass.
+            }
+          }
+          return notice
+            ? { suggestions, model, notice }
+            : { suggestions, model };
+        };
 
         // Prompt mode gets one prose-lint pass: a suggestion with proselint
         // findings is repaired once, and kept only if the repair has fewer
@@ -171,13 +256,7 @@ export default Plugin.define({
                   variant: candidate.variant,
                 },
               });
-              return {
-                suggestions: await polish(
-                  parseSuggestions(result.text, count, request.text),
-                  candidate,
-                ),
-                model: candidate,
-              };
+              return await finish(result.text, candidate);
             } catch (error) {
               failures.push(
                 `${candidate.providerID}/${candidate.modelID}: ${errorMessage(error)}`,
@@ -190,11 +269,7 @@ export default Plugin.define({
         }
 
         const result = await ctx.experimental.generate.text({ prompt });
-        return {
-          suggestions: await polish(
-            parseSuggestions(result.text, count, request.text),
-          ),
-        };
+        return await finish(result.text);
       },
       correct: async (input) => {
         const request = input as CorrectInput;

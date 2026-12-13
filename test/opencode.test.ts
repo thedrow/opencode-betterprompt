@@ -19,6 +19,7 @@ const PLUGIN_FILES = [
   "proselint.ts",
   "rpc-def.ts",
   "technical-words.ts",
+  "vale.ts",
 ];
 
 function hasBinary(name: string): boolean {
