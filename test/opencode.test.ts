@@ -97,9 +97,10 @@ test(
       },
     );
     child = proc;
+    if (!proc.stdout || !proc.stderr) throw new Error("expected piped stdio");
     let output = "";
-    proc.stdout!.on("data", (chunk: Buffer) => (output += chunk.toString()));
-    proc.stderr!.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    proc.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    proc.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
 
     const { password, port } = await (async () => {
       for (let attempt = 0; attempt < 100; attempt++) {

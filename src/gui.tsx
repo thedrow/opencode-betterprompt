@@ -375,7 +375,8 @@ export default Plugin.define({
       const configured = Number(option("count"));
       if (Number.isFinite(configured) && configured > 0)
         return Math.min(6, Math.trunc(configured));
-      if (typeof effort().count === "number") return effort().count!;
+      const effortCount = effort().count;
+      if (typeof effortCount === "number") return effortCount;
       return mode === "paragraph" ? 2 : 3;
     }
 
@@ -968,9 +969,10 @@ export default Plugin.define({
         <>
           <Show when={notice()}>
             <div class="writeassist-notice">
-              <span>{notice()!.text}</span>
-              <Show when={notice()!.settings}>
+              <span>{notice()?.text}</span>
+              <Show when={notice()?.settings}>
                 <button
+                  type="button"
                   class="writeassist-button"
                   onClick={() => ctx.layout.settings("writeassist")}
                 >
@@ -1094,6 +1096,7 @@ export default Plugin.define({
                 </span>
               </span>
               <button
+                type="button"
                 class="writeassist-button"
                 onClick={() => cycle(-1)}
                 title="Previous suggestion (Shift+Tab)"
@@ -1101,6 +1104,7 @@ export default Plugin.define({
                 ‹
               </button>
               <button
+                type="button"
                 class="writeassist-button"
                 onClick={() => cycle(1)}
                 title="Next suggestion (Tab)"
@@ -1108,6 +1112,7 @@ export default Plugin.define({
                 ›
               </button>
               <button
+                type="button"
                 class="writeassist-button"
                 onClick={() => regenerate()}
                 title="Regenerate (Ctrl+.)"
@@ -1115,6 +1120,7 @@ export default Plugin.define({
                 ↻
               </button>
               <button
+                type="button"
                 class="writeassist-button"
                 onClick={() => closePanel()}
                 title="Close (Esc)"
@@ -1136,6 +1142,7 @@ export default Plugin.define({
               <For each={panel().suggestions}>
                 {(suggestion, index) => (
                   <button
+                    type="button"
                     class="writeassist-card"
                     classList={{
                       "writeassist-card-active": index() === panel().index,
@@ -1200,6 +1207,7 @@ export default Plugin.define({
                 </div>
                 <div class="writeassist-settings-actions">
                   <button
+                    type="button"
                     class="writeassist-button"
                     onClick={() =>
                       ctx.system.openExternal(
@@ -1210,6 +1218,7 @@ export default Plugin.define({
                     Browse models
                   </button>
                   <button
+                    type="button"
                     class="writeassist-button"
                     onClick={() =>
                       ctx.system.openExternal("https://opencode.ai/docs/models")

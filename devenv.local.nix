@@ -7,8 +7,7 @@
 # `supported.<lang>.min` is required when a language is on; optional max and
 # unsupported bound the range. Versions must be non-EOL entries of the pin's
 # modules/languages/catalog.json.
-_:
-{
+_: {
   name = "opencode-writeassist";
 
   languages.javascript = {
@@ -19,6 +18,9 @@ _:
   supported.javascript.nodejs.min = "26";
 
   # packages = [ pkgs.hello ];
+
+  # dist/ holds the committed generated GUI bundle; lint/format sources only.
+  treefmt.config.settings.global.excludes = [ "dist/**" ];
 
   # .debtmap.toml is generated from these options. Do not edit that file.
   # debtmap.thresholds.complexity = 15;

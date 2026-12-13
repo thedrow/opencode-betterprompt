@@ -220,10 +220,13 @@ function correctLine(line: string, options: AutocorrectOptions): string {
     ? new Set([...ALLOW, ...[...options.allow].map((w) => w.toLowerCase())])
     : ALLOW;
   const canSpell =
-    !options.mapOnly && options.suggest && /^[\x00-\x7F]*$/.test(line);
-  const suggestions = canSpell
-    ? options.suggest!(line)
-    : new Map<number, string[]>();
+    !options.mapOnly &&
+    options.suggest &&
+    [...line].every((ch) => ch.charCodeAt(0) <= 0x7f);
+  const suggestions =
+    canSpell && options.suggest
+      ? options.suggest(line)
+      : new Map<number, string[]>();
 
   const edits: Array<{ start: number; end: number; text: string }> = [];
   for (const match of line.matchAll(WORD)) {

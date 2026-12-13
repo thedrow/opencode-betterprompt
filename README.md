@@ -22,7 +22,7 @@ opencode plugin add github:thedrow/opencode-writeassist
 ```
 
 Once the package is published to npm, `opencode plugin add opencode-writeassist`
-works too. You can also add it to `opencode.json(c)`:
+works too. You can also add it to `opencode.json` (or `opencode.jsonc`):
 
 ```jsonc
 {
