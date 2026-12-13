@@ -375,8 +375,8 @@ describe("BetterPrompt UI", () => {
       "Enter",
       "Esc",
       "Ctrl+.",
-      "Alt+.",
-      "Alt+,",
+      "Alt+Shift+.",
+      "Alt+Shift+,",
       "Alt+T",
       "Alt+C",
     ]);

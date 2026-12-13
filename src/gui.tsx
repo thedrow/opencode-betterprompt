@@ -1091,11 +1091,13 @@ export default Plugin.define({
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing) return;
       const key = event.key;
+      // The host owns Alt+., so the effort chord also accepts the shifted
+      // variants (Alt+Shift+. / Alt+Shift+,) which arrive as > and <.
       if (
         event.altKey &&
         !event.ctrlKey &&
         !event.metaKey &&
-        (key === "." || key === ",")
+        (key === "." || key === "," || key === ">" || key === "<")
       ) {
         const target = composer();
         if (!target || !composerIsActive(target)) return;
@@ -1103,7 +1105,7 @@ export default Plugin.define({
         event.stopPropagation();
         if (event.repeat) return;
         effortHandledAt = Date.now();
-        changeEffort(key === "." ? 1 : -1);
+        changeEffort(key === "." || key === ">" ? 1 : -1);
         return;
       }
       if (event.ctrlKey || event.metaKey || event.altKey) {
@@ -1229,7 +1231,7 @@ export default Plugin.define({
       id: "increase-effort",
       title: "Increase completion effort",
       section: "prompt",
-      bind: "alt+.",
+      bind: "alt+shift+.",
       editable: true,
       run: () => {
         if (Date.now() - effortHandledAt < 250) return;
@@ -1241,7 +1243,7 @@ export default Plugin.define({
       id: "decrease-effort",
       title: "Decrease completion effort",
       section: "prompt",
-      bind: "alt+,",
+      bind: "alt+shift+,",
       editable: true,
       run: () => {
         if (Date.now() - effortHandledAt < 250) return;
@@ -1589,8 +1591,8 @@ export default Plugin.define({
                   <kbd>Ctrl+.</kbd> retry
                 </span>
                 <span class="betterprompt-key">
-                  <kbd>Alt+.</kbd>
-                  <kbd>Alt+,</kbd> effort
+                  <kbd>Alt+Shift+.</kbd>
+                  <kbd>Alt+Shift+,</kbd> effort
                 </span>
                 <span class="betterprompt-key">
                   <kbd>Alt+T</kbd> terse
@@ -1877,7 +1879,7 @@ export default Plugin.define({
             <ui.SettingsRow
               id="effort"
               title="Effort levels"
-              description="Alt+. and Alt+, cycle these levels; each level can pick a model, variant and suggestion count."
+              description="Alt+Shift+. and Alt+Shift+, cycle these levels; each level can pick a model, variant and suggestion count."
             >
               <div class="betterprompt-settings-list">
                 <div>
@@ -1999,7 +2001,8 @@ export default Plugin.define({
                   <kbd>Ctrl+.</kbd> regenerate
                 </div>
                 <div>
-                  <kbd>Alt+.</kbd> / <kbd>Alt+,</kbd> effort up / down
+                  <kbd>Alt+Shift+.</kbd> / <kbd>Alt+Shift+,</kbd> effort up /
+                  down
                 </div>
                 <div>
                   <kbd>Alt+T</kbd> terse mode

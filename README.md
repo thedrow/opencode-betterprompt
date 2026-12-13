@@ -45,7 +45,7 @@ autocorrect-on-send behavior is a server plugin and works everywhere.
 | `Tab` / `Shift+Tab`   | Next / previous suggestion                |
 | `Enter`               | Accept the selected suggestion            |
 | `Ctrl+.`              | Regenerate suggestions                    |
-| `Alt+.` / `Alt+,`     | Increase / decrease completion effort     |
+| `Alt+Shift+.` / `Alt+Shift+,` | Increase / decrease completion effort |
 | `Alt+T`               | Toggle terse ("caveman") mode             |
 | `Alt+C`               | Toggle continuous mode                   |
 | `Esc`                 | Dismiss                                   |
@@ -157,7 +157,7 @@ correction are built into the plugin and are always active in the composer.
   or `write-good`. The profile's style package is downloaded with `vale sync`
   on first use.
 - `effort` - initial effort level, by name or index (default `medium`).
-- `effortLevels` - the levels cycled by `Alt+.` / `Alt+,`. Each level has a
+- `effortLevels` - the levels cycled by `Alt+Shift+.` / `Alt+Shift+,`. Each level has a
   `name`, an optional `model` (`quick`, `smart`, or `provider/model`), an
   optional model `variant`, an optional suggestion `count`, and an optional
   `paid` flag that tries external models before local ones. The defaults are
@@ -205,7 +205,7 @@ pick another provider.
 - The BetterPrompt settings page (**Settings > Extensions**) shows the configured
   models and suggests pulling a tiny local model with
   `ollama pull qwen2.5:0.5b` - completions do not need much juice.
-- `Alt+.` / `Alt+,` change the effort level, which selects the model, optional
+- `Alt+Shift+.` / `Alt+Shift+,` change the effort level, which selects the model, optional
   variant, and number of suggestions. The current level is shown in the bar, and
   the bar always lists the active hotkeys at its top, above the suggestions.
 - Starting a completion while another one is still running interrupts the old
