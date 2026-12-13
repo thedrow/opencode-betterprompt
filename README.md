@@ -17,10 +17,11 @@ mouse or the keyboard.
 ## Install
 
 ```sh
-opencode plugin add opencode-writeassist
+opencode plugin add github:thedrow/opencode-writeassist
 ```
 
-or add it to `opencode.json(c)`:
+Once the package is published to npm, `opencode plugin add opencode-writeassist`
+works too. You can also add it to `opencode.json(c)`:
 
 ```jsonc
 {
