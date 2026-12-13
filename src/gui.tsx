@@ -1,0 +1,499 @@
+import { Command, Plugin, Slot, Style, type Command as CommandItem } from "@opencode/plugin/gui"
+import { For, Show, createEffect, createSignal, on, onCleanup, untrack } from "solid-js"
+import { autocorrectText } from "./autocorrect"
+import { completionDelta } from "./complete"
+import { Complete, type CompletionInput, type CompletionMode, type CompletionOutput } from "./rpc-def"
+
+type PanelState = {
+  open: boolean
+  mode: CompletionMode
+  /** True when the panel opened by itself while typing rather than by hotkey. */
+  auto: boolean
+  loading: boolean
+  error?: string
+  suggestions: string[]
+  index: number
+  /** The composer text the suggestions were requested for. */
+  base: string
+}
+
+const INITIAL: PanelState = {
+  open: false,
+  mode: "word",
+  auto: false,
+  loading: false,
+  suggestions: [],
+  index: 0,
+  base: "",
+}
+
+const CSS = `
+.writeassist-panel {
+  width: min(960px, calc(100% - 24px));
+  margin: 0 auto 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: CanvasText;
+  background: color-mix(in srgb, Canvas 92%, transparent);
+  border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+  backdrop-filter: blur(12px);
+}
+.writeassist-head { display: flex; align-items: center; gap: 8px; min-height: 20px; }
+.writeassist-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: color-mix(in srgb, CanvasText 10%, transparent);
+}
+.writeassist-muted { opacity: 0.62; }
+.writeassist-error { color: #e5484d; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 48ch; }
+.writeassist-grow { flex: 1; }
+.writeassist-hint { white-space: nowrap; }
+.writeassist-button {
+  all: unset;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+  opacity: 0.75;
+  font-size: 13px;
+}
+.writeassist-button:hover { background: color-mix(in srgb, CanvasText 10%, transparent); opacity: 1; }
+.writeassist-cards { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+.writeassist-card {
+  all: unset;
+  cursor: pointer;
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  min-width: 180px;
+  max-width: 320px;
+  flex: 1 0 auto;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
+  background: color-mix(in srgb, CanvasText 3%, transparent);
+}
+.writeassist-card:hover { border-color: color-mix(in srgb, CanvasText 30%, transparent); }
+.writeassist-card-active {
+  border-color: color-mix(in srgb, #4c8dff 70%, CanvasText 10%);
+  background: color-mix(in srgb, #4c8dff 12%, transparent);
+}
+.writeassist-index {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  background: color-mix(in srgb, CanvasText 10%, transparent);
+}
+.writeassist-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.writeassist-preview {
+  max-height: 84px;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: color-mix(in srgb, CanvasText 4%, transparent);
+  opacity: 0.85;
+}
+`
+
+function splitModel(value: string | undefined): { providerID: string; modelID: string } | undefined {
+  if (!value) return undefined
+  const slash = value.indexOf("/")
+  if (slash <= 0 || slash === value.length - 1) return undefined
+  return { providerID: value.slice(0, slash), modelID: value.slice(slash + 1) }
+}
+
+export default Plugin.define({
+  setup(ctx) {
+    const option = (name: string) => ctx.options?.[name]
+    const autoWordEnabled = option("autoWord") !== false
+    const autoWordDelay = Math.max(250, Number(option("autoWordDelay")) || 900)
+    const refreshDelay = Math.max(200, Number(option("refreshDelay")) || 700)
+    const rawAllow = option("allow")
+    const allow: string[] = Array.isArray(rawAllow)
+      ? (rawAllow as readonly unknown[]).filter((word): word is string => typeof word === "string")
+      : []
+    const rawLang = option("lang")
+    const lang = typeof rawLang === "string" ? rawLang : undefined
+    const mapOnly = option("mapOnly") === true
+    const rawQuick = option("quickModel")
+    const rawSmart = option("smartModel")
+    const quickModel = typeof rawQuick === "string" ? rawQuick : undefined
+    const smartModel = typeof rawSmart === "string" ? rawSmart : undefined
+
+    const [panel, setPanel] = createSignal<PanelState>(INITIAL)
+
+    let sequence = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let suppressText: string | undefined
+
+    const composer = () => ctx.screen.current()?.composer
+
+    function schedule(task: () => void, delay: number) {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        timer = undefined
+        task()
+      }, delay)
+    }
+
+    function closePanel() {
+      sequence++
+      setPanel((state) => ({ ...state, open: false, loading: false, error: undefined, suggestions: [] }))
+    }
+
+    function countFor(mode: CompletionMode): number {
+      const configured = Number(option("count"))
+      if (Number.isFinite(configured) && configured > 0) return Math.min(6, Math.trunc(configured))
+      return mode === "paragraph" ? 2 : 3
+    }
+
+    function modelFor(mode: CompletionMode) {
+      const configured = splitModel(mode === "prompt" ? smartModel : quickModel)
+      if (configured) return configured
+      const current = composer()?.model()
+      return current ? { providerID: current.providerID, modelID: current.modelID, variant: current.variant } : undefined
+    }
+
+    async function request(mode: CompletionMode, options: { auto?: boolean } = {}) {
+      const target = composer()
+      if (!target) return
+      const text = target.text()
+      if (!text.trim()) return
+
+      const auto = options.auto === true
+      const count = auto ? 1 : countFor(mode)
+      const id = ++sequence
+      setPanel({ open: true, mode, auto, loading: true, suggestions: [], index: 0, base: text })
+
+      try {
+        const input: CompletionInput = { mode, text, count, model: modelFor(mode) }
+        const result = (await ctx.client.rpc(Complete).complete(input)) as CompletionOutput
+        if (id !== sequence) return
+        const suggestions = Array.isArray(result?.suggestions)
+          ? result.suggestions.filter((suggestion) => typeof suggestion === "string" && suggestion.trim().length > 0)
+          : []
+        setPanel((state) => ({ ...state, loading: false, suggestions, index: 0, open: suggestions.length > 0 }))
+      } catch (error) {
+        if (id !== sequence) return
+        setPanel((state) => ({
+          ...state,
+          loading: false,
+          error: error instanceof Error ? error.message : String(error),
+        }))
+      }
+    }
+
+    function accept(index = untrack(panel).index) {
+      const state = untrack(panel)
+      const suggestion = state.suggestions[index]
+      if (!suggestion) return
+      const target = composer()
+      if (!target) return
+      suppressText = suggestion
+      target.setText(suggestion)
+      target.focus()
+      closePanel()
+    }
+
+    function select(index: number) {
+      setPanel((state) => ({ ...state, index }))
+    }
+
+    function cycle(delta: number) {
+      setPanel((state) =>
+        state.suggestions.length > 0
+          ? { ...state, index: (state.index + delta + state.suggestions.length) % state.suggestions.length }
+          : state,
+      )
+    }
+
+    function regenerate() {
+      const state = untrack(panel)
+      if (!state.open && !state.error) return
+      void request(state.mode, { auto: state.auto })
+    }
+
+    /** Only replace text when the caret is at the end, so a space never jumps the cursor. */
+    function cursorAtEnd(): boolean {
+      if (typeof document === "undefined") return true
+      const active = document.activeElement
+      if (!active) return true
+      if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) {
+        return active.selectionStart === active.value.length && active.selectionEnd === active.value.length
+      }
+      const selection = window.getSelection()
+      if (!selection || selection.rangeCount === 0) return true
+      if (!selection.isCollapsed) return false
+      const range = selection.getRangeAt(0)
+      if (!active.contains(range.endContainer)) return true
+      const whole = document.createRange()
+      whole.selectNodeContents(active)
+      return range.compareBoundaryPoints(Range.END_TO_END, whole) === 0
+    }
+
+    function correctSpace(): boolean {
+      const target = composer()
+      if (!target?.focused()) return false
+      const text = target.text()
+      if (!text || /\s$/.test(text)) return false
+      if (!/[A-Za-z'’-]$/.test(text)) return false
+      if (!cursorAtEnd()) return false
+      const corrected = autocorrectText(text, { allow, lang, mapOnly })
+      if (corrected === text) return false
+      suppressText = corrected + " "
+      target.setText(corrected + " ")
+      closePanel()
+      return true
+    }
+
+    const command = (item: () => CommandItem) => ctx.add(Command, item)
+
+    command(() => ({
+      id: "autocorrect-space",
+      title: "Autocorrect the last word on space",
+      section: "prompt",
+      bind: "space",
+      editable: true,
+      hidden: true,
+      run: () => (correctSpace() ? undefined : false),
+    }))
+
+    command(() => ({
+      id: "complete-word",
+      title: "Complete word",
+      section: "prompt",
+      bind: "ctrl+space",
+      editable: true,
+      run: () => void request("word"),
+    }))
+
+    command(() => ({
+      id: "complete-paragraph",
+      title: "Complete paragraph",
+      section: "prompt",
+      bind: "ctrl+shift+space",
+      editable: true,
+      run: () => void request("paragraph"),
+    }))
+
+    command(() => ({
+      id: "complete-prompt",
+      title: "Complete prompt",
+      section: "prompt",
+      bind: "ctrl+alt+space",
+      editable: true,
+      run: () => void request("prompt"),
+    }))
+
+    command(() => ({
+      id: "next-suggestion",
+      title: "Next completion",
+      section: "prompt",
+      bind: "tab",
+      editable: true,
+      hidden: true,
+      enabled: panel().open,
+      run: () => cycle(1),
+    }))
+
+    command(() => ({
+      id: "previous-suggestion",
+      title: "Previous completion",
+      section: "prompt",
+      bind: "shift+tab",
+      editable: true,
+      hidden: true,
+      enabled: panel().open,
+      run: () => cycle(-1),
+    }))
+
+    command(() => ({
+      id: "accept-suggestion",
+      title: "Accept completion",
+      section: "prompt",
+      bind: "enter",
+      editable: true,
+      hidden: true,
+      enabled: panel().open,
+      run: () => accept(),
+    }))
+
+    command(() => ({
+      id: "dismiss-suggestion",
+      title: "Dismiss completion",
+      section: "prompt",
+      bind: "escape",
+      editable: true,
+      hidden: true,
+      enabled: panel().open,
+      run: () => closePanel(),
+    }))
+
+    command(() => ({
+      id: "regenerate-suggestion",
+      title: "Regenerate completion",
+      section: "prompt",
+      bind: "ctrl+.",
+      editable: true,
+      hidden: true,
+      enabled: panel().open || panel().error !== undefined,
+      run: () => regenerate(),
+    }))
+
+    function Driver() {
+      createEffect(
+        on(
+          () => ctx.screen.current()?.composer.text() ?? "",
+          (text) => {
+            if (suppressText !== undefined && text === suppressText) {
+              suppressText = undefined
+              return
+            }
+
+            const state = untrack(panel)
+            if (!text) {
+              if (state.open) closePanel()
+              return
+            }
+
+            const target = composer()
+            if (!target) return
+
+            // A space or a fence means the current word is done; drop an
+            // automatic word hint instead of refreshing it.
+            if (/[\s`]$/.test(text)) {
+              if (state.open && state.auto) closePanel()
+              return
+            }
+
+            if (state.open) {
+              // Hybrid mode: the user is editing a suggestion, so refine it
+              // with their changes instead of starting over.
+              schedule(() => {
+                const now = untrack(panel)
+                if (now.open && now.base !== text) void request(now.mode, { auto: now.auto })
+              }, refreshDelay)
+              return
+            }
+
+            if (!autoWordEnabled) return
+            if (!target.focused()) return
+            if (text.length < 2 || !/[A-Za-z'’-]$/.test(text)) return
+
+            schedule(() => {
+              if (!untrack(panel).open) void request("word", { auto: true })
+            }, autoWordDelay)
+          },
+          { defer: true },
+        ),
+      )
+
+      onCleanup(() => {
+        if (timer) clearTimeout(timer)
+      })
+
+      return <Panel />
+    }
+
+    function Panel() {
+      const current = () => panel().suggestions[panel().index]
+      const label = () => (panel().mode === "word" ? "Word" : panel().mode === "paragraph" ? "Paragraph" : "Prompt")
+      const display = (suggestion: string) => {
+        if (panel().mode !== "word") return suggestion
+        return completionDelta(panel().base, suggestion) || suggestion
+      }
+
+      return (
+        <Show when={panel().open || panel().error !== undefined}>
+          <div class="writeassist-panel">
+            <div class="writeassist-head">
+              <span class="writeassist-badge">
+                {label()}
+                {panel().auto ? " · auto" : ""}
+              </span>
+              <Show when={panel().loading}>
+                <span class="writeassist-muted">Thinking…</span>
+              </Show>
+              <Show when={panel().error !== undefined}>
+                <span class="writeassist-error" title={panel().error}>
+                  {panel().error}
+                </span>
+              </Show>
+              <Show when={!panel().loading && panel().error === undefined && panel().suggestions.length > 0}>
+                <span class="writeassist-muted">
+                  {panel().index + 1}/{panel().suggestions.length}
+                </span>
+              </Show>
+              <span class="writeassist-grow" />
+              <span class="writeassist-muted writeassist-hint">
+                Tab / Shift+Tab · Enter accept · Ctrl+. retry · Esc close
+              </span>
+              <button class="writeassist-button" onClick={() => cycle(-1)} title="Previous suggestion">
+                ‹
+              </button>
+              <button class="writeassist-button" onClick={() => cycle(1)} title="Next suggestion">
+                ›
+              </button>
+              <button class="writeassist-button" onClick={() => regenerate()} title="Regenerate">
+                ↻
+              </button>
+              <button class="writeassist-button" onClick={() => closePanel()} title="Close">
+                ×
+              </button>
+            </div>
+            <Show when={panel().error !== undefined && panel().suggestions.length === 0}>
+              <div class="writeassist-muted">
+                Check `quickModel` / `smartModel` in the plugin options, or press Ctrl+. to retry.
+              </div>
+            </Show>
+            <div class="writeassist-cards">
+              <For each={panel().suggestions}>
+                {(suggestion, index) => (
+                  <button
+                    class="writeassist-card"
+                    classList={{ "writeassist-card-active": index() === panel().index }}
+                    onClick={() => accept(index())}
+                    onMouseEnter={() => select(index())}
+                    title={suggestion}
+                  >
+                    <span class="writeassist-index">{index() + 1}</span>
+                    <span class="writeassist-text">{display(suggestion)}</span>
+                  </button>
+                )}
+              </For>
+            </div>
+            <Show when={current()}>
+              <div class="writeassist-preview">{current()}</div>
+            </Show>
+          </div>
+        </Show>
+      )
+    }
+
+    ctx.add(Style, CSS)
+    ctx.add(Slot, { at: "window.bottom", render: () => <Driver /> })
+  },
+})

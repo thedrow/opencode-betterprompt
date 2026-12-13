@@ -1,8 +1,11 @@
-import { readFileSync, existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Plugin } from "@opencode/plugin"
+import { aspellSuggester } from "./aspell"
 import { autocorrectText } from "./autocorrect"
+import { buildCompletionPrompt, parseSuggestions } from "./complete"
+import { Complete, type CompletionInput } from "./rpc-def"
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -15,25 +18,62 @@ function loadAllowList(): string[] {
     .filter(Boolean)
 }
 
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []
+}
+
 /**
- * Autocorrects typos in the prose of user prompts before they are admitted.
+ * WriteAssist server part.
  *
- * Skips prompts that carry attachments or @mentions, because rewriting the
- * text would invalidate the mention offsets. Code blocks, inline code, URLs,
- * paths and identifiers are never touched.
+ * - Autocorrects typos in the prose of user prompts before they are admitted.
+ * - Serves completion requests from the desktop GUI through RPC.
+ *
+ * Autocorrection skips prompts that carry attachments or @mentions, because
+ * rewriting the text would invalidate the mention offsets. Code blocks, inline
+ * code, URLs, paths and identifiers are never touched.
  */
 export default Plugin.define({
-  id: "autocorrect",
+  id: "writeassist",
   async setup(ctx) {
-    const extra = Array.isArray(ctx.options?.allow) ? ctx.options.allow.filter((w: unknown) => typeof w === "string") : []
-    const allow = [...loadAllowList(), ...extra]
+    const allow = [...loadAllowList(), ...stringList(ctx.options?.allow)]
     const lang = typeof ctx.options?.lang === "string" ? ctx.options.lang : undefined
     const mapOnly = ctx.options?.mapOnly === true
+    const suggest = mapOnly ? undefined : aspellSuggester(lang)
 
-    await ctx.session.hook("prompt", (event) => {
+    const promptHook = await ctx.session.hook("prompt", (event) => {
       const prompt = event.prompt
       if (prompt.files?.length || prompt.agents?.length || prompt.skills?.length) return
-      prompt.text = autocorrectText(prompt.text, { allow, lang, mapOnly })
+      prompt.text = autocorrectText(prompt.text, { allow, lang, mapOnly, suggest })
     })
+
+    const rpc = await ctx.rpc.register(Complete, {
+      complete: async (input) => {
+        const request = input as CompletionInput
+        if (!request || typeof request.text !== "string" || request.text.trim().length === 0) {
+          return { suggestions: [] }
+        }
+        const count = typeof request.count === "number" ? request.count : 3
+        const prompt = buildCompletionPrompt({
+          mode: request.mode,
+          text: request.text,
+          count,
+          hint: typeof request.hint === "string" ? request.hint : undefined,
+        })
+        const model = request.model
+          ? {
+              id: request.model.modelID,
+              providerID: request.model.providerID,
+              variant: request.model.variant,
+            }
+          : undefined
+        const result = await ctx.experimental.generate.text({ prompt, model })
+        return { suggestions: parseSuggestions(result.text, count, request.text) }
+      },
+    })
+
+    return async () => {
+      await rpc.dispose()
+      await promptHook.dispose()
+    }
   },
 })

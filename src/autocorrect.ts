@@ -1,12 +1,12 @@
-import { spawnSync } from "node:child_process"
-
 /**
  * Prompt autocorrect core.
  *
  * Corrects misspelled English words and common typos in prose while leaving
  * code, inline code, URLs, paths, identifiers and @mentions untouched.
  *
- * Uses `aspell` when it is available; the curated typo map always applies.
+ * This module is pure: it has no Node dependencies, so the desktop GUI can use
+ * it too. Callers that want dictionary spellchecking pass a `suggest` function;
+ * the server part wires one up from `aspell`.
  */
 
 const TYPOS: Record<string, string> = {
@@ -96,22 +96,16 @@ const ALLOW = new Set(
 
 const WORD = /[A-Za-z][A-Za-z'’-]*/g
 
+export type SpellSuggestions = (line: string) => Map<number, string[]>
+
 export type AutocorrectOptions = {
   lang?: string
   /** Extra lowercase words to leave alone. */
   allow?: Iterable<string>
-  /** Disable aspell and only apply the curated typo map. */
+  /** Disable dictionary suggestions and only apply the curated typo map. */
   mapOnly?: boolean
-}
-
-let aspellAvailable: boolean | undefined
-
-function hasAspell(): boolean {
-  if (aspellAvailable === undefined) {
-    const probe = spawnSync("aspell", ["--version"], { timeout: 2000 })
-    aspellAvailable = !probe.error && probe.status === 0
-  }
-  return aspellAvailable
+  /** Dictionary suggestions for a line, keyed by word offset. */
+  suggest?: SpellSuggestions
 }
 
 /** Ranges of a line that must not be touched (code, URLs, paths, identifiers...). */
@@ -135,34 +129,6 @@ function protectedRanges(line: string): Array<[number, number]> {
 
 function isProtected(start: number, end: number, ranges: Array<[number, number]>): boolean {
   return ranges.some(([from, to]) => start < to && end > from)
-}
-
-/** offset -> suggestions, from a single `aspell -a` run on the line. */
-function aspellSuggestions(line: string, lang: string): Map<number, string[]> {
-  const result = new Map<number, string[]>()
-  // A leading space keeps aspell from treating the line as a command; the
-  // offset it reports includes that space, so subtract one.
-  const run = spawnSync("aspell", ["-a", `--lang=${lang}`], {
-    input: ` ${line}\n`,
-    encoding: "utf8",
-    timeout: 5000,
-  })
-  if (run.error || run.status !== 0 || !run.stdout) return result
-  for (const out of run.stdout.split("\n")) {
-    if (!out.startsWith("& ")) continue
-    const match = /^& (\S+) \d+ (\d+): (.*)$/.exec(out)
-    if (!match) continue
-    const offset = Number(match[2]) - 1
-    if (offset < 0) continue
-    result.set(
-      offset,
-      match[3]
-        .split(", ")
-        .map((item) => item.trim())
-        .filter(Boolean),
-    )
-  }
-  return result
 }
 
 function matchCase(source: string, replacement: string): string {
@@ -217,9 +183,8 @@ function bestSuggestion(word: string, suggestions: readonly string[]): string | 
 function correctLine(line: string, options: AutocorrectOptions): string {
   const ranges = protectedRanges(line)
   const allow = options.allow ? new Set([...ALLOW, ...[...options.allow].map((w) => w.toLowerCase())]) : ALLOW
-  const lang = options.lang ?? "en_US"
-  const canSpell = !options.mapOnly && hasAspell() && /^[\x00-\x7F]*$/.test(line)
-  const suggestions = canSpell ? aspellSuggestions(line, lang) : new Map<number, string[]>()
+  const canSpell = !options.mapOnly && options.suggest && /^[\x00-\x7F]*$/.test(line)
+  const suggestions = canSpell ? options.suggest!(line) : new Map<number, string[]>()
 
   const edits: Array<{ start: number; end: number; text: string }> = []
   for (const match of line.matchAll(WORD)) {

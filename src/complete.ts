@@ -1,0 +1,145 @@
+/**
+ * Prompt construction and response parsing for model-backed completions.
+ *
+ * Pure on purpose: the server turns these prompts into text with a model, and
+ * the tests exercise them without a model.
+ */
+
+export type CompletionMode = "word" | "paragraph" | "prompt"
+
+export type CompletionRequest = {
+  mode: CompletionMode
+  /** The composer text at the moment of the request. */
+  text: string
+  /** How many alternatives to ask for. */
+  count?: number
+  /** An earlier suggestion the user is refining, when known. */
+  hint?: string
+}
+
+const MODE_TASK: Record<CompletionMode, string> = {
+  word: "Complete the word or short phrase the user is currently typing. Each suggestion changes only the end of the text; everything before it stays byte-for-byte identical.",
+  paragraph:
+    "Continue the text with one useful paragraph of two to five sentences. Each suggestion takes a different angle and moves the prompt forward.",
+  prompt:
+    "Rewrite and complete the text into a clear, specific, actionable prompt for a coding agent. Preserve every constraint, name, path and code block the user gave. Each suggestion is a distinct alternative.",
+}
+
+function clampCount(count: number | undefined): number {
+  if (!Number.isFinite(count)) return 3
+  return Math.max(1, Math.min(6, Math.trunc(count as number)))
+}
+
+export function buildCompletionPrompt(request: CompletionRequest): string {
+  const count = clampCount(request.count)
+  const text = request.text.length > 12_000 ? request.text.slice(0, 12_000) : request.text
+  const hint = request.hint && request.hint !== text && request.hint.length <= 12_000 ? request.hint : undefined
+
+  return [
+    "You are WriteAssist, a completion engine inside a prompt composer for an AI coding agent.",
+    "",
+    `TASK: ${MODE_TASK[request.mode]}`,
+    "",
+    `Return exactly ${count} suggestion${count === 1 ? "" : "s"} as a JSON array of strings, for example ["...", "..."].`,
+    "",
+    "RULES:",
+    "- Every suggestion is the ENTIRE resulting prompt text, ready to replace the composer. Never return a fragment, a label or an explanation.",
+    "- Keep the user's language, wording, formatting, code blocks, paths and names unless the task is to rewrite the prompt.",
+    "- The current text may blend an earlier suggestion with the user's own edits. Treat the current text as authoritative: keep those edits and refine around them instead of reverting to the earlier suggestion.",
+    "- Make the suggestions meaningfully different from each other.",
+    "- Do not wrap the JSON in a code fence.",
+    "",
+    hint ? "EARLIER SUGGESTION THE USER IS REFINING:" : "",
+    hint ? "<<<" : "",
+    hint ?? "",
+    hint ? ">>>" : "",
+    hint ? "" : "",
+    "CURRENT TEXT:",
+    "<<<",
+    text,
+    ">>>",
+  ]
+    .filter((line, index, lines) => line !== "" || (index > 0 && lines[index - 1] !== ""))
+    .join("\n")
+}
+
+function stripFence(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^```[a-zA-Z]*\s*/, "")
+    .replace(/\s*```$/, "")
+    .trim()
+}
+
+function cleanSuggestion(value: string): string {
+  let text = value.trim()
+  // Only unwrap a quote pair that covers the whole string; prompts often
+  // contain quotes of their own.
+  const first = text[0]
+  const last = text[text.length - 1]
+  if (text.length > 1 && (first === '"' || first === "'") && last === first && !text.slice(1, -1).includes(first)) {
+    text = text.slice(1, -1).trim()
+  }
+  return text
+}
+
+/**
+ * Turn a model reply into suggestions. Accepts a JSON array (bare or fenced),
+ * a JSON object with a `suggestions` array, or one suggestion per line.
+ */
+export function parseSuggestions(raw: string, count = 3, current?: string): string[] {
+  const cleaned = stripFence(raw)
+  if (!cleaned) return []
+
+  let values: unknown
+  const start = cleaned.indexOf("[")
+  const end = cleaned.lastIndexOf("]")
+  if (start >= 0 && end > start) {
+    try {
+      values = JSON.parse(cleaned.slice(start, end + 1))
+    } catch {
+      values = undefined
+    }
+  }
+  if (values === undefined) {
+    const objectStart = cleaned.indexOf("{")
+    const objectEnd = cleaned.lastIndexOf("}")
+    if (objectStart >= 0 && objectEnd > objectStart) {
+      try {
+        const parsed = JSON.parse(cleaned.slice(objectStart, objectEnd + 1)) as { suggestions?: unknown }
+        if (Array.isArray(parsed.suggestions)) values = parsed.suggestions
+      } catch {
+        values = undefined
+      }
+    }
+  }
+  if (values === undefined) {
+    values = cleaned
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, ""))
+      .filter((line) => line.trim().length > 0)
+  }
+
+  const limit = Math.max(1, Math.min(6, count))
+  const seen = new Set<string>()
+  const suggestions: string[] = []
+  for (const value of Array.isArray(values) ? values : [values]) {
+    if (typeof value !== "string") continue
+    const suggestion = cleanSuggestion(value)
+    if (!suggestion) continue
+    if (current !== undefined && suggestion === current.trim()) continue
+    if (seen.has(suggestion)) continue
+    seen.add(suggestion)
+    suggestions.push(suggestion)
+    if (suggestions.length >= limit) break
+  }
+  return suggestions
+}
+
+/** The part of a suggestion that is new, for a compact word-mode display. */
+export function completionDelta(base: string, suggestion: string): string {
+  let index = 0
+  const limit = Math.min(base.length, suggestion.length)
+  while (index < limit && base[index] === suggestion[index]) index++
+  return suggestion.slice(index).trimStart()
+}

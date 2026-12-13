@@ -1,0 +1,63 @@
+import { Rpc } from "@opencode/plugin/rpc"
+
+/**
+ * The completion contract shared by the server part and the desktop GUI.
+ *
+ * The GUI sends the composer text and the model it wants; the server part owns
+ * the model call and returns ready-to-use replacement texts.
+ */
+
+export type CompletionMode = "word" | "paragraph" | "prompt"
+
+export type CompletionModel = {
+  providerID: string
+  modelID: string
+  variant?: string
+}
+
+export type CompletionInput = {
+  mode: CompletionMode
+  text: string
+  count?: number
+  hint?: string
+  model?: CompletionModel
+}
+
+export type CompletionOutput = {
+  suggestions: string[]
+}
+
+export const Complete = Rpc.define({
+  id: "writeassist.complete",
+  methods: {
+    complete: {
+      input: {
+        type: "object",
+        properties: {
+          mode: { type: "string", enum: ["word", "paragraph", "prompt"] },
+          text: { type: "string" },
+          count: { type: "integer", minimum: 1, maximum: 6 },
+          hint: { type: "string" },
+          model: {
+            type: "object",
+            properties: {
+              providerID: { type: "string" },
+              modelID: { type: "string" },
+              variant: { type: "string" },
+            },
+            required: ["providerID", "modelID"],
+          },
+        },
+        required: ["mode", "text"],
+      },
+      output: {
+        type: "object",
+        properties: {
+          suggestions: { type: "array", items: { type: "string" } },
+        },
+        required: ["suggestions"],
+      },
+    },
+  },
+  events: {},
+})
