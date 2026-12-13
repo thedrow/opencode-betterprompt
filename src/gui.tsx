@@ -835,7 +835,9 @@ export default Plugin.define({
           index: 0,
           // A manual request always answers: an empty result shows
           // "No results" instead of silently closing the panel.
-          open: suggestions.length > 0 || !auto,
+          // Keep the panel visible once it is open: empty results render a
+          // "No results" row instead of closing it.
+          open: suggestions.length > 0 || !auto || state.open,
           model: result?.model ?? state.model,
           duration,
           eta: undefined,
@@ -1284,6 +1286,9 @@ export default Plugin.define({
               // with their changes instead of starting over. Do not retry a
               // failed request on every keystroke; Ctrl+. retries on demand.
               if (state.error !== undefined) return;
+              // Nothing to refine: an empty panel only keeps refreshing in
+              // continuous mode.
+              if (state.suggestions.length === 0 && !continuous()) return;
               schedule(() => {
                 const now = untrack(panel);
                 if (!now.open || now.base === text) return;
