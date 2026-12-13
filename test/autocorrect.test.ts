@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { autocorrectText, type SpellSuggestions } from "../src/autocorrect.ts";
 
@@ -91,6 +92,48 @@ test("rejects suggestions that only truncate the word", () => {
   assert.equal(
     autocorrectText("say helo now", { suggest: truncating }),
     "say helo now",
+  );
+});
+
+/** Words from the shipped allow list, loaded the same way the plugin does. */
+function shippedAllow(): string[] {
+  return readFileSync(new URL("../src/allow.txt", import.meta.url), "utf8")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/#.*$/, "").trim())
+    .filter(Boolean);
+}
+
+test("leaves allow-listed product, project and CLI names alone", () => {
+  const words = [
+    "Muse",
+    "excalidraw",
+    "hoppscotch",
+    "worldmonitor",
+    "MiroFish",
+  ];
+  // Pretend the dictionary knows nothing and suggests a plural for each name.
+  const pluralizing: SpellSuggestions = (line) => {
+    const result = new Map<number, string[]>();
+    for (const word of words) {
+      const index = line.toLowerCase().indexOf(word.toLowerCase());
+      if (index >= 0) result.set(index, [`${word.toLowerCase()}s`]);
+    }
+    return result;
+  };
+  // The suggester would rewrite the names if they were not allow-listed.
+  assert.equal(
+    autocorrectText("excalidraw", { suggest: pluralizing }),
+    "excalidraws",
+  );
+  const input = words.join(" ");
+  assert.equal(
+    autocorrectText(input, { suggest: pluralizing, allow: shippedAllow() }),
+    input,
+  );
+  // A real typo is still corrected with the shipped allow list in place.
+  assert.equal(
+    autocorrectText("teh", { suggest: pluralizing, allow: shippedAllow() }),
+    "the",
   );
 });
 

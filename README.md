@@ -366,6 +366,27 @@ feedback log (default `$XDG_STATE_HOME/betterprompt/feedback.jsonl`); an empty
 string ignores feedback. A failed model call is reported
 once; the loop then keeps the best guide so far.
 
+### Allow list
+
+`src/allow.txt` lists words autocorrect must never change. It is read at
+runtime and merged with the `allow` option, and it is grouped by source:
+people and local projects, product names (such as Muse), single-token GitHub
+project names, and common CLIs.
+
+The GitHub group is a curated snapshot, refreshed by hand rather than
+generated, because star counts move daily and the query needs an authenticated
+`gh`:
+
+```sh
+gh api "search/repositories?q=stars:>50000&sort=stars&order=desc&per_page=100" \
+  --paginate --jq '.items[] | [.stargazers_count, .name] | @tsv'
+```
+
+Fetched on 2026-12-14 from the top 300 results. Only single-token names are
+kept (no spaces, punctuation or digits), generic English words are dropped, and
+brand casing is preserved. Add new names to the matching group, keep each group
+sorted and deduplicated, and do not add a word that is a common misspelling.
+
 ## Development environment
 
 Scaffolded with Copier from `devenv-stdlib/devenv-stdlib-template`, so this
