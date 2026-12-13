@@ -1,45 +1,77 @@
-import assert from "node:assert/strict"
-import { test } from "node:test"
-import { buildCompletionPrompt, completionDelta, parseSuggestions } from "../src/complete.ts"
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  buildCompletionPrompt,
+  completionDelta,
+  parseSuggestions,
+} from "../src/complete.ts";
 
 test("parses a bare JSON array", () => {
-  assert.deepEqual(parseSuggestions('["one", "two", "three"]', 3), ["one", "two", "three"])
-})
+  assert.deepEqual(parseSuggestions('["one", "two", "three"]', 3), [
+    "one",
+    "two",
+    "three",
+  ]);
+});
 
 test("parses a fenced JSON array", () => {
-  assert.deepEqual(parseSuggestions('```json\n["one", "two"]\n```', 3), ["one", "two"])
-})
+  assert.deepEqual(parseSuggestions('```json\n["one", "two"]\n```', 3), [
+    "one",
+    "two",
+  ]);
+});
 
 test("parses an object with a suggestions array", () => {
-  assert.deepEqual(parseSuggestions('{"suggestions": ["one", "two"]}', 3), ["one", "two"])
-})
+  assert.deepEqual(parseSuggestions('{"suggestions": ["one", "two"]}', 3), [
+    "one",
+    "two",
+  ]);
+});
 
 test("falls back to one suggestion per line", () => {
-  assert.deepEqual(parseSuggestions("1. first\n2. second\n\n- third", 3), ["first", "second", "third"])
-})
+  assert.deepEqual(parseSuggestions("1. first\n2. second\n\n- third", 3), [
+    "first",
+    "second",
+    "third",
+  ]);
+});
 
 test("dedupes, drops the current text and respects the limit", () => {
-  assert.deepEqual(parseSuggestions('["a", "a", "b", "c"]', 2, "a"), ["b", "c"])
-})
+  assert.deepEqual(parseSuggestions('["a", "a", "b", "c"]', 2, "a"), [
+    "b",
+    "c",
+  ]);
+});
 
 test("unwraps whole-string quotes but keeps inner ones", () => {
-  assert.deepEqual(parseSuggestions('["\\"quoted\\" inner"]', 1), ['"quoted" inner'])
-})
+  assert.deepEqual(parseSuggestions('["\\"quoted\\" inner"]', 1), [
+    '"quoted" inner',
+  ]);
+});
 
 test("builds a prompt with the text, mode and count", () => {
-  const prompt = buildCompletionPrompt({ mode: "paragraph", text: "Explain the bug", count: 2 })
-  assert.match(prompt, /Continue the text with one useful paragraph/)
-  assert.match(prompt, /exactly 2 suggestions/)
-  assert.match(prompt, /Explain the bug/)
-})
+  const prompt = buildCompletionPrompt({
+    mode: "paragraph",
+    text: "Explain the bug",
+    count: 2,
+  });
+  assert.match(prompt, /Continue the text with one useful paragraph/);
+  assert.match(prompt, /exactly 2 suggestions/);
+  assert.match(prompt, /Explain the bug/);
+});
 
 test("mentions the earlier suggestion when refining", () => {
-  const prompt = buildCompletionPrompt({ mode: "prompt", text: "Fix it", hint: "Fix the parser", count: 2 })
-  assert.match(prompt, /EARLIER SUGGESTION/)
-  assert.match(prompt, /Fix the parser/)
-})
+  const prompt = buildCompletionPrompt({
+    mode: "prompt",
+    text: "Fix it",
+    hint: "Fix the parser",
+    count: 2,
+  });
+  assert.match(prompt, /EARLIER SUGGESTION/);
+  assert.match(prompt, /Fix the parser/);
+});
 
 test("computes the new part of a word completion", () => {
-  assert.equal(completionDelta("I rec", "I receive"), "eive")
-  assert.equal(completionDelta("same", "same"), "")
-})
+  assert.equal(completionDelta("I rec", "I receive"), "eive");
+  assert.equal(completionDelta("same", "same"), "");
+});

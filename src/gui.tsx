@@ -1,8 +1,23 @@
-import { Command, Plugin, SettingsPage, Slot, Style, type Command as CommandItem } from "@opencode/plugin/gui"
-import { For, Show, createEffect, createSignal, on, onCleanup, untrack } from "solid-js"
-import { autocorrectText } from "./autocorrect"
-import { completionDelta } from "./complete"
-import { parseModel, uniqueModels } from "./models"
+import {
+  Command,
+  Plugin,
+  SettingsPage,
+  Slot,
+  Style,
+  type Command as CommandItem,
+} from "@opencode/plugin/gui";
+import {
+  For,
+  Show,
+  createEffect,
+  createSignal,
+  on,
+  onCleanup,
+  untrack,
+} from "solid-js";
+import { autocorrectText } from "./autocorrect";
+import { completionDelta } from "./complete";
+import { parseModel, uniqueModels } from "./models";
 import {
   Complete,
   type CompletionInput,
@@ -10,65 +25,77 @@ import {
   type CompletionModel,
   type CompletionOutput,
   type CorrectOutput,
-} from "./rpc-def"
+} from "./rpc-def";
 
 type PanelState = {
-  open: boolean
-  mode: CompletionMode
+  open: boolean;
+  mode: CompletionMode;
   /** True when the panel opened by itself while typing rather than by hotkey. */
-  auto: boolean
-  loading: boolean
-  error?: string
-  suggestions: string[]
-  index: number
+  auto: boolean;
+  loading: boolean;
+  error?: string;
+  suggestions: string[];
+  index: number;
   /** The composer text the suggestions were requested for. */
-  base: string
+  base: string;
   /** The model that answered, after any fallback. */
-  model?: CompletionModel
+  model?: CompletionModel;
   /** When the request started, for the elapsed-time display. */
-  startedAt?: number
+  startedAt?: number;
   /** Estimated duration in ms, from earlier requests in this mode. */
-  eta?: number
+  eta?: number;
   /** How long the last finished request took, in ms. */
-  duration?: number
-}
+  duration?: number;
+};
 
 type EffortLevel = {
-  name: string
+  name: string;
   /** "quick", "smart", or an explicit `provider/model`. */
-  model?: string
-  variant?: string
-  count?: number
-}
+  model?: string;
+  variant?: string;
+  count?: number;
+};
 
 const DEFAULT_EFFORT: EffortLevel[] = [
   { name: "low", model: "quick", count: 1 },
   { name: "medium", model: "quick", count: 3 },
   { name: "high", model: "smart", count: 5 },
-]
+];
 
 function parseEffortLevels(value: unknown): EffortLevel[] {
-  if (!Array.isArray(value) || value.length === 0) return DEFAULT_EFFORT
-  const levels: EffortLevel[] = []
+  if (!Array.isArray(value) || value.length === 0) return DEFAULT_EFFORT;
+  const levels: EffortLevel[] = [];
   for (const item of value) {
     if (typeof item === "string" && item.trim()) {
-      levels.push({ name: item.trim() })
-      continue
+      levels.push({ name: item.trim() });
+      continue;
     }
-    if (!item || typeof item !== "object") continue
-    const record = item as Record<string, unknown>
-    const name = typeof record.name === "string" && record.name.trim() ? record.name.trim() : `level ${levels.length + 1}`
-    const model = typeof record.model === "string" && record.model ? record.model : undefined
-    const variant = typeof record.variant === "string" && record.variant ? record.variant : undefined
-    const count = Number(record.count)
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const name =
+      typeof record.name === "string" && record.name.trim()
+        ? record.name.trim()
+        : `level ${levels.length + 1}`;
+    const model =
+      typeof record.model === "string" && record.model
+        ? record.model
+        : undefined;
+    const variant =
+      typeof record.variant === "string" && record.variant
+        ? record.variant
+        : undefined;
+    const count = Number(record.count);
     levels.push({
       name,
       model,
       variant,
-      count: Number.isFinite(count) && count > 0 ? Math.min(6, Math.trunc(count)) : undefined,
-    })
+      count:
+        Number.isFinite(count) && count > 0
+          ? Math.min(6, Math.trunc(count))
+          : undefined,
+    });
   }
-  return levels.length > 0 ? levels : DEFAULT_EFFORT
+  return levels.length > 0 ? levels : DEFAULT_EFFORT;
 }
 
 const INITIAL: PanelState = {
@@ -79,7 +106,7 @@ const INITIAL: PanelState = {
   suggestions: [],
   index: 0,
   base: "",
-}
+};
 
 const CSS = `
 .writeassist-panel {
@@ -227,121 +254,153 @@ const CSS = `
   background: color-mix(in srgb, CanvasText 8%, transparent);
 }
 .writeassist-settings-actions { display: flex; gap: 6px; }
-`
+`;
 
 export default Plugin.define({
   setup(ctx) {
-    const option = (name: string) => ctx.options?.[name]
-    const autoWordEnabled = option("autoWord") !== false
-    const autoWordDelay = Math.max(250, Number(option("autoWordDelay")) || 900)
-    const refreshDelay = Math.max(200, Number(option("refreshDelay")) || 700)
-    const rawAllow = option("allow")
+    const option = (name: string) => ctx.options?.[name];
+    const autoWordEnabled = option("autoWord") !== false;
+    const autoWordDelay = Math.max(250, Number(option("autoWordDelay")) || 900);
+    const refreshDelay = Math.max(200, Number(option("refreshDelay")) || 700);
+    const rawAllow = option("allow");
     const allow: string[] = Array.isArray(rawAllow)
-      ? (rawAllow as readonly unknown[]).filter((word): word is string => typeof word === "string")
-      : []
-    const rawLang = option("lang")
-    const lang = typeof rawLang === "string" ? rawLang : undefined
-    const mapOnly = option("mapOnly") === true
-    const rawQuick = option("quickModel")
-    const rawSmart = option("smartModel")
-    const quickModel = typeof rawQuick === "string" ? rawQuick : undefined
-    const smartModel = typeof rawSmart === "string" ? rawSmart : undefined
-    const rawFallbacks = option("fallbackModels")
+      ? (rawAllow as readonly unknown[]).filter(
+          (word): word is string => typeof word === "string",
+        )
+      : [];
+    const rawLang = option("lang");
+    const lang = typeof rawLang === "string" ? rawLang : undefined;
+    const mapOnly = option("mapOnly") === true;
+    const rawQuick = option("quickModel");
+    const rawSmart = option("smartModel");
+    const quickModel = typeof rawQuick === "string" ? rawQuick : undefined;
+    const smartModel = typeof rawSmart === "string" ? rawSmart : undefined;
+    const rawFallbacks = option("fallbackModels");
     const fallbackModels: string[] = Array.isArray(rawFallbacks)
-      ? (rawFallbacks as readonly unknown[]).filter((item): item is string => typeof item === "string")
-      : []
-    const rawLocal = option("localModels")
+      ? (rawFallbacks as readonly unknown[]).filter(
+          (item): item is string => typeof item === "string",
+        )
+      : [];
+    const rawLocal = option("localModels");
     const localModels: string[] = Array.isArray(rawLocal)
-      ? (rawLocal as readonly unknown[]).filter((item): item is string => typeof item === "string")
-      : []
-    const preferredTTL = Math.max(10_000, Number(option("preferredTTL")) || 300_000)
-    const effortLevels = parseEffortLevels(option("effortLevels"))
-    const rawEffort = option("effort")
+      ? (rawLocal as readonly unknown[]).filter(
+          (item): item is string => typeof item === "string",
+        )
+      : [];
+    const preferredTTL = Math.max(
+      10_000,
+      Number(option("preferredTTL")) || 300_000,
+    );
+    const effortLevels = parseEffortLevels(option("effortLevels"));
+    const rawEffort = option("effort");
     const initialEffort = (() => {
       if (typeof rawEffort === "string") {
-        const byName = effortLevels.findIndex((level) => level.name === rawEffort)
-        if (byName >= 0) return byName
+        const byName = effortLevels.findIndex(
+          (level) => level.name === rawEffort,
+        );
+        if (byName >= 0) return byName;
       }
-      const byIndex = Number(rawEffort)
-      if (Number.isInteger(byIndex) && byIndex >= 0 && byIndex < effortLevels.length) return byIndex
-      return Math.min(1, effortLevels.length - 1)
-    })()
+      const byIndex = Number(rawEffort);
+      if (
+        Number.isInteger(byIndex) &&
+        byIndex >= 0 &&
+        byIndex < effortLevels.length
+      )
+        return byIndex;
+      return Math.min(1, effortLevels.length - 1);
+    })();
 
-    type Notice = { text: string; settings?: boolean }
-    const [panel, setPanel] = createSignal<PanelState>(INITIAL)
-    const [effortIndex, setEffortIndex] = createSignal(initialEffort)
-    const [notice, setNotice] = createSignal<Notice | undefined>()
+    type Notice = { text: string; settings?: boolean };
+    const [panel, setPanel] = createSignal<PanelState>(INITIAL);
+    const [effortIndex, setEffortIndex] = createSignal(initialEffort);
+    const [notice, setNotice] = createSignal<Notice | undefined>();
 
     /** The last model that answered, per mode, so an exhausted model is skipped next time. */
-    const preferred: Partial<Record<CompletionMode, { model: CompletionModel; at: number }>> = {}
+    const preferred: Partial<
+      Record<CompletionMode, { model: CompletionModel; at: number }>
+    > = {};
     /** Recent request durations per mode, used for the ETA. */
-    const durations: Partial<Record<CompletionMode, number[]>> = {}
+    const durations: Partial<Record<CompletionMode, number[]>> = {};
     /** Backoff state shared by automatic requests. */
-    let failure: { message: string; attempt: number; until: number } | undefined
+    let failure:
+      { message: string; attempt: number; until: number } | undefined;
     /** Timestamp of the last effort key handled by the DOM listener. */
-    let effortHandledAt = 0
+    let effortHandledAt = 0;
 
-    let sequence = 0
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let noticeTimer: ReturnType<typeof setTimeout> | undefined
-    let suppressText: string | undefined
+    let sequence = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+    let suppressText: string | undefined;
 
-    const composer = () => ctx.screen.current()?.composer
-    const effort = () => effortLevels[effortIndex()] ?? effortLevels[0]
+    const composer = () => ctx.screen.current()?.composer;
+    const effort = () => effortLevels[effortIndex()] ?? effortLevels[0];
 
     function flash(message: string, settings = false, duration = 1800) {
-      setNotice({ text: message, settings })
-      if (noticeTimer) clearTimeout(noticeTimer)
-      noticeTimer = setTimeout(() => setNotice(undefined), duration)
+      setNotice({ text: message, settings });
+      if (noticeTimer) clearTimeout(noticeTimer);
+      noticeTimer = setTimeout(() => setNotice(undefined), duration);
     }
 
     function schedule(task: () => void, delay: number) {
-      if (timer) clearTimeout(timer)
+      if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
-        timer = undefined
-        task()
-      }, delay)
+        timer = undefined;
+        task();
+      }, delay);
     }
 
     function closePanel() {
-      sequence++
-      setPanel((state) => ({ ...state, open: false, loading: false, error: undefined, suggestions: [] }))
+      sequence++;
+      setPanel((state) => ({
+        ...state,
+        open: false,
+        loading: false,
+        error: undefined,
+        suggestions: [],
+      }));
     }
 
     function composerModel(): CompletionModel | undefined {
-      const current = composer()?.model()
-      return current ? { providerID: current.providerID, modelID: current.modelID, variant: current.variant } : undefined
+      const current = composer()?.model();
+      return current
+        ? {
+            providerID: current.providerID,
+            modelID: current.modelID,
+            variant: current.variant,
+          }
+        : undefined;
     }
 
     function countFor(mode: CompletionMode): number {
-      const configured = Number(option("count"))
-      if (Number.isFinite(configured) && configured > 0) return Math.min(6, Math.trunc(configured))
-      if (typeof effort().count === "number") return effort().count!
-      return mode === "paragraph" ? 2 : 3
+      const configured = Number(option("count"));
+      if (Number.isFinite(configured) && configured > 0)
+        return Math.min(6, Math.trunc(configured));
+      if (typeof effort().count === "number") return effort().count!;
+      return mode === "paragraph" ? 2 : 3;
     }
 
     /** The model the current effort level asks for, before fallbacks. */
     function effortModel(mode: CompletionMode): CompletionModel | undefined {
-      const level = effort()
-      const role = level.model ?? (mode === "prompt" ? "smart" : "quick")
+      const level = effort();
+      const role = level.model ?? (mode === "prompt" ? "smart" : "quick");
       const base =
         role === "quick"
           ? (parseModel(quickModel) ?? composerModel())
           : role === "smart"
             ? (parseModel(smartModel) ?? composerModel())
-            : (parseModel(role) ?? composerModel())
-      if (!base) return undefined
-      return level.variant ? { ...base, variant: level.variant } : base
+            : (parseModel(role) ?? composerModel());
+      if (!base) return undefined;
+      return level.variant ? { ...base, variant: level.variant } : base;
     }
 
     function freshPreferred(mode: CompletionMode): CompletionModel | undefined {
-      const entry = preferred[mode]
-      if (!entry) return undefined
+      const entry = preferred[mode];
+      if (!entry) return undefined;
       if (Date.now() - entry.at > preferredTTL) {
-        delete preferred[mode]
-        return undefined
+        delete preferred[mode];
+        return undefined;
       }
-      return entry.model
+      return entry.model;
     }
 
     /**
@@ -351,9 +410,9 @@ export default Plugin.define({
      * fallbacks and finally the composer model.
      */
     function modelChain(mode: CompletionMode): CompletionModel[] {
-      const levelModel = effortModel(mode)
-      const quick = parseModel(quickModel)
-      const smart = parseModel(smartModel)
+      const levelModel = effortModel(mode);
+      const quick = parseModel(quickModel);
+      const smart = parseModel(smartModel);
       return uniqueModels([
         freshPreferred(mode),
         ...localModels.map((value) => parseModel(value)),
@@ -362,83 +421,98 @@ export default Plugin.define({
         quick,
         ...fallbackModels.map((value) => parseModel(value)),
         composerModel(),
-      ])
+      ]);
     }
 
     function backoffDelay(attempt: number): number {
-      return Math.min(60_000, 2_000 * 2 ** Math.max(0, attempt - 1))
+      return Math.min(60_000, 2_000 * 2 ** Math.max(0, attempt - 1));
     }
 
     /** Drop a failure once its backoff window has passed, so the next one is a new episode. */
     function expireFailure() {
-      if (failure !== undefined && Date.now() >= failure.until) failure = undefined
+      if (failure !== undefined && Date.now() >= failure.until)
+        failure = undefined;
     }
 
     function inBackoff(): boolean {
-      expireFailure()
-      return failure !== undefined
+      expireFailure();
+      return failure !== undefined;
     }
 
     function recordFailure(message: string, auto: boolean) {
-      expireFailure()
-      const attempt = (failure?.attempt ?? 0) + 1
-      const until = Date.now() + backoffDelay(attempt)
-      const first = failure === undefined
-      failure = { message, attempt, until }
+      expireFailure();
+      const attempt = (failure?.attempt ?? 0) + 1;
+      const until = Date.now() + backoffDelay(attempt);
+      const first = failure === undefined;
+      failure = { message, attempt, until };
       if (first) {
-        const seconds = Math.round(backoffDelay(attempt) / 1000)
-        flash(`Completions unavailable: ${shortError(message)} Retrying in ${seconds}s.`, true, 5000)
+        const seconds = Math.round(backoffDelay(attempt) / 1000);
+        flash(
+          `Completions unavailable: ${shortError(message)} Retrying in ${seconds}s.`,
+          true,
+          5000,
+        );
       }
       if (auto) {
-        closePanel()
+        closePanel();
       } else {
-        setPanel((state) => ({ ...state, loading: false, error: message }))
+        setPanel((state) => ({ ...state, loading: false, error: message }));
       }
     }
 
     function recordSuccess() {
-      if (!failure) return
-      failure = undefined
-      flash("Completion model recovered.")
+      if (!failure) return;
+      failure = undefined;
+      flash("Completion model recovered.");
     }
 
     function shortError(message: string): string {
-      const clean = message.replace(/\s+/g, " ").trim()
-      return clean.length > 140 ? `${clean.slice(0, 137)}…` : clean
+      const clean = message.replace(/\s+/g, " ").trim();
+      return clean.length > 140 ? `${clean.slice(0, 137)}…` : clean;
     }
 
     /** Rough ETA from the median of the last few requests in this mode. */
     function estimate(mode: CompletionMode): number {
-      const samples = durations[mode]
-      if (!samples || samples.length === 0) return 1500
-      const sorted = [...samples].sort((a, b) => a - b)
-      const middle = sorted.length >> 1
-      return Math.round(sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2)
+      const samples = durations[mode];
+      if (!samples || samples.length === 0) return 1500;
+      const sorted = [...samples].sort((a, b) => a - b);
+      const middle = sorted.length >> 1;
+      return Math.round(
+        sorted.length % 2 === 1
+          ? sorted[middle]
+          : (sorted[middle - 1] + sorted[middle]) / 2,
+      );
     }
 
     function recordDuration(mode: CompletionMode, ms: number) {
-      const samples = durations[mode] ?? []
-      samples.push(ms)
-      if (samples.length > 5) samples.shift()
-      durations[mode] = samples
+      const samples = durations[mode] ?? [];
+      samples.push(ms);
+      if (samples.length > 5) samples.shift();
+      durations[mode] = samples;
     }
 
-    async function request(mode: CompletionMode, options: { auto?: boolean } = {}) {
-      const target = composer()
-      if (!target) return
-      const text = target.text()
-      if (!text.trim()) return
+    async function request(
+      mode: CompletionMode,
+      options: { auto?: boolean } = {},
+    ) {
+      const target = composer();
+      if (!target) return;
+      const text = target.text();
+      if (!text.trim()) return;
 
-      const auto = options.auto === true
-      if (auto && inBackoff()) return
-      const models = modelChain(mode)
+      const auto = options.auto === true;
+      if (auto && inBackoff()) return;
+      const models = modelChain(mode);
       if (models.length === 0) {
-        flash("No completion model configured. Set quickModel or smartModel.", true)
-        return
+        flash(
+          "No completion model configured. Set quickModel or smartModel.",
+          true,
+        );
+        return;
       }
-      const count = auto ? 1 : countFor(mode)
-      const id = ++sequence
-      const startedAt = Date.now()
+      const count = auto ? 1 : countFor(mode);
+      const id = ++sequence;
+      const startedAt = Date.now();
       setPanel({
         open: true,
         mode,
@@ -450,20 +524,32 @@ export default Plugin.define({
         startedAt,
         eta: estimate(mode),
         duration: undefined,
-      })
+      });
 
       try {
         // `model` mirrors the primary candidate for older server parts.
-        const input: CompletionInput = { mode, text, count, models, model: models[0] }
-        const result = (await ctx.client.rpc(Complete).complete(input)) as CompletionOutput
-        if (id !== sequence) return
-        const duration = Date.now() - startedAt
-        recordDuration(mode, duration)
-        if (result?.model) preferred[mode] = { model: result.model, at: Date.now() }
-        recordSuccess()
+        const input: CompletionInput = {
+          mode,
+          text,
+          count,
+          models,
+          model: models[0],
+        };
+        const result = (await ctx.client
+          .rpc(Complete)
+          .complete(input)) as CompletionOutput;
+        if (id !== sequence) return;
+        const duration = Date.now() - startedAt;
+        recordDuration(mode, duration);
+        if (result?.model)
+          preferred[mode] = { model: result.model, at: Date.now() };
+        recordSuccess();
         const suggestions = Array.isArray(result?.suggestions)
-          ? result.suggestions.filter((suggestion) => typeof suggestion === "string" && suggestion.trim().length > 0)
-          : []
+          ? result.suggestions.filter(
+              (suggestion) =>
+                typeof suggestion === "string" && suggestion.trim().length > 0,
+            )
+          : [];
         setPanel((state) => ({
           ...state,
           loading: false,
@@ -473,134 +559,171 @@ export default Plugin.define({
           model: result?.model ?? state.model,
           duration,
           eta: undefined,
-        }))
+        }));
       } catch (error) {
-        if (id !== sequence) return
-        recordFailure(error instanceof Error ? error.message : String(error), auto)
+        if (id !== sequence) return;
+        recordFailure(
+          error instanceof Error ? error.message : String(error),
+          auto,
+        );
       }
     }
 
     function accept(index = untrack(panel).index) {
-      const state = untrack(panel)
-      const suggestion = state.suggestions[index]
-      if (!suggestion) return
-      const target = composer()
-      if (!target) return
-      suppressText = suggestion
-      target.setText(suggestion)
-      target.focus()
-      closePanel()
+      const state = untrack(panel);
+      const suggestion = state.suggestions[index];
+      if (!suggestion) return;
+      const target = composer();
+      if (!target) return;
+      suppressText = suggestion;
+      target.setText(suggestion);
+      target.focus();
+      closePanel();
     }
 
     function select(index: number) {
-      setPanel((state) => ({ ...state, index }))
+      setPanel((state) => ({ ...state, index }));
     }
 
     function cycle(delta: number) {
       setPanel((state) =>
         state.suggestions.length > 0
-          ? { ...state, index: (state.index + delta + state.suggestions.length) % state.suggestions.length }
+          ? {
+              ...state,
+              index:
+                (state.index + delta + state.suggestions.length) %
+                state.suggestions.length,
+            }
           : state,
-      )
+      );
     }
 
     function regenerate() {
-      const state = untrack(panel)
-      if (!state.open && !state.error) return
-      void request(state.mode, { auto: state.auto })
+      const state = untrack(panel);
+      if (!state.open && !state.error) return;
+      void request(state.mode, { auto: state.auto });
     }
 
     function changeEffort(delta: number) {
-      const next = Math.max(0, Math.min(effortLevels.length - 1, effortIndex() + delta))
+      const next = Math.max(
+        0,
+        Math.min(effortLevels.length - 1, effortIndex() + delta),
+      );
       if (next === effortIndex()) {
-        flash(`Effort: ${effort().name} (${delta > 0 ? "maximum" : "minimum"})`)
-        return
+        flash(
+          `Effort: ${effort().name} (${delta > 0 ? "maximum" : "minimum"})`,
+        );
+        return;
       }
-      setEffortIndex(next)
+      setEffortIndex(next);
       // The desired model changed, so forget which fallback answered last.
-      for (const mode of Object.keys(preferred) as CompletionMode[]) delete preferred[mode]
-      const level = effortLevels[next]
-      flash(`Effort: ${level.name}${level.count ? ` · ${level.count} suggestions` : ""}`)
-      const state = untrack(panel)
-      if (state.open) void request(state.mode, { auto: state.auto })
+      for (const mode of Object.keys(preferred) as CompletionMode[])
+        delete preferred[mode];
+      const level = effortLevels[next];
+      flash(
+        `Effort: ${level.name}${level.count ? ` · ${level.count} suggestions` : ""}`,
+      );
+      const state = untrack(panel);
+      if (state.open) void request(state.mode, { auto: state.auto });
     }
 
     /** Only replace text when the caret is at the end, so a space never jumps the cursor. */
     function cursorAtEnd(): boolean {
-      if (typeof document === "undefined") return true
-      const active = document.activeElement
-      if (!active) return true
-      if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) {
-        return active.selectionStart === active.value.length && active.selectionEnd === active.value.length
+      if (typeof document === "undefined") return true;
+      const active = document.activeElement;
+      if (!active) return true;
+      if (
+        active instanceof HTMLTextAreaElement ||
+        active instanceof HTMLInputElement
+      ) {
+        return (
+          active.selectionStart === active.value.length &&
+          active.selectionEnd === active.value.length
+        );
       }
-      const selection = window.getSelection()
-      if (!selection || selection.rangeCount === 0) return true
-      if (!selection.isCollapsed) return false
-      const range = selection.getRangeAt(0)
-      if (!active.contains(range.endContainer)) return true
-      const whole = document.createRange()
-      whole.selectNodeContents(active)
-      return range.compareBoundaryPoints(Range.END_TO_END, whole) === 0
+      const selection = window.getSelection();
+      if (!selection || selection.rangeCount === 0) return true;
+      if (!selection.isCollapsed) return false;
+      const range = selection.getRangeAt(0);
+      if (!active.contains(range.endContainer)) return true;
+      const whole = document.createRange();
+      whole.selectNodeContents(active);
+      return range.compareBoundaryPoints(Range.END_TO_END, whole) === 0;
     }
 
-    const PUNCTUATION = new Set([",", ".", ";", ":", "!", "?"])
+    const PUNCTUATION = new Set([",", ".", ";", ":", "!", "?"]);
 
     /** The end of a word: letters and combining marks in any script, plus inner apostrophes. */
-    const WORD_END = /[\p{L}\p{M}'’-]+$/u
+    const WORD_END = /[\p{L}\p{M}'’-]+$/u;
 
     function activeEditor(): HTMLElement | undefined {
-      if (typeof document === "undefined") return undefined
-      const active = document.activeElement
-      if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) return active
-      if (active instanceof HTMLElement && active.isContentEditable) return active
-      return undefined
+      if (typeof document === "undefined") return undefined;
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLTextAreaElement ||
+        active instanceof HTMLInputElement
+      )
+        return active;
+      if (active instanceof HTMLElement && active.isContentEditable)
+        return active;
+      return undefined;
     }
 
     function editorValue(element: HTMLElement): string | undefined {
-      if (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) return element.value
-      return element.innerText ?? element.textContent ?? undefined
+      if (
+        element instanceof HTMLTextAreaElement ||
+        element instanceof HTMLInputElement
+      )
+        return element.value;
+      return element.innerText ?? element.textContent ?? undefined;
     }
 
     /**
      * The composer API reports focus unreliably in the desktop app, so also
      * accept the case where the focused DOM editor holds the composer text.
      */
-    function composerIsActive(target: NonNullable<ReturnType<typeof composer>>): boolean {
-      if (target.focused()) return true
-      const active = activeEditor()
-      if (!active) return false
-      const value = editorValue(active)
-      return value !== undefined && value.trimEnd() === target.text().trimEnd()
+    function composerIsActive(
+      target: NonNullable<ReturnType<typeof composer>>,
+    ): boolean {
+      if (target.focused()) return true;
+      const active = activeEditor();
+      if (!active) return false;
+      const value = editorValue(active);
+      return value !== undefined && value.trimEnd() === target.text().trimEnd();
     }
 
-    function correctionTarget(): { target: NonNullable<ReturnType<typeof composer>>; text: string } | undefined {
-      const target = composer()
-      if (!target || !composerIsActive(target)) return undefined
-      const text = target.text()
-      if (!text || /\s$/.test(text)) return undefined
-      if (!WORD_END.test(text)) return undefined
-      if (!cursorAtEnd()) return undefined
-      return { target, text }
+    function correctionTarget():
+      | { target: NonNullable<ReturnType<typeof composer>>; text: string }
+      | undefined {
+      const target = composer();
+      if (!target || !composerIsActive(target)) return undefined;
+      const text = target.text();
+      if (!text || /\s$/.test(text)) return undefined;
+      if (!WORD_END.test(text)) return undefined;
+      if (!cursorAtEnd()) return undefined;
+      return { target, text };
     }
 
     async function correctOnServer(text: string): Promise<string | undefined> {
       try {
-        const result = (await ctx.client.rpc(Complete).correct({ text, lang })) as CorrectOutput
-        return typeof result?.text === "string" ? result.text : undefined
+        const result = (await ctx.client
+          .rpc(Complete)
+          .correct({ text, lang })) as CorrectOutput;
+        return typeof result?.text === "string" ? result.text : undefined;
       } catch {
-        return undefined
+        return undefined;
       }
     }
 
     /** Server word fixes, including misses, so each word is asked about once. */
-    const corrections = new Map<string, string | undefined>()
+    const corrections = new Map<string, string | undefined>();
 
     function cacheCorrection(word: string, fixed: string | undefined) {
       if (!corrections.has(word) && corrections.size >= 200) {
-        const oldest = corrections.keys().next().value
-        if (oldest !== undefined) corrections.delete(oldest)
+        const oldest = corrections.keys().next().value;
+        if (oldest !== undefined) corrections.delete(oldest);
       }
-      corrections.set(word, fixed)
+      corrections.set(word, fixed);
     }
 
     /**
@@ -610,66 +733,74 @@ export default Plugin.define({
      * if the text has not changed in the meantime.
      */
     function applyCorrection(key: string, event?: KeyboardEvent) {
-      const found = correctionTarget()
-      if (!found) return
-      const { target, text } = found
-      const corrected = autocorrectText(text, { allow, lang, mapOnly })
+      const found = correctionTarget();
+      if (!found) return;
+      const { target, text } = found;
+      const corrected = autocorrectText(text, { allow, lang, mapOnly });
       if (corrected !== text) {
-        event?.preventDefault()
-        event?.stopPropagation()
-        suppressText = corrected + key
-        target.setText(corrected + key)
-        closePanel()
-        return
+        event?.preventDefault();
+        event?.stopPropagation();
+        suppressText = corrected + key;
+        target.setText(corrected + key);
+        closePanel();
+        return;
       }
-      const wordStart = text.search(WORD_END)
-      const word = wordStart >= 0 ? text.slice(wordStart) : ""
-      if (!word) return
+      const wordStart = text.search(WORD_END);
+      const word = wordStart >= 0 ? text.slice(wordStart) : "";
+      if (!word) return;
       const applyWord = (fixedWord: string | undefined) => {
-        if (!fixedWord || fixedWord === word) return
-        const current = composer()
-        if (!current) return
-        const now = current.text()
-        if (!now.startsWith(text.slice(0, wordStart) + word)) return
-        const next = now.slice(0, wordStart) + fixedWord + now.slice(wordStart + word.length)
-        suppressText = next
-        current.setText(next)
-      }
+        if (!fixedWord || fixedWord === word) return;
+        const current = composer();
+        if (!current) return;
+        const now = current.text();
+        if (!now.startsWith(text.slice(0, wordStart) + word)) return;
+        const next =
+          now.slice(0, wordStart) +
+          fixedWord +
+          now.slice(wordStart + word.length);
+        suppressText = next;
+        current.setText(next);
+      };
       if (corrections.has(word)) {
-        applyWord(corrections.get(word))
-        return
+        applyWord(corrections.get(word));
+        return;
       }
       void correctOnServer(text).then((fixed) => {
-        if (fixed === undefined) return
-        const fixedWord = WORD_END.exec(fixed)?.[0]
-        cacheCorrection(word, fixedWord)
-        applyWord(fixedWord)
-      })
+        if (fixed === undefined) return;
+        const fixedWord = WORD_END.exec(fixed)?.[0];
+        cacheCorrection(word, fixedWord);
+        applyWord(fixedWord);
+      });
     }
 
     function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing) return
-      const key = event.key
-      if (event.altKey && !event.ctrlKey && !event.metaKey && (key === "." || key === ",")) {
-        const target = composer()
-        if (!target || !composerIsActive(target)) return
-        event.preventDefault()
-        event.stopPropagation()
-        if (event.repeat) return
-        effortHandledAt = Date.now()
-        changeEffort(key === "." ? 1 : -1)
-        return
+      if (event.defaultPrevented || event.isComposing) return;
+      const key = event.key;
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        (key === "." || key === ",")
+      ) {
+        const target = composer();
+        if (!target || !composerIsActive(target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        effortHandledAt = Date.now();
+        changeEffort(key === "." ? 1 : -1);
+        return;
       }
-      if (event.ctrlKey || event.metaKey || event.altKey) return
-      if (key !== " " && !PUNCTUATION.has(key)) return
-      applyCorrection(key, event)
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (key !== " " && !PUNCTUATION.has(key)) return;
+      applyCorrection(key, event);
     }
 
     if (typeof document !== "undefined") {
-      document.addEventListener("keydown", onKeyDown, true)
+      document.addEventListener("keydown", onKeyDown, true);
     }
 
-    const command = (item: () => CommandItem) => ctx.add(Command, item)
+    const command = (item: () => CommandItem) => ctx.add(Command, item);
 
     command(() => ({
       id: "complete-word",
@@ -678,7 +809,7 @@ export default Plugin.define({
       bind: "ctrl+space",
       editable: true,
       run: () => void request("word"),
-    }))
+    }));
 
     command(() => ({
       id: "complete-paragraph",
@@ -687,7 +818,7 @@ export default Plugin.define({
       bind: "ctrl+shift+space",
       editable: true,
       run: () => void request("paragraph"),
-    }))
+    }));
 
     command(() => ({
       id: "complete-prompt",
@@ -696,7 +827,7 @@ export default Plugin.define({
       bind: "ctrl+alt+space",
       editable: true,
       run: () => void request("prompt"),
-    }))
+    }));
 
     command(() => ({
       id: "next-suggestion",
@@ -707,7 +838,7 @@ export default Plugin.define({
       hidden: true,
       enabled: panel().open && panel().suggestions.length > 0,
       run: () => cycle(1),
-    }))
+    }));
 
     command(() => ({
       id: "previous-suggestion",
@@ -718,7 +849,7 @@ export default Plugin.define({
       hidden: true,
       enabled: panel().open && panel().suggestions.length > 0,
       run: () => cycle(-1),
-    }))
+    }));
 
     command(() => ({
       id: "accept-suggestion",
@@ -729,7 +860,7 @@ export default Plugin.define({
       hidden: true,
       enabled: panel().open && panel().suggestions.length > 0,
       run: () => accept(),
-    }))
+    }));
 
     command(() => ({
       id: "dismiss-suggestion",
@@ -740,7 +871,7 @@ export default Plugin.define({
       hidden: true,
       enabled: panel().open,
       run: () => closePanel(),
-    }))
+    }));
 
     command(() => ({
       id: "regenerate-suggestion",
@@ -751,7 +882,7 @@ export default Plugin.define({
       hidden: true,
       enabled: panel().open || panel().error !== undefined,
       run: () => regenerate(),
-    }))
+    }));
 
     command(() => ({
       id: "increase-effort",
@@ -760,10 +891,10 @@ export default Plugin.define({
       bind: "alt+.",
       editable: true,
       run: () => {
-        if (Date.now() - effortHandledAt < 250) return
-        changeEffort(1)
+        if (Date.now() - effortHandledAt < 250) return;
+        changeEffort(1);
       },
-    }))
+    }));
 
     command(() => ({
       id: "decrease-effort",
@@ -772,10 +903,10 @@ export default Plugin.define({
       bind: "alt+,",
       editable: true,
       run: () => {
-        if (Date.now() - effortHandledAt < 250) return
-        changeEffort(-1)
+        if (Date.now() - effortHandledAt < 250) return;
+        changeEffort(-1);
       },
-    }))
+    }));
 
     function Driver() {
       createEffect(
@@ -783,54 +914,55 @@ export default Plugin.define({
           () => ctx.screen.current()?.composer.text() ?? "",
           (text) => {
             if (suppressText !== undefined && text === suppressText) {
-              suppressText = undefined
-              return
+              suppressText = undefined;
+              return;
             }
 
-            const state = untrack(panel)
+            const state = untrack(panel);
             if (!text) {
-              if (state.open) closePanel()
-              return
+              if (state.open) closePanel();
+              return;
             }
 
-            const target = composer()
-            if (!target) return
+            const target = composer();
+            if (!target) return;
 
             // A space or a fence means the current word is done; drop an
             // automatic word hint instead of refreshing it.
             if (/[\s`]$/.test(text)) {
-              if (state.open && state.auto) closePanel()
-              return
+              if (state.open && state.auto) closePanel();
+              return;
             }
 
             if (state.open) {
               // Hybrid mode: the user is editing a suggestion, so refine it
               // with their changes instead of starting over. Do not retry a
               // failed request on every keystroke; Ctrl+. retries on demand.
-              if (state.error !== undefined) return
+              if (state.error !== undefined) return;
               schedule(() => {
-                const now = untrack(panel)
-                if (now.open && now.base !== text) void request(now.mode, { auto: now.auto })
-              }, refreshDelay)
-              return
+                const now = untrack(panel);
+                if (now.open && now.base !== text)
+                  void request(now.mode, { auto: now.auto });
+              }, refreshDelay);
+              return;
             }
 
-            if (!autoWordEnabled) return
-            if (!target.focused()) return
-            if (text.length < 2 || !WORD_END.test(text)) return
+            if (!autoWordEnabled) return;
+            if (!target.focused()) return;
+            if (text.length < 2 || !WORD_END.test(text)) return;
 
             schedule(() => {
-              if (!untrack(panel).open) void request("word", { auto: true })
-            }, autoWordDelay)
+              if (!untrack(panel).open) void request("word", { auto: true });
+            }, autoWordDelay);
           },
           { defer: true },
         ),
-      )
+      );
 
       onCleanup(() => {
-        if (timer) clearTimeout(timer)
-        if (noticeTimer) clearTimeout(noticeTimer)
-      })
+        if (timer) clearTimeout(timer);
+        if (noticeTimer) clearTimeout(noticeTimer);
+      });
 
       return (
         <>
@@ -838,7 +970,10 @@ export default Plugin.define({
             <div class="writeassist-notice">
               <span>{notice()!.text}</span>
               <Show when={notice()!.settings}>
-                <button class="writeassist-button" onClick={() => ctx.layout.settings("writeassist")}>
+                <button
+                  class="writeassist-button"
+                  onClick={() => ctx.layout.settings("writeassist")}
+                >
                   Model settings
                 </button>
               </Show>
@@ -846,49 +981,59 @@ export default Plugin.define({
           </Show>
           <Panel />
         </>
-      )
+      );
     }
 
     function Panel() {
-      const current = () => panel().suggestions[panel().index]
-      const label = () => (panel().mode === "word" ? "Word" : panel().mode === "paragraph" ? "Paragraph" : "Prompt")
+      const current = () => panel().suggestions[panel().index];
+      const label = () =>
+        panel().mode === "word"
+          ? "Word"
+          : panel().mode === "paragraph"
+            ? "Paragraph"
+            : "Prompt";
       const modelLabel = () => {
-        const model = panel().model
-        return model ? `${model.providerID}/${model.modelID}` : ""
-      }
+        const model = panel().model;
+        return model ? `${model.providerID}/${model.modelID}` : "";
+      };
       const display = (suggestion: string) => {
-        if (panel().mode !== "word") return suggestion
-        return completionDelta(panel().base, suggestion) || suggestion
-      }
+        if (panel().mode !== "word") return suggestion;
+        return completionDelta(panel().base, suggestion) || suggestion;
+      };
 
-      const [tick, setTick] = createSignal(0)
+      const [tick, setTick] = createSignal(0);
       createEffect(
         on(
           () => panel().loading,
           (loading) => {
-            if (!loading) return
-            const interval = setInterval(() => setTick((value) => value + 1), 250)
-            onCleanup(() => clearInterval(interval))
+            if (!loading) return;
+            const interval = setInterval(
+              () => setTick((value) => value + 1),
+              250,
+            );
+            onCleanup(() => clearInterval(interval));
           },
         ),
-      )
+      );
       const elapsed = () => {
-        tick()
-        const started = panel().startedAt
-        return started ? Math.max(0, Date.now() - started) : 0
-      }
+        tick();
+        const started = panel().startedAt;
+        return started ? Math.max(0, Date.now() - started) : 0;
+      };
       const status = () => {
-        const state = panel()
+        const state = panel();
         if (state.loading) {
-          const elapsedMs = elapsed()
-          const eta = state.eta ?? 0
-          if (eta > 0 && elapsedMs > eta) return `${(elapsedMs / 1000).toFixed(1)}s · slower than usual`
-          return `${(elapsedMs / 1000).toFixed(1)}s / ~${(Math.max(eta, elapsedMs) / 1000).toFixed(1)}s`
+          const elapsedMs = elapsed();
+          const eta = state.eta ?? 0;
+          if (eta > 0 && elapsedMs > eta)
+            return `${(elapsedMs / 1000).toFixed(1)}s · slower than usual`;
+          return `${(elapsedMs / 1000).toFixed(1)}s / ~${(Math.max(eta, elapsedMs) / 1000).toFixed(1)}s`;
         }
-        if (state.error !== undefined || state.duration === undefined) return ""
-        const count = state.suggestions.length
-        return `${count} suggestion${count === 1 ? "" : "s"} in ${(state.duration / 1000).toFixed(1)}s`
-      }
+        if (state.error !== undefined || state.duration === undefined)
+          return "";
+        const count = state.suggestions.length;
+        return `${count} suggestion${count === 1 ? "" : "s"} in ${(state.duration / 1000).toFixed(1)}s`;
+      };
 
       return (
         <Show when={panel().open || panel().error !== undefined}>
@@ -909,13 +1054,22 @@ export default Plugin.define({
                   {panel().error}
                 </span>
               </Show>
-              <Show when={!panel().loading && panel().error === undefined && panel().suggestions.length > 0}>
+              <Show
+                when={
+                  !panel().loading &&
+                  panel().error === undefined &&
+                  panel().suggestions.length > 0
+                }
+              >
                 <span class="writeassist-muted">
                   {panel().index + 1}/{panel().suggestions.length}
                 </span>
               </Show>
               <Show when={panel().model !== undefined}>
-                <span class="writeassist-muted writeassist-model" title={modelLabel()}>
+                <span
+                  class="writeassist-muted writeassist-model"
+                  title={modelLabel()}
+                >
                   via {modelLabel()}
                 </span>
               </Show>
@@ -939,22 +1093,43 @@ export default Plugin.define({
                   <kbd>Esc</kbd> close
                 </span>
               </span>
-              <button class="writeassist-button" onClick={() => cycle(-1)} title="Previous suggestion (Shift+Tab)">
+              <button
+                class="writeassist-button"
+                onClick={() => cycle(-1)}
+                title="Previous suggestion (Shift+Tab)"
+              >
                 ‹
               </button>
-              <button class="writeassist-button" onClick={() => cycle(1)} title="Next suggestion (Tab)">
+              <button
+                class="writeassist-button"
+                onClick={() => cycle(1)}
+                title="Next suggestion (Tab)"
+              >
                 ›
               </button>
-              <button class="writeassist-button" onClick={() => regenerate()} title="Regenerate (Ctrl+.)">
+              <button
+                class="writeassist-button"
+                onClick={() => regenerate()}
+                title="Regenerate (Ctrl+.)"
+              >
                 ↻
               </button>
-              <button class="writeassist-button" onClick={() => closePanel()} title="Close (Esc)">
+              <button
+                class="writeassist-button"
+                onClick={() => closePanel()}
+                title="Close (Esc)"
+              >
                 ×
               </button>
             </div>
-            <Show when={panel().error !== undefined && panel().suggestions.length === 0}>
+            <Show
+              when={
+                panel().error !== undefined && panel().suggestions.length === 0
+              }
+            >
               <div class="writeassist-muted">
-                Check `quickModel` / `smartModel` in the plugin options, or press Ctrl+. to retry.
+                Check `quickModel` / `smartModel` in the plugin options, or
+                press Ctrl+. to retry.
               </div>
             </Show>
             <div class="writeassist-cards">
@@ -962,7 +1137,9 @@ export default Plugin.define({
                 {(suggestion, index) => (
                   <button
                     class="writeassist-card"
-                    classList={{ "writeassist-card-active": index() === panel().index }}
+                    classList={{
+                      "writeassist-card-active": index() === panel().index,
+                    }}
                     onClick={() => accept(index())}
                     onMouseEnter={() => select(index())}
                     title={suggestion}
@@ -978,11 +1155,11 @@ export default Plugin.define({
             </Show>
           </div>
         </Show>
-      )
+      );
     }
 
     function Settings() {
-      const ui = ctx.ui
+      const ui = ctx.ui;
       return (
         <ui.SettingsLayout
           title="WriteAssist"
@@ -997,8 +1174,16 @@ export default Plugin.define({
               <div class="writeassist-settings-list">
                 <div>Quick: {quickModel ?? "composer model"}</div>
                 <div>Smart: {smartModel ?? "composer model"}</div>
-                <div>Local: {localModels.length > 0 ? localModels.join(", ") : "none"}</div>
-                <div>Fallbacks: {fallbackModels.length > 0 ? fallbackModels.join(", ") : "none"}</div>
+                <div>
+                  Local:{" "}
+                  {localModels.length > 0 ? localModels.join(", ") : "none"}
+                </div>
+                <div>
+                  Fallbacks:{" "}
+                  {fallbackModels.length > 0
+                    ? fallbackModels.join(", ")
+                    : "none"}
+                </div>
               </div>
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -1007,23 +1192,28 @@ export default Plugin.define({
               description="Completions do not need much juice, so a tiny model is enough."
             >
               <div class="writeassist-settings-list">
-                <div>
-                  Install Ollama, then pull a tiny model:
-                </div>
+                <div>Install Ollama, then pull a tiny model:</div>
                 <code>ollama pull qwen2.5:0.5b</code>
                 <div>
-                  Then set <code>localModels</code> to <code>["ollama/qwen2.5:0.5b"]</code>.
+                  Then set <code>localModels</code> to{" "}
+                  <code>["ollama/qwen2.5:0.5b"]</code>.
                 </div>
                 <div class="writeassist-settings-actions">
                   <button
                     class="writeassist-button"
-                    onClick={() => ctx.system.openExternal("https://ollama.com/library/qwen2.5")}
+                    onClick={() =>
+                      ctx.system.openExternal(
+                        "https://ollama.com/library/qwen2.5",
+                      )
+                    }
                   >
                     Browse models
                   </button>
                   <button
                     class="writeassist-button"
-                    onClick={() => ctx.system.openExternal("https://opencode.ai/docs/models")}
+                    onClick={() =>
+                      ctx.system.openExternal("https://opencode.ai/docs/models")
+                    }
                   >
                     OpenCode models
                   </button>
@@ -1043,28 +1233,37 @@ export default Plugin.define({
             </ui.SettingsRow>
           </ui.SettingsSection>
         </ui.SettingsLayout>
-      )
+      );
     }
 
     ctx.add(SettingsPage, {
       id: "writeassist",
       icon: "settings-gear",
       get title() {
-        return "WriteAssist"
+        return "WriteAssist";
       },
       entries: [
-        { id: "models", title: "Completion models", keywords: "quick smart local fallback" },
-        { id: "download", title: "Download a small local model", keywords: "ollama free tiny" },
+        {
+          id: "models",
+          title: "Completion models",
+          keywords: "quick smart local fallback",
+        },
+        {
+          id: "download",
+          title: "Download a small local model",
+          keywords: "ollama free tiny",
+        },
         { id: "effort", title: "Effort levels", keywords: "effort hotkey" },
       ],
       render: () => <Settings />,
-    })
+    });
 
-    ctx.add(Style, CSS)
-    ctx.add(Slot, { at: "window.bottom", render: () => <Driver /> })
+    ctx.add(Style, CSS);
+    ctx.add(Slot, { at: "window.bottom", render: () => <Driver /> });
 
     return () => {
-      if (typeof document !== "undefined") document.removeEventListener("keydown", onKeyDown, true)
-    }
+      if (typeof document !== "undefined")
+        document.removeEventListener("keydown", onKeyDown, true);
+    };
   },
-})
+});

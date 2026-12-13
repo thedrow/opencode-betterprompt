@@ -7,8 +7,7 @@
 # `supported.<lang>.min` is required when a language is on; optional max and
 # unsupported bound the range. Versions must be non-EOL entries of the pin's
 # modules/languages/catalog.json.
-{ ... }:
-{
+_: {
   name = "opencode-writeassist";
 
   languages.javascript = {

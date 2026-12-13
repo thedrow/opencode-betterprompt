@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process"
-import type { SpellSuggestions } from "./autocorrect"
+import { spawnSync } from "node:child_process";
+import type { SpellSuggestions } from "./autocorrect";
 
 /**
  * Server-side dictionary suggestions from `aspell`.
@@ -8,46 +8,46 @@ import type { SpellSuggestions } from "./autocorrect"
  * built-ins, can share the pure correction logic.
  */
 
-let available: boolean | undefined
+let available: boolean | undefined;
 
 function hasAspell(): boolean {
   if (available === undefined) {
-    const probe = spawnSync("aspell", ["--version"], { timeout: 2000 })
-    available = !probe.error && probe.status === 0
+    const probe = spawnSync("aspell", ["--version"], { timeout: 2000 });
+    available = !probe.error && probe.status === 0;
   }
-  return available
+  return available;
 }
 
 /** offset -> suggestions, from a single `aspell -a` run on the line. */
 function aspellSuggestions(line: string, lang: string): Map<number, string[]> {
-  const result = new Map<number, string[]>()
+  const result = new Map<number, string[]>();
   // A leading space keeps aspell from treating the line as a command; the
   // offset it reports includes that space, so subtract one.
   const run = spawnSync("aspell", ["-a", `--lang=${lang}`], {
     input: ` ${line}\n`,
     encoding: "utf8",
     timeout: 5000,
-  })
-  if (run.error || run.status !== 0 || !run.stdout) return result
+  });
+  if (run.error || run.status !== 0 || !run.stdout) return result;
   for (const out of run.stdout.split("\n")) {
-    if (!out.startsWith("& ")) continue
-    const match = /^& (\S+) \d+ (\d+): (.*)$/.exec(out)
-    if (!match) continue
-    const offset = Number(match[2]) - 1
-    if (offset < 0) continue
+    if (!out.startsWith("& ")) continue;
+    const match = /^& (\S+) \d+ (\d+): (.*)$/.exec(out);
+    if (!match) continue;
+    const offset = Number(match[2]) - 1;
+    if (offset < 0) continue;
     result.set(
       offset,
       match[3]
         .split(", ")
         .map((item) => item.trim())
         .filter(Boolean),
-    )
+    );
   }
-  return result
+  return result;
 }
 
 /** A dictionary suggester for `autocorrectText`, or undefined without aspell. */
 export function aspellSuggester(lang = "en_US"): SpellSuggestions | undefined {
-  if (!hasAspell()) return undefined
-  return (line) => aspellSuggestions(line, lang)
+  if (!hasAspell()) return undefined;
+  return (line) => aspellSuggestions(line, lang);
 }

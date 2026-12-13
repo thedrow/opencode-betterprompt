@@ -25,6 +25,12 @@
   # The server-side spell checker used by the plugin and its headless test.
   packages = [ (pkgs.aspellWithDicts (dicts: [ dicts.en ])) ];
 
+  # `devenv test` (run by CI) installs dependencies and runs the suite.
+  enterTest = ''
+    npm ci
+    npm test
+  '';
+
   # Project policy (all shipped by the loader above):
   # linters.nixfmt.enable = true;
   # debtmap.thresholds.complexity = 15;

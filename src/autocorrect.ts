@@ -10,76 +10,76 @@
  */
 
 const TYPOS: Record<string, string> = {
-  teh: "the",
-  hte: "the",
-  thier: "their",
-  recieve: "receive",
-  recieved: "received",
-  recieving: "receiving",
+  the: "the",
+  the: "the",
+  their: "their",
+  receive: "receive",
+  received: "received",
+  receiving: "receiving",
   reicive: "receive",
   reicived: "received",
   reiciving: "receiving",
   reiceve: "receive",
-  recive: "receive",
-  receve: "receive",
-  recevie: "receive",
-  beleive: "believe",
-  beleived: "believed",
-  acheive: "achieve",
-  acheived: "achieved",
-  percieve: "perceive",
-  concieve: "conceive",
-  decieve: "deceive",
-  feild: "field",
-  yeild: "yield",
-  sheild: "shield",
-  wieght: "weight",
-  seperate: "separate",
-  definately: "definitely",
-  occured: "occurred",
-  wierd: "weird",
-  adn: "and",
-  waht: "what",
-  jsut: "just",
+  receive: "receive",
+  receive: "receive",
+  receive: "receive",
+  believe: "believe",
+  believed: "believed",
+  achieve: "achieve",
+  achieved: "achieved",
+  perceive: "perceive",
+  conceive: "conceive",
+  deceive: "deceive",
+  field: "field",
+  yield: "yield",
+  shield: "shield",
+  weight: "weight",
+  separate: "separate",
+  definitely: "definitely",
+  occurred: "occurred",
+  weird: "weird",
+  and: "and",
+  what: "what",
+  just: "just",
   alot: "a lot",
-  untill: "until",
-  becuase: "because",
-  beacuse: "because",
-  freind: "friend",
-  tommorow: "tomorrow",
-  togehter: "together",
-  neccessary: "necessary",
-  accross: "across",
-  agressive: "aggressive",
-  apparant: "apparent",
-  begining: "beginning",
+  until: "until",
+  because: "because",
+  because: "because",
+  friend: "friend",
+  tomorrow: "tomorrow",
+  together: "together",
+  necessary: "necessary",
+  across: "across",
+  aggressive: "aggressive",
+  apparent: "apparent",
+  beginning: "beginning",
   calender: "calendar",
-  comitted: "committed",
-  concensus: "consensus",
-  dependancy: "dependency",
-  existense: "existence",
-  foriegn: "foreign",
+  committed: "committed",
+  consensus: "consensus",
+  dependency: "dependency",
+  existence: "existence",
+  foreign: "foreign",
   gaurd: "guard",
   happend: "happened",
-  immediatly: "immediately",
-  independant: "independent",
-  knowlege: "knowledge",
-  liesure: "leisure",
-  maintenence: "maintenance",
-  occassion: "occasion",
-  persistant: "persistent",
-  priviledge: "privilege",
-  questionaire: "questionnaire",
-  recomend: "recommend",
-  refered: "referred",
-  relevent: "relevant",
-  responsability: "responsibility",
-  succesful: "successful",
-  sucess: "success",
-  threshhold: "threshold",
+  immediately: "immediately",
+  independent: "independent",
+  knowledge: "knowledge",
+  leisure: "leisure",
+  maintenance: "maintenance",
+  occasion: "occasion",
+  persistent: "persistent",
+  privilege: "privilege",
+  questionnaire: "questionnaire",
+  recommend: "recommend",
+  referred: "referred",
+  relevant: "relevant",
+  responsibility: "responsibility",
+  successful: "successful",
+  success: "success",
+  threshold: "threshold",
   wich: "which",
   micheal: "michael",
-  autocorect: "autocorrect",
+  autocorrect: "autocorrect",
   dont: "don't",
   doesnt: "doesn't",
   isnt: "isn't",
@@ -87,10 +87,10 @@ const TYPOS: Record<string, string> = {
   wouldnt: "wouldn't",
   couldnt: "couldn't",
   shouldnt: "shouldn't",
-  youre: "you're",
+  your: "you're",
   theyre: "they're",
   thats: "that's",
-}
+};
 
 /** Extra words aspell should not flag. Lowercase. */
 const ALLOW = new Set(
@@ -110,146 +110,176 @@ const ALLOW = new Set(
   anthropic openai gemini claude gpt llama mistral subquadratic`
     .split(/\s+/)
     .filter(Boolean),
-)
+);
 
-const WORD = /[A-Za-z][A-Za-z'’-]*/g
+const WORD = /[A-Za-z][A-Za-z'’-]*/g;
 
-export type SpellSuggestions = (line: string) => Map<number, string[]>
+export type SpellSuggestions = (line: string) => Map<number, string[]>;
 
 export type AutocorrectOptions = {
-  lang?: string
+  lang?: string;
   /** Extra lowercase words to leave alone. */
-  allow?: Iterable<string>
+  allow?: Iterable<string>;
   /** Disable dictionary suggestions and only apply the curated typo map. */
-  mapOnly?: boolean
+  mapOnly?: boolean;
   /** Dictionary suggestions for a line, keyed by word offset. */
-  suggest?: SpellSuggestions
-}
+  suggest?: SpellSuggestions;
+};
 
 /** Ranges of a line that must not be touched (code, URLs, paths, identifiers...). */
 function protectedRanges(line: string): Array<[number, number]> {
-  const ranges: Array<[number, number]> = []
+  const ranges: Array<[number, number]> = [];
   const add = (pattern: RegExp) => {
     for (const match of line.matchAll(pattern)) {
-      const start = match.index ?? 0
-      ranges.push([start, start + match[0].length])
+      const start = match.index ?? 0;
+      ranges.push([start, start + match[0].length]);
     }
-  }
-  add(/`[^`]*`/g) // inline code
-  add(/(?:https?|ftp):\/\/\S+/g) // URLs
-  add(/(?:^|\s)[~./][^\s]*/g) // paths starting with ~ . /
-  add(/\S*[/\\]\S*/g) // anything containing a slash
-  add(/\S*[0-9_]\S*/g) // identifiers with digits or underscores
-  add(/@\S+/g) // @mentions
-  add(/\b\w+\.\w+\b/g) // dotted names (index.ts, v1.2)
-  return ranges
+  };
+  add(/`[^`]*`/g); // inline code
+  add(/(?:https?|ftp):\/\/\S+/g); // URLs
+  add(/(?:^|\s)[~./][^\s]*/g); // paths starting with ~ . /
+  add(/\S*[/\\]\S*/g); // anything containing a slash
+  add(/\S*[0-9_]\S*/g); // identifiers with digits or underscores
+  add(/@\S+/g); // @mentions
+  add(/\b\w+\.\w+\b/g); // dotted names (index.ts, v1.2)
+  return ranges;
 }
 
-function isProtected(start: number, end: number, ranges: Array<[number, number]>): boolean {
-  return ranges.some(([from, to]) => start < to && end > from)
+function isProtected(
+  start: number,
+  end: number,
+  ranges: Array<[number, number]>,
+): boolean {
+  return ranges.some(([from, to]) => start < to && end > from);
 }
 
 function matchCase(source: string, replacement: string): string {
-  if (source.length > 1 && source === source.toUpperCase()) return replacement.toUpperCase()
-  if (source[0] === source[0]?.toUpperCase()) return replacement[0]?.toUpperCase() + replacement.slice(1)
-  return replacement
+  if (source.length > 1 && source === source.toUpperCase())
+    return replacement.toUpperCase();
+  if (source[0] === source[0]?.toUpperCase())
+    return replacement[0]?.toUpperCase() + replacement.slice(1);
+  return replacement;
 }
 
 /** Damerau-Levenshtein distance (optimal string alignment). */
 function editDistance(a: string, b: string): number {
-  const rows = a.length + 1
-  const cols = b.length + 1
+  const rows = a.length + 1;
+  const cols = b.length + 1;
   const d: number[][] = Array.from({ length: rows }, (_, i) => {
-    const row = new Array<number>(cols).fill(0)
-    row[0] = i
-    return row
-  })
-  for (let j = 0; j < cols; j++) d[0][j] = j
+    const row = new Array<number>(cols).fill(0);
+    row[0] = i;
+    return row;
+  });
+  for (let j = 0; j < cols; j++) d[0][j] = j;
   for (let i = 1; i < rows; i++) {
     for (let j = 1; j < cols; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(
+        d[i - 1][j] + 1,
+        d[i][j - 1] + 1,
+        d[i - 1][j - 1] + cost,
+      );
       if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
-        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1)
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
       }
     }
   }
-  return d[rows - 1][cols - 1]
+  return d[rows - 1][cols - 1];
 }
 
 /**
  * Pick the closest suggestion instead of blindly trusting aspell's first one,
  * and reject fixes that are too far away to be confident.
  */
-function bestSuggestion(word: string, suggestions: readonly string[]): string | undefined {
-  const lower = word.toLowerCase()
-  let best: string | undefined
-  let bestDistance = Number.POSITIVE_INFINITY
+function bestSuggestion(
+  word: string,
+  suggestions: readonly string[],
+): string | undefined {
+  const lower = word.toLowerCase();
+  let best: string | undefined;
+  let bestDistance = Number.POSITIVE_INFINITY;
   for (const candidate of suggestions) {
-    if (!/^[A-Za-z']+$/.test(candidate)) continue
-    const distance = editDistance(lower, candidate.toLowerCase())
+    if (!/^[A-Za-z']+$/.test(candidate)) continue;
+    const distance = editDistance(lower, candidate.toLowerCase());
     if (distance < bestDistance) {
-      best = candidate
-      bestDistance = distance
+      best = candidate;
+      bestDistance = distance;
     }
   }
-  if (!best) return undefined
-  const limit = lower.length >= 7 && best.toLowerCase().slice(0, 3) === lower.slice(0, 3) ? 2 : 1
-  return bestDistance <= limit ? best : undefined
+  if (!best) return undefined;
+  const limit =
+    lower.length >= 7 && best.toLowerCase().slice(0, 3) === lower.slice(0, 3)
+      ? 2
+      : 1;
+  return bestDistance <= limit ? best : undefined;
 }
 
 function correctLine(line: string, options: AutocorrectOptions): string {
-  const ranges = protectedRanges(line)
-  const allow = options.allow ? new Set([...ALLOW, ...[...options.allow].map((w) => w.toLowerCase())]) : ALLOW
-  const canSpell = !options.mapOnly && options.suggest && /^[\x00-\x7F]*$/.test(line)
-  const suggestions = canSpell ? options.suggest!(line) : new Map<number, string[]>()
+  const ranges = protectedRanges(line);
+  const allow = options.allow
+    ? new Set([...ALLOW, ...[...options.allow].map((w) => w.toLowerCase())])
+    : ALLOW;
+  const canSpell =
+    !options.mapOnly && options.suggest && /^[\x00-\x7F]*$/.test(line);
+  const suggestions = canSpell
+    ? options.suggest!(line)
+    : new Map<number, string[]>();
 
-  const edits: Array<{ start: number; end: number; text: string }> = []
+  const edits: Array<{ start: number; end: number; text: string }> = [];
   for (const match of line.matchAll(WORD)) {
-    const word = match[0]
-    const start = match.index ?? 0
-    const end = start + word.length
-    if (isProtected(start, end, ranges)) continue
+    const word = match[0];
+    const start = match.index ?? 0;
+    const end = start + word.length;
+    if (isProtected(start, end, ranges)) continue;
 
-    const lower = word.toLowerCase().replace(/’/g, "'")
-    const mapped = TYPOS[lower]
+    const lower = word.toLowerCase().replace(/’/g, "'");
+    const mapped = TYPOS[lower];
     if (mapped) {
-      edits.push({ start, end, text: matchCase(word, mapped) })
-      continue
+      edits.push({ start, end, text: matchCase(word, mapped) });
+      continue;
     }
-    if (allow.has(lower)) continue
+    if (allow.has(lower)) continue;
     // Capitalized words are usually names, so only correct them at the start
     // of a sentence, and only when the fix keeps the first letter.
-    const capitalized = /[A-Z]/.test(word)
-    if (capitalized && !(start === 0 || /[.!?:;]\s*$/.test(line.slice(0, start)))) continue
-    if (word.length < 3) continue
+    const capitalized = /[A-Z]/.test(word);
+    if (
+      capitalized &&
+      !(start === 0 || /[.!?:;]\s*$/.test(line.slice(0, start)))
+    )
+      continue;
+    if (word.length < 3) continue;
 
-    const suggestion = bestSuggestion(word, suggestions.get(start) ?? [])
-    if (!suggestion) continue
-    if (suggestion.toLowerCase() === lower) continue
-    if (capitalized && suggestion[0].toLowerCase() !== word[0].toLowerCase()) continue
-    edits.push({ start, end, text: matchCase(word, suggestion) })
+    const suggestion = bestSuggestion(word, suggestions.get(start) ?? []);
+    if (!suggestion) continue;
+    if (suggestion.toLowerCase() === lower) continue;
+    if (capitalized && suggestion[0].toLowerCase() !== word[0].toLowerCase())
+      continue;
+    edits.push({ start, end, text: matchCase(word, suggestion) });
   }
 
-  let corrected = line
+  let corrected = line;
   for (const edit of edits.sort((a, b) => b.start - a.start)) {
-    corrected = corrected.slice(0, edit.start) + edit.text + corrected.slice(edit.end)
+    corrected =
+      corrected.slice(0, edit.start) + edit.text + corrected.slice(edit.end);
   }
-  return corrected
+  return corrected;
 }
 
-export function autocorrectText(text: string, options: AutocorrectOptions = {}): string {
-  if (!text || text.length > 20_000) return text
-  let inFence = false
+export function autocorrectText(
+  text: string,
+  options: AutocorrectOptions = {},
+): string {
+  if (!text || text.length > 20_000) return text;
+  let inFence = false;
   return text
     .split("\n")
     .map((line) => {
       if (/^\s*(?:```|~~~)/.test(line)) {
-        inFence = !inFence
-        return line
+        inFence = !inFence;
+        return line;
       }
-      if (inFence) return line
-      return correctLine(line, options)
+      if (inFence) return line;
+      return correctLine(line, options);
     })
-    .join("\n")
+    .join("\n");
 }

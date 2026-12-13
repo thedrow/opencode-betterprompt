@@ -1,36 +1,38 @@
-import { existsSync, readFileSync } from "node:fs"
-import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
-import { Plugin } from "@opencode/plugin"
-import { aspellSuggester } from "./aspell"
-import { autocorrectText } from "./autocorrect"
-import { buildCompletionPrompt, parseSuggestions } from "./complete"
-import { uniqueModels } from "./models"
-import { Complete, type CompletionInput, type CorrectInput } from "./rpc-def"
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Plugin } from "@opencode/plugin";
+import { aspellSuggester } from "./aspell";
+import { autocorrectText } from "./autocorrect";
+import { buildCompletionPrompt, parseSuggestions } from "./complete";
+import { uniqueModels } from "./models";
+import { Complete, type CompletionInput, type CorrectInput } from "./rpc-def";
 
-const here = dirname(fileURLToPath(import.meta.url))
+const here = dirname(fileURLToPath(import.meta.url));
 
 function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message
-  if (typeof error === "string") return error
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
   try {
-    return JSON.stringify(error)
+    return JSON.stringify(error);
   } catch {
-    return String(error)
+    return String(error);
   }
 }
 
 function loadAllowList(): string[] {
-  const file = join(here, "allow.txt")
-  if (!existsSync(file)) return []
+  const file = join(here, "allow.txt");
+  if (!existsSync(file)) return [];
   return readFileSync(file, "utf8")
     .split(/\r?\n/)
     .map((line) => line.replace(/#.*$/, "").trim())
-    .filter(Boolean)
+    .filter(Boolean);
 }
 
 function stringList(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
 }
 
 /**
@@ -46,38 +48,55 @@ function stringList(value: unknown): string[] {
 export default Plugin.define({
   id: "writeassist",
   async setup(ctx) {
-    const allow = [...loadAllowList(), ...stringList(ctx.options?.allow)]
-    const lang = typeof ctx.options?.lang === "string" ? ctx.options.lang : undefined
-    const mapOnly = ctx.options?.mapOnly === true
-    const suggest = mapOnly ? undefined : aspellSuggester(lang)
+    const allow = [...loadAllowList(), ...stringList(ctx.options?.allow)];
+    const lang =
+      typeof ctx.options?.lang === "string" ? ctx.options.lang : undefined;
+    const mapOnly = ctx.options?.mapOnly === true;
+    const suggest = mapOnly ? undefined : aspellSuggester(lang);
 
     const promptHook = await ctx.session.hook("prompt", (event) => {
-      const prompt = event.prompt
-      if (prompt.files?.length || prompt.agents?.length || prompt.skills?.length) return
-      prompt.text = autocorrectText(prompt.text, { allow, lang, mapOnly, suggest })
-    })
+      const prompt = event.prompt;
+      if (
+        prompt.files?.length ||
+        prompt.agents?.length ||
+        prompt.skills?.length
+      )
+        return;
+      prompt.text = autocorrectText(prompt.text, {
+        allow,
+        lang,
+        mapOnly,
+        suggest,
+      });
+    });
 
     const rpc = await ctx.rpc.register(Complete, {
       complete: async (input) => {
-        const request = input as CompletionInput
-        if (!request || typeof request.text !== "string" || request.text.trim().length === 0) {
-          return { suggestions: [] }
+        const request = input as CompletionInput;
+        if (
+          !request ||
+          typeof request.text !== "string" ||
+          request.text.trim().length === 0
+        ) {
+          return { suggestions: [] };
         }
-        const count = typeof request.count === "number" ? request.count : 3
+        const count = typeof request.count === "number" ? request.count : 3;
         const prompt = buildCompletionPrompt({
           mode: request.mode,
           text: request.text,
           count,
           hint: typeof request.hint === "string" ? request.hint : undefined,
-        })
+        });
         const candidates = uniqueModels(
-          Array.isArray(request.models) && request.models.length > 0 ? request.models : [request.model],
-        )
+          Array.isArray(request.models) && request.models.length > 0
+            ? request.models
+            : [request.model],
+        );
 
         // Try each candidate in order. A model that is out of quota, rate
         // limited or unavailable hands its turn to the next one.
         if (candidates.length > 0) {
-          const failures: string[] = []
+          const failures: string[] = [];
           for (const candidate of candidates) {
             try {
               const result = await ctx.experimental.generate.text({
@@ -87,37 +106,43 @@ export default Plugin.define({
                   providerID: candidate.providerID,
                   variant: candidate.variant,
                 },
-              })
+              });
               return {
                 suggestions: parseSuggestions(result.text, count, request.text),
                 model: candidate,
-              }
+              };
             } catch (error) {
-              failures.push(`${candidate.providerID}/${candidate.modelID}: ${errorMessage(error)}`)
+              failures.push(
+                `${candidate.providerID}/${candidate.modelID}: ${errorMessage(error)}`,
+              );
             }
           }
-          throw new Error(`Every completion model failed. ${failures.join(" | ")}`)
+          throw new Error(
+            `Every completion model failed. ${failures.join(" | ")}`,
+          );
         }
 
-        const result = await ctx.experimental.generate.text({ prompt })
-        return { suggestions: parseSuggestions(result.text, count, request.text) }
+        const result = await ctx.experimental.generate.text({ prompt });
+        return {
+          suggestions: parseSuggestions(result.text, count, request.text),
+        };
       },
       correct: async (input) => {
-        const request = input as CorrectInput
-        if (!request || typeof request.text !== "string") return { text: "" }
+        const request = input as CorrectInput;
+        if (!request || typeof request.text !== "string") return { text: "" };
         const corrected = autocorrectText(request.text, {
           allow,
           lang: typeof request.lang === "string" ? request.lang : lang,
           mapOnly,
           suggest,
-        })
-        return { text: corrected }
+        });
+        return { text: corrected };
       },
-    })
+    });
 
     return async () => {
-      await rpc.dispose()
-      await promptHook.dispose()
-    }
+      await rpc.dispose();
+      await promptHook.dispose();
+    };
   },
-})
+});

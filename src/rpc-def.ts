@@ -1,4 +1,4 @@
-import { Rpc } from "@opencode/plugin/rpc"
+import { Rpc } from "@opencode/plugin/rpc";
 
 /**
  * The completion contract shared by the server part and the desktop GUI.
@@ -7,39 +7,39 @@ import { Rpc } from "@opencode/plugin/rpc"
  * the model call and returns ready-to-use replacement texts.
  */
 
-export type CompletionMode = "word" | "paragraph" | "prompt"
+export type CompletionMode = "word" | "paragraph" | "prompt";
 
 export type CompletionModel = {
-  providerID: string
-  modelID: string
-  variant?: string
-}
+  providerID: string;
+  modelID: string;
+  variant?: string;
+};
 
 export type CompletionInput = {
-  mode: CompletionMode
-  text: string
-  count?: number
-  hint?: string
+  mode: CompletionMode;
+  text: string;
+  count?: number;
+  hint?: string;
   /** Candidate models, tried in order until one answers. */
-  models?: CompletionModel[]
+  models?: CompletionModel[];
   /** First candidate, kept for older clients of this contract. */
-  model?: CompletionModel
-}
+  model?: CompletionModel;
+};
 
 export type CompletionOutput = {
-  suggestions: string[]
+  suggestions: string[];
   /** The model that produced the suggestions, when the server knows it. */
-  model?: CompletionModel
-}
+  model?: CompletionModel;
+};
 
 export type CorrectInput = {
-  text: string
-  lang?: string
-}
+  text: string;
+  lang?: string;
+};
 
 export type CorrectOutput = {
-  text: string
-}
+  text: string;
+};
 
 export const Complete = Rpc.define({
   id: "writeassist.complete",
@@ -112,4 +112,4 @@ export const Complete = Rpc.define({
     },
   },
   events: {},
-})
+});
