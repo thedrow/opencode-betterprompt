@@ -1,4 +1,4 @@
-# CI pipeline, tests, and advisories for WriteAssist.
+# CI pipeline, tests, and advisories for BetterPrompt.
 #
 # Includes the language matrix writer (ci:update-language-matrix generates
 # .github/workflows/test.yml from supported.* policies; commit its output)

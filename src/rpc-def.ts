@@ -54,7 +54,7 @@ export type CorrectOutput = {
 };
 
 export const Complete = Rpc.define({
-  id: "writeassist.complete",
+  id: "betterprompt.complete",
   methods: {
     complete: {
       input: {

@@ -188,7 +188,7 @@ function probe(spawn: ValeSpawn): boolean {
 }
 
 function styleDir(style: ValeStyle): string {
-  return join(tmpdir(), "writeassist-vale", style);
+  return join(tmpdir(), "betterprompt-vale", style);
 }
 
 /**
@@ -293,7 +293,7 @@ export function buildValeRepairPrompt(
   findings: readonly ValeFinding[],
 ): string {
   return [
-    "You are WriteAssist, repairing a prompt after a prose style check.",
+    "You are BetterPrompt, repairing a prompt after a prose style check.",
     "",
     "Rewrite the prompt below so the listed findings go away. Keep every constraint, name, path, code block and requirement the author gave, and keep the author's language.",
     "Return only the rewritten prompt, with no explanation and no code fence.",
@@ -317,7 +317,7 @@ export function buildValeRegenerationPrompt(
   error: string,
 ): string {
   return [
-    "You are WriteAssist, rewriting a prompt after a prose style check failed.",
+    "You are BetterPrompt, rewriting a prompt after a prose style check failed.",
     "",
     "The previous answer was WRONG: it was rejected because it does not match the required style. Tell the skill this is the wrong answer and rewrite the prompt so it passes the check.",
     "",

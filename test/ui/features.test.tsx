@@ -137,7 +137,7 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
     }),
   };
   const base: Record<string, unknown> = {
-    id: "writeassist",
+    id: "betterprompt",
     options,
     add: (component: unknown, props: unknown) =>
       added.push({ component, props }),
@@ -266,7 +266,7 @@ function button(container: HTMLElement, label: string | RegExp) {
   );
 }
 
-describe("WriteAssist features", () => {
+describe("BetterPrompt features", () => {
   let behavior: Behavior | undefined;
 
   beforeEach(() => {
@@ -407,13 +407,13 @@ describe("WriteAssist features", () => {
       const input = behavior.complete.mock.calls[0][0];
       expect(input).toMatchObject({ mode: "word", count: 2, terse: false });
       expect(keys(input.models)).toEqual(["subq/subq-savant-1.4"]);
-      expect(textOf(behavior.container, ".writeassist-badge")).toContain(
+      expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
         "Word · low",
       );
-      expect(textOf(behavior.container, ".writeassist-text")).toBe(
+      expect(textOf(behavior.container, ".betterprompt-text")).toBe(
         "by retrying the request.",
       );
-      expect(textOf(behavior.container, ".writeassist-preview")).toBe(
+      expect(textOf(behavior.container, ".betterprompt-preview")).toBe(
         "We fixed the login bug by retrying the request.",
       );
     });
@@ -428,10 +428,10 @@ describe("WriteAssist features", () => {
       expect(behavior.complete.mock.calls[0][0]).toMatchObject({
         mode: "paragraph",
       });
-      expect(textOf(behavior.container, ".writeassist-badge")).toContain(
+      expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
         "Paragraph · low",
       );
-      expect(textOf(behavior.container, ".writeassist-ghost")).toBe(
+      expect(textOf(behavior.container, ".betterprompt-ghost")).toBe(
         " retrying the request.",
       );
     });
@@ -446,13 +446,13 @@ describe("WriteAssist features", () => {
       expect(behavior.complete.mock.calls[0][0]).toMatchObject({
         mode: "prompt",
       });
-      expect(textOf(behavior.container, ".writeassist-badge")).toContain(
+      expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
         "Prompt · low",
       );
-      expect(textOf(behavior.container, ".writeassist-ghost")).toBe(
+      expect(textOf(behavior.container, ".betterprompt-ghost")).toBe(
         " by retrying the request.",
       );
-      expect(textOf(behavior.container, ".writeassist-preview")).toBe(
+      expect(textOf(behavior.container, ".betterprompt-preview")).toBe(
         "We fixed the login bug by retrying the request.",
       );
     });
@@ -482,7 +482,7 @@ describe("WriteAssist features", () => {
         mode: "word",
         count: 1,
       });
-      expect(textOf(behavior.container, ".writeassist-badge")).toContain(
+      expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
         "Word · low · auto",
       );
     });
@@ -512,13 +512,15 @@ describe("WriteAssist features", () => {
       behavior.setText("We fixed the login bug");
       await advance(900);
       expect(
-        behavior.container.querySelector(".writeassist-panel"),
+        behavior.container.querySelector(".betterprompt-panel"),
       ).not.toBeNull();
 
       behavior.setText("We fixed the login bug ");
       await flush();
 
-      expect(behavior.container.querySelector(".writeassist-panel")).toBeNull();
+      expect(
+        behavior.container.querySelector(".betterprompt-panel"),
+      ).toBeNull();
     });
 
     it("refreshes an open panel when the text is edited", async () => {
@@ -542,7 +544,9 @@ describe("WriteAssist features", () => {
       await flush();
 
       expect(behavior.complete).not.toHaveBeenCalled();
-      expect(behavior.container.querySelector(".writeassist-panel")).toBeNull();
+      expect(
+        behavior.container.querySelector(".betterprompt-panel"),
+      ).toBeNull();
     });
 
     it("shows a failed request in the panel", async () => {
@@ -553,10 +557,10 @@ describe("WriteAssist features", () => {
       behavior.run("complete-word");
       await flush();
 
-      expect(textOf(behavior.container, ".writeassist-error")).toBe(
+      expect(textOf(behavior.container, ".betterprompt-error")).toBe(
         "model exploded",
       );
-      expect(textOf(behavior.container, ".writeassist-panel")).toContain(
+      expect(textOf(behavior.container, ".betterprompt-panel")).toContain(
         "Check `quickModel` / `smartModel`",
       );
     });
@@ -583,20 +587,20 @@ describe("WriteAssist features", () => {
         'button[title="Next suggestion (Tab)"]',
       );
       expect(
-        current.container.querySelector(".writeassist-card-active")
+        current.container.querySelector(".betterprompt-card-active")
           ?.textContent,
       ).toContain("first suggestion");
 
       next?.click();
       expect(
-        current.container.querySelector(".writeassist-card-active")
+        current.container.querySelector(".betterprompt-card-active")
           ?.textContent,
       ).toContain("second suggestion");
-      expect(textOf(current.container, ".writeassist-muted")).not.toBe("");
+      expect(textOf(current.container, ".betterprompt-muted")).not.toBe("");
 
       next?.click();
       expect(
-        current.container.querySelector(".writeassist-card-active")
+        current.container.querySelector(".betterprompt-card-active")
           ?.textContent,
       ).toContain("first suggestion");
     });
@@ -610,7 +614,7 @@ describe("WriteAssist features", () => {
         ?.click();
 
       expect(
-        current.container.querySelector(".writeassist-card-active")
+        current.container.querySelector(".betterprompt-card-active")
           ?.textContent,
       ).toContain("second suggestion");
     });
@@ -619,12 +623,12 @@ describe("WriteAssist features", () => {
       const current = await open();
       const cards =
         current.container.querySelectorAll<HTMLButtonElement>(
-          ".writeassist-card",
+          ".betterprompt-card",
         );
       cards[1].click();
 
       expect(current.setText).toHaveBeenCalledWith("second suggestion");
-      expect(current.container.querySelector(".writeassist-panel")).toBeNull();
+      expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
     });
 
     it("regenerates the suggestions", async () => {
@@ -641,7 +645,7 @@ describe("WriteAssist features", () => {
 
       expect(current.complete).toHaveBeenCalledTimes(2);
       expect(
-        current.container.querySelector(".writeassist-card-active")
+        current.container.querySelector(".betterprompt-card-active")
           ?.textContent,
       ).toContain("a fresh suggestion");
     });
@@ -714,7 +718,7 @@ describe("WriteAssist features", () => {
 
       behavior.run("increase-effort");
 
-      expect(textOf(behavior.container, ".writeassist-notice")).toContain(
+      expect(textOf(behavior.container, ".betterprompt-notice")).toContain(
         "Effort: high (maximum)",
       );
     });
@@ -724,7 +728,7 @@ describe("WriteAssist features", () => {
 
       behavior.press(",", { altKey: true });
 
-      expect(textOf(behavior.container, ".writeassist-notice")).toContain(
+      expect(textOf(behavior.container, ".betterprompt-notice")).toContain(
         "Effort: low (minimum)",
       );
     });
@@ -859,7 +863,7 @@ describe("WriteAssist features", () => {
       current.run("next-suggestion");
 
       expect(
-        current.container.querySelector(".writeassist-card-active")
+        current.container.querySelector(".betterprompt-card-active")
           ?.textContent,
       ).toContain("second suggestion");
     });
@@ -870,7 +874,7 @@ describe("WriteAssist features", () => {
       current.run("previous-suggestion");
 
       expect(
-        current.container.querySelector(".writeassist-card-active")
+        current.container.querySelector(".betterprompt-card-active")
           ?.textContent,
       ).toContain("second suggestion");
     });
@@ -881,7 +885,7 @@ describe("WriteAssist features", () => {
       current.run("accept-suggestion");
 
       expect(current.setText).toHaveBeenCalledWith("first suggestion");
-      expect(current.container.querySelector(".writeassist-panel")).toBeNull();
+      expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
     });
 
     it("escape (dismiss-suggestion command) closes the panel", async () => {
@@ -889,7 +893,7 @@ describe("WriteAssist features", () => {
 
       current.run("dismiss-suggestion");
 
-      expect(current.container.querySelector(".writeassist-panel")).toBeNull();
+      expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
     });
 
     it("ctrl+. (regenerate-suggestion command) retries the request", async () => {
@@ -908,15 +912,17 @@ describe("WriteAssist features", () => {
       behavior.setText("We fixed the login bug");
       behavior.run("complete-word");
       await flush();
-      expect(textOf(behavior.container, ".writeassist-error")).toBe("boom");
+      expect(textOf(behavior.container, ".betterprompt-error")).toBe("boom");
 
       behavior.run("regenerate-suggestion");
       await flush();
 
       expect(behavior.complete).toHaveBeenCalledTimes(2);
-      expect(behavior.container.querySelector(".writeassist-error")).toBeNull();
       expect(
-        behavior.container.querySelector(".writeassist-card-active"),
+        behavior.container.querySelector(".betterprompt-error"),
+      ).toBeNull();
+      expect(
+        behavior.container.querySelector(".betterprompt-card-active"),
       ).not.toBeNull();
     });
 
@@ -942,13 +948,13 @@ describe("WriteAssist features", () => {
 
       behavior.run("toggle-terse");
       expect(behavior.pill().label).toBe("low · terse");
-      expect(textOf(behavior.container, ".writeassist-notice")).toContain(
+      expect(textOf(behavior.container, ".betterprompt-notice")).toContain(
         "Terse mode on",
       );
 
       behavior.run("toggle-terse");
       expect(behavior.pill().label).toBe("low");
-      expect(textOf(behavior.container, ".writeassist-notice")).toContain(
+      expect(textOf(behavior.container, ".betterprompt-notice")).toContain(
         "Terse mode off",
       );
     });
@@ -1030,7 +1036,7 @@ describe("WriteAssist features", () => {
       await advance(900);
       expect(current.complete).toHaveBeenCalledTimes(1);
       const notices = () =>
-        current.container.querySelectorAll(".writeassist-notice");
+        current.container.querySelectorAll(".betterprompt-notice");
       expect(notices()).toHaveLength(1);
       expect(notices()[0].textContent).toContain(
         "Completions unavailable: boom",
@@ -1047,7 +1053,7 @@ describe("WriteAssist features", () => {
       await flush();
       expect(behavior.complete).toHaveBeenCalledTimes(2);
       expect(notices()).toHaveLength(1);
-      expect(textOf(behavior.container, ".writeassist-error")).toBe("boom");
+      expect(textOf(behavior.container, ".betterprompt-error")).toBe("boom");
 
       behavior.complete.mockResolvedValue({
         suggestions: ["We fixed the login bug by retrying the request."],
@@ -1059,7 +1065,9 @@ describe("WriteAssist features", () => {
       expect(notices()[0]?.textContent).toContain(
         "Completion model recovered.",
       );
-      expect(behavior.container.querySelector(".writeassist-error")).toBeNull();
+      expect(
+        behavior.container.querySelector(".betterprompt-error"),
+      ).toBeNull();
     });
   });
 
@@ -1079,8 +1087,8 @@ describe("WriteAssist features", () => {
         title: string;
         entries: Array<{ id: string }>;
       };
-      expect(page.id).toBe("writeassist");
-      expect(page.title).toBe("WriteAssist");
+      expect(page.id).toBe("betterprompt");
+      expect(page.title).toBe("BetterPrompt");
       expect(page.entries.map((entry) => entry.id)).toEqual([
         "models",
         "download",
@@ -1100,7 +1108,7 @@ describe("WriteAssist features", () => {
       const settings = behavior.renderSettings();
       await flush();
 
-      expect(textOf(settings, "h1")).toBe("WriteAssist");
+      expect(textOf(settings, "h1")).toBe("BetterPrompt");
       expect(textOf(settings, '[data-id="models"]')).toContain(
         "Quick: composer model",
       );
@@ -1233,7 +1241,7 @@ describe("WriteAssist features", () => {
       );
       expect(
         settings
-          .querySelector(".writeassist-progress span")
+          .querySelector(".betterprompt-progress span")
           ?.getAttribute("style"),
       ).toContain("5%");
 

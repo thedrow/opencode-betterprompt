@@ -1,4 +1,4 @@
-# opencode-writeassist
+# opencode-betterprompt
 
 Typing assistance for [OpenCode](https://opencode.ai) prompts:
 
@@ -18,15 +18,15 @@ mouse or the keyboard.
 ## Install
 
 ```sh
-opencode plugin add github:thedrow/opencode-writeassist
+opencode plugin add github:thedrow/opencode-betterprompt
 ```
 
-Once the package is published to npm, `opencode plugin add opencode-writeassist`
+Once the package is published to npm, `opencode plugin add opencode-betterprompt`
 works too. You can also add it to `opencode.json` (or `opencode.jsonc`):
 
 ```jsonc
 {
-  "plugins": ["opencode-writeassist"]
+  "plugins": ["opencode-betterprompt"]
 }
 ```
 
@@ -59,7 +59,7 @@ correction are built into the plugin and are always active in the composer.
 {
   "plugins": [
     {
-      "package": "opencode-writeassist",
+      "package": "opencode-betterprompt",
       "options": {
         "lang": "en_US",
         "allow": ["kubernetes", "my-project"],
@@ -190,7 +190,7 @@ pick another provider.
   8s, up to 60s) so automatic hints stop retrying and stop notifying. A success
   clears the failure state and the plugin recovers on its own; while backing off
   the notice links to the plugin's model settings.
-- The WriteAssist settings page (**Settings > Extensions**) shows the configured
+- The BetterPrompt settings page (**Settings > Extensions**) shows the configured
   models and suggests pulling a tiny local model with
   `ollama pull qwen2.5:0.5b` - completions do not need much juice.
 - `Alt+.` / `Alt+,` change the effort level, which selects the model, optional
@@ -218,7 +218,7 @@ there is none the pass quietly does nothing.
 - A completion never fails because of Vale; the worst case is the original
   suggestion plus a notice.
 
-The settings page (**Settings > Extensions > WriteAssist**) has the same
+The settings page (**Settings > Extensions > BetterPrompt**) has the same
 controls - a switch, a config path field and a built-in profile selector - for
 the current window. Set `vale`, `valeConfig` and `valeStyle` in `opencode.json`
 to persist them.
@@ -241,7 +241,7 @@ and calls its RPC. It skips when `opencode` or `aspell` is not installed.
 
 `npm run test:e2e` runs the optimizer end to end against the running OpenCode
 server with a real model (live model calls, so it is opt-in via
-`WRITEASSIST_E2E=1`). `WRITEASSIST_E2E_MODEL` overrides the model.
+`BETTERPROMPT_E2E=1`). `BETTERPROMPT_E2E_MODEL` overrides the model.
 
 `npm run test:ui` renders the plugin's GUI in happy-dom with Vitest: the panel,
 ghost text, suggestion cycling, and the effort pill are exercised through the

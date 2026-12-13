@@ -1,4 +1,4 @@
-# devenv inputs for WriteAssist.
+# devenv inputs for BetterPrompt.
 #
 # Pin devenv-stdlib as a flake input and put the loader call in ./devenv.nix.
 # Do not import the pin under `imports:` with `flake: false` - that pulls the

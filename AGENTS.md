@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for coding agents working in WriteAssist.
+Guidance for coding agents working in BetterPrompt.
 
 ## What this repository is
 

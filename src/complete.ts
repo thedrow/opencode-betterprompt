@@ -76,7 +76,7 @@ export function buildCompletionPrompt(request: CompletionRequest): string {
       : undefined;
 
   return [
-    "You are WriteAssist, a completion engine inside a prompt composer for an AI coding agent.",
+    "You are BetterPrompt, a completion engine inside a prompt composer for an AI coding agent.",
     "",
     `TASK: ${MODE_TASK[request.mode]}`,
     "",

@@ -1,4 +1,4 @@
-# Starter composition for WriteAssist.
+# Starter composition for BetterPrompt.
 #
 # Copied from devenv-stdlib's examples/starter-presets/starter/: it includes
 # the framework presets that meet the 2.0 obligations for the enabled

@@ -1,5 +1,5 @@
 {
-  "name": "opencode-writeassist",
+  "name": "opencode-betterprompt",
   "version": "0.4.1",
   "description": "Typing assistance for OpenCode prompts: autocorrect on space, plus model-backed word, paragraph and full-prompt completion.",
   "type": "module",
@@ -26,17 +26,17 @@
   "author": "Omer Katz",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/thedrow/opencode-writeassist.git"
+    "url": "git+https://github.com/thedrow/opencode-betterprompt.git"
   },
   "bugs": {
-    "url": "https://github.com/thedrow/opencode-writeassist/issues"
+    "url": "https://github.com/thedrow/opencode-betterprompt/issues"
   },
-  "homepage": "https://github.com/thedrow/opencode-writeassist#readme",
+  "homepage": "https://github.com/thedrow/opencode-betterprompt#readme",
   "scripts": {
     "build": "vite build",
     "optimize": "node --experimental-strip-types scripts/optimize-skill.ts",
     "test": "node --experimental-strip-types --test test/*.test.ts",
-    "test:e2e": "WRITEASSIST_E2E=1 node --experimental-strip-types --test test/optimize.e2e.test.ts",
+    "test:e2e": "BETTERPROMPT_E2E=1 node --experimental-strip-types --test test/optimize.e2e.test.ts",
     "test:ui": "vitest run",
     "typecheck": "tsc --noEmit"
   },

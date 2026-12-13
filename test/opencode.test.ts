@@ -65,7 +65,7 @@ test(
     if (!hasBinary("opencode")) return t.skip("opencode is not installed");
     if (!hasBinary("aspell")) return t.skip("aspell is not installed");
 
-    const dir = await mkdtemp(join(tmpdir(), "writeassist-"));
+    const dir = await mkdtemp(join(tmpdir(), "betterprompt-"));
     let child: ChildProcess | undefined;
     t.after(async () => {
       if (child) await stop(child);
@@ -77,7 +77,7 @@ test(
       ".config",
       "opencode",
       "plugins",
-      "writeassist",
+      "betterprompt",
     );
     await mkdir(pluginDir, { recursive: true });
     for (const file of PLUGIN_FILES) {
@@ -161,7 +161,7 @@ test(
       input: Record<string, unknown>,
     ): Promise<RpcResult> => {
       const response = await fetchWithTimeout(
-        `${base}/api/rpc/writeassist.complete/${method}`,
+        `${base}/api/rpc/betterprompt.complete/${method}`,
         {
           method: "POST",
           headers: { authorization, "content-type": "application/json" },

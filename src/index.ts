@@ -82,7 +82,7 @@ function stringList(value: unknown): string[] {
 }
 
 /**
- * WriteAssist server part.
+ * BetterPrompt server part.
  *
  * - Autocorrects typos in the prose of user prompts before they are admitted.
  * - Serves completion requests from the desktop GUI through RPC.
@@ -92,7 +92,7 @@ function stringList(value: unknown): string[] {
  * code, URLs, paths and identifiers are never touched.
  */
 export default Plugin.define({
-  id: "writeassist",
+  id: "betterprompt",
   async setup(ctx) {
     const allow = [...loadAllowList(), ...stringList(ctx.options?.allow)];
     const lang =

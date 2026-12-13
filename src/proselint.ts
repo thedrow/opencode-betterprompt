@@ -121,7 +121,7 @@ export function lintProse(text: string): Finding[] {
   let dir: string | undefined;
   try {
     // proselint 0.16 has no stdin mode, so the text goes through a temp file.
-    dir = mkdtempSync(join(tmpdir(), "writeassist-proselint-"));
+    dir = mkdtempSync(join(tmpdir(), "betterprompt-proselint-"));
     const file = join(dir, "prose.txt");
     writeFileSync(file, text, "utf8");
     // 0.16 uses the `check` subcommand and exits 1 when it finds issues, so
@@ -195,7 +195,7 @@ export function buildRepairPrompt(text: string, findings: Finding[]): string {
     listed.push(`- ...and ${findings.length - MAX_LISTED} more`);
   }
   return [
-    "You are WriteAssist, a careful copy editor for prompts written to an AI coding agent.",
+    "You are BetterPrompt, a careful copy editor for prompts written to an AI coding agent.",
     "",
     "The prompt below was flagged by proselint. Fix exactly these prose issues.",
     "",

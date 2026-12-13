@@ -38,7 +38,7 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
     }),
   };
   const base: Record<string, unknown> = {
-    id: "writeassist",
+    id: "betterprompt",
     options,
     add: (component: unknown, props: unknown) =>
       added.push({ component, props }),
@@ -116,7 +116,7 @@ function pill(behavior: Behavior) {
   ).show();
 }
 
-describe("WriteAssist UI", () => {
+describe("BetterPrompt UI", () => {
   let behavior: Behavior | undefined;
 
   beforeEach(() => {
@@ -134,7 +134,7 @@ describe("WriteAssist UI", () => {
     behavior = createBehavior();
     behavior.setText("We fixed the login bug");
 
-    expect(behavior.container.querySelector(".writeassist-panel")).toBeNull();
+    expect(behavior.container.querySelector(".betterprompt-panel")).toBeNull();
     await advance(900);
 
     expect(behavior.complete).toHaveBeenCalledTimes(1);
@@ -142,10 +142,10 @@ describe("WriteAssist UI", () => {
       mode: "word",
       count: 1,
     });
-    expect(text(behavior.container, ".writeassist-badge")).toContain(
+    expect(text(behavior.container, ".betterprompt-badge")).toContain(
       "Word · low · auto",
     );
-    expect(text(behavior.container, ".writeassist-preview")).toContain(
+    expect(text(behavior.container, ".betterprompt-preview")).toContain(
       "We fixed the login bug by retrying",
     );
   });
@@ -158,14 +158,14 @@ describe("WriteAssist UI", () => {
     await flush();
 
     const card =
-      behavior.container.querySelector<HTMLButtonElement>(".writeassist-card");
+      behavior.container.querySelector<HTMLButtonElement>(".betterprompt-card");
     expect(card).not.toBeNull();
     card?.click();
 
     expect(behavior.setText).toHaveBeenCalledWith(
       "We fixed the login bug by retrying the request.",
     );
-    expect(behavior.container.querySelector(".writeassist-panel")).toBeNull();
+    expect(behavior.container.querySelector(".betterprompt-panel")).toBeNull();
   });
 
   it("cycles suggestions with the next button", async () => {
@@ -180,7 +180,7 @@ describe("WriteAssist UI", () => {
     await flush();
 
     expect(
-      [...behavior.container.querySelectorAll(".writeassist-muted")].some(
+      [...behavior.container.querySelectorAll(".betterprompt-muted")].some(
         (element) => element.textContent?.includes("1/2"),
       ),
     ).toBe(true);
@@ -189,7 +189,8 @@ describe("WriteAssist UI", () => {
     );
     next?.click();
     expect(
-      behavior.container.querySelector(".writeassist-card-active")?.textContent,
+      behavior.container.querySelector(".betterprompt-card-active")
+        ?.textContent,
     ).toContain("second suggestion");
   });
 
@@ -205,15 +206,15 @@ describe("WriteAssist UI", () => {
     behavior.run("complete-word");
     await flush();
 
-    const cards = behavior.container.querySelectorAll(".writeassist-card");
-    expect(cards[0]?.classList.contains("writeassist-card-recommended")).toBe(
+    const cards = behavior.container.querySelectorAll(".betterprompt-card");
+    expect(cards[0]?.classList.contains("betterprompt-card-recommended")).toBe(
       true,
     );
     expect(cards[0]?.textContent).toContain("Recommended");
-    expect(cards[1]?.classList.contains("writeassist-card-recommended")).toBe(
+    expect(cards[1]?.classList.contains("betterprompt-card-recommended")).toBe(
       false,
     );
-    expect(text(behavior.container, ".writeassist-reason")).toContain(
+    expect(text(behavior.container, ".betterprompt-reason")).toContain(
       "Recommended: balanced speed and quality",
     );
   });
@@ -232,9 +233,9 @@ describe("WriteAssist UI", () => {
     await flush();
 
     expect(
-      behavior.container.querySelector(".writeassist-card-recommended"),
+      behavior.container.querySelector(".betterprompt-card-recommended"),
     ).not.toBeNull();
-    expect(text(behavior.container, ".writeassist-reason")).toContain(
+    expect(text(behavior.container, ".betterprompt-reason")).toContain(
       "strongest suggestions",
     );
   });
@@ -251,9 +252,9 @@ describe("WriteAssist UI", () => {
     await flush();
 
     expect(
-      behavior.container.querySelector(".writeassist-card-recommended"),
+      behavior.container.querySelector(".betterprompt-card-recommended"),
     ).toBeNull();
-    expect(behavior.container.querySelector(".writeassist-reason")).toBeNull();
+    expect(behavior.container.querySelector(".betterprompt-reason")).toBeNull();
   });
 
   it("shows the full hotkey legend in the panel", async () => {
@@ -263,7 +264,7 @@ describe("WriteAssist UI", () => {
     behavior.run("complete-word");
     await flush();
 
-    const legend = behavior.container.querySelector(".writeassist-hint");
+    const legend = behavior.container.querySelector(".betterprompt-hint");
     expect(legend).not.toBeNull();
     expect(
       [...(legend?.querySelectorAll("kbd") ?? [])].map(
@@ -303,12 +304,12 @@ describe("WriteAssist UI", () => {
     behavior.run("complete-word");
     await flush();
 
-    const panel = behavior.container.querySelector(".writeassist-panel");
+    const panel = behavior.container.querySelector(".betterprompt-panel");
     expect(panel?.getAttribute("style")).toContain(
-      "--writeassist-panel-height: 40vh",
+      "--betterprompt-panel-height: 40vh",
     );
     // The preview lives inside the fixed panel and fills the leftover space.
-    expect(panel?.querySelector(".writeassist-preview")).not.toBeNull();
+    expect(panel?.querySelector(".betterprompt-preview")).not.toBeNull();
   });
 
   it("defaults the fixed panel height to 15vh", async () => {
@@ -320,9 +321,9 @@ describe("WriteAssist UI", () => {
 
     expect(
       behavior.container
-        .querySelector(".writeassist-panel")
+        .querySelector(".betterprompt-panel")
         ?.getAttribute("style"),
-    ).toContain("--writeassist-panel-height: 15vh");
+    ).toContain("--betterprompt-panel-height: 15vh");
   });
 
   it("closes the panel with the close button", async () => {
@@ -332,13 +333,13 @@ describe("WriteAssist UI", () => {
     behavior.run("complete-word");
     await flush();
     expect(
-      behavior.container.querySelector(".writeassist-panel"),
+      behavior.container.querySelector(".betterprompt-panel"),
     ).not.toBeNull();
 
     behavior.container
       .querySelector<HTMLButtonElement>('button[title="Close (Esc)"]')
       ?.click();
-    expect(behavior.container.querySelector(".writeassist-panel")).toBeNull();
+    expect(behavior.container.querySelector(".betterprompt-panel")).toBeNull();
   });
 
   it("renders the added part of a paragraph suggestion as ghost text", async () => {
@@ -352,7 +353,7 @@ describe("WriteAssist UI", () => {
     behavior.run("complete-paragraph");
     await flush();
 
-    expect(text(behavior.container, ".writeassist-ghost")).toBe(
+    expect(text(behavior.container, ".betterprompt-ghost")).toBe(
       " retrying the request.",
     );
   });

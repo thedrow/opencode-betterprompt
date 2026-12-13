@@ -1,4 +1,4 @@
-# WriteAssist
+# BetterPrompt
 #
 # The framework catalog, linters, debtmap policy and fail-closed policy all
 # come from lib.devenv.load: import its result as one module. Pass only YOUR

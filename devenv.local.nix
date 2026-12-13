@@ -1,4 +1,4 @@
-# Local overrides for WriteAssist.
+# Local overrides for BetterPrompt.
 #
 # Committed on purpose: this is where the team sets the project name, turns
 # languages on and narrows version ranges. Machine-only or secret settings go
@@ -8,7 +8,7 @@
 # unsupported bound the range. Versions must be non-EOL entries of the pin's
 # modules/languages/catalog.json.
 _: {
-  name = "opencode-writeassist";
+  name = "opencode-betterprompt";
 
   languages.javascript = {
     enable = true;

@@ -16,16 +16,16 @@ function hasBinary(name: string): boolean {
  * End-to-end optimizer run against the real local OpenCode server and a real
  * model. It makes live model calls, so it only runs when explicitly enabled:
  *
- *   WRITEASSIST_E2E=1 npm test
+ *   BETTERPROMPT_E2E=1 npm test
  *
- * or `npm run test:e2e`. WRITEASSIST_E2E_MODEL overrides the model.
+ * or `npm run test:e2e`. BETTERPROMPT_E2E_MODEL overrides the model.
  */
 test(
   "the optimizer improves the guide through the real OpenCode server",
   { timeout: 600_000 },
   async (t) => {
-    if (process.env.WRITEASSIST_E2E !== "1") {
-      return t.skip("set WRITEASSIST_E2E=1 to run live model calls");
+    if (process.env.BETTERPROMPT_E2E !== "1") {
+      return t.skip("set BETTERPROMPT_E2E=1 to run live model calls");
     }
     if (!hasBinary("opencode")) return t.skip("opencode is not installed");
 
@@ -38,7 +38,7 @@ test(
       return t.skip("no running OpenCode server");
     }
 
-    const dir = await mkdtemp(join(tmpdir(), "writeassist-optimize-"));
+    const dir = await mkdtemp(join(tmpdir(), "betterprompt-optimize-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const out = join(dir, "best_skill.md");
 
@@ -53,7 +53,7 @@ test(
       "--out",
       out,
     ];
-    const model = process.env.WRITEASSIST_E2E_MODEL;
+    const model = process.env.BETTERPROMPT_E2E_MODEL;
     if (model) args.push("--model", model);
 
     const result = spawnSync(

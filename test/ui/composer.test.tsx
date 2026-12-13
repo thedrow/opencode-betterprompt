@@ -39,7 +39,7 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
     }),
   };
   const base: Record<string, unknown> = {
-    id: "writeassist",
+    id: "betterprompt",
     options,
     add: (component: unknown, props: unknown) =>
       added.push({ component, props }),
@@ -102,7 +102,7 @@ function text(container: HTMLElement, selector: string): string {
   return container.querySelector(selector)?.textContent ?? "";
 }
 
-describe("WriteAssist composer", () => {
+describe("BetterPrompt composer", () => {
   let behavior: Behavior | undefined;
 
   beforeEach(() => {
@@ -124,10 +124,10 @@ describe("WriteAssist composer", () => {
     await flush();
 
     // The window.bottom preview renders the added part as ghost text.
-    expect(text(behavior.container, ".writeassist-ghost")).toBe(" clearly.");
+    expect(text(behavior.container, ".betterprompt-ghost")).toBe(" clearly.");
 
     behavior.container
-      .querySelector<HTMLButtonElement>(".writeassist-card")
+      .querySelector<HTMLButtonElement>(".betterprompt-card")
       ?.click();
 
     // Accepting writes the full completed text into the composer.
@@ -135,7 +135,7 @@ describe("WriteAssist composer", () => {
       "I received the message clearly.",
     );
     expect(behavior.composerText()).toBe("I received the message clearly.");
-    expect(behavior.container.querySelector(".writeassist-panel")).toBeNull();
+    expect(behavior.container.querySelector(".betterprompt-panel")).toBeNull();
 
     // Dismissing leaves the composer untouched.
     const calls = behavior.setText.mock.calls.length;

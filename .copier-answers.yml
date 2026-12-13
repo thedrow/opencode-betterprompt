@@ -14,6 +14,6 @@ enable_rust: false
 enable_starter_presets: true
 nodejs_min: '26'
 project_description: 'OpenCode Desktop typing assistant: autocorrect, completions and effort controls.'
-project_name: WriteAssist
-project_slug: opencode-writeassist
+project_name: BetterPrompt
+project_slug: opencode-betterprompt
 stdlib_ref: main

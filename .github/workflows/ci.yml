@@ -1,4 +1,4 @@
-# CI for WriteAssist.
+# CI for BetterPrompt.
 #
 # Runs the same devenv shell developers use: `devenv test` builds the shell and
 # runs enterTest. Keep the runner aligned with the hosts devenv-stdlib supports

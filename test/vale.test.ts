@@ -59,14 +59,14 @@ test("a built-in profile maps to a generated config passed as --config", () => {
       spawn: fakeSpawn(ok(), calls),
       available: () => true,
       styleConfig: () => ({
-        path: "/tmp/writeassist-vale/Microsoft/.vale.ini",
+        path: "/tmp/betterprompt-vale/Microsoft/.vale.ini",
       }),
     },
   );
   lint("A prompt.");
   assert.deepEqual(calls[0].args.slice(0, 2), [
     "--config",
-    "/tmp/writeassist-vale/Microsoft/.vale.ini",
+    "/tmp/betterprompt-vale/Microsoft/.vale.ini",
   ]);
   const ini = styleConfigText("Microsoft");
   assert.match(ini, /^BasedOnStyles = Microsoft$/m);

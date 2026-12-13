@@ -155,7 +155,7 @@ const INITIAL: PanelState = {
 };
 
 const CSS = `
-.writeassist-panel {
+.betterprompt-panel {
   width: min(960px, calc(100% - 24px));
   margin: 0 auto 8px;
   padding: 7px 9px;
@@ -171,19 +171,19 @@ const CSS = `
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
   backdrop-filter: blur(12px);
   /* Fixed height: the panel never resizes between completions. */
-  height: var(--writeassist-panel-height, 15vh);
+  height: var(--betterprompt-panel-height, 15vh);
   overflow: hidden;
 }
-.writeassist-head { display: flex; align-items: center; gap: 6px; min-height: 16px; flex: none; }
-.writeassist-logo {
+.betterprompt-head { display: flex; align-items: center; gap: 6px; min-height: 16px; flex: none; }
+.betterprompt-logo {
   display: inline-flex;
   flex: none;
   width: 1em;
   height: 1em;
   opacity: 0.85;
 }
-.writeassist-logo svg { width: 100%; height: 100%; }
-.writeassist-badge {
+.betterprompt-logo svg { width: 100%; height: 100%; }
+.betterprompt-badge {
   padding: 0 6px;
   border-radius: 999px;
   font-weight: 600;
@@ -192,16 +192,16 @@ const CSS = `
   letter-spacing: 0.04em;
   background: color-mix(in srgb, CanvasText 10%, transparent);
 }
-.writeassist-muted { opacity: 0.62; }
-.writeassist-error { color: #e5484d; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 48ch; }
-.writeassist-actions {
+.betterprompt-muted { opacity: 0.62; }
+.betterprompt-error { color: #e5484d; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 48ch; }
+.betterprompt-actions {
   display: inline-flex;
   align-items: center;
   gap: 0;
   border-radius: 6px;
   background: color-mix(in srgb, CanvasText 5%, transparent);
 }
-.writeassist-hint {
+.betterprompt-hint {
   display: flex;
   align-items: center;
   gap: 2px 10px;
@@ -211,18 +211,18 @@ const CSS = `
   line-height: 1.4;
   flex: none;
 }
-.writeassist-key-group {
+.betterprompt-key-group {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 2px 8px;
 }
-.writeassist-key-group + .writeassist-key-group {
+.betterprompt-key-group + .betterprompt-key-group {
   padding-left: 10px;
   border-left: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
 }
-.writeassist-key { display: inline-flex; align-items: center; gap: 2px; }
-.writeassist-hint kbd {
+.betterprompt-key { display: inline-flex; align-items: center; gap: 2px; }
+.betterprompt-hint kbd {
   font: inherit;
   font-size: 9px;
   line-height: 1.5;
@@ -232,7 +232,7 @@ const CSS = `
   border: 1px solid color-mix(in srgb, AccentColor 40%, transparent);
   background: color-mix(in srgb, AccentColor 10%, transparent);
 }
-.writeassist-settings-list kbd {
+.betterprompt-settings-list kbd {
   font-size: 10px;
   padding: 0 4px;
   border-radius: 3px;
@@ -240,19 +240,19 @@ const CSS = `
   border: 1px solid color-mix(in srgb, AccentColor 40%, transparent);
   background: color-mix(in srgb, AccentColor 10%, transparent);
 }
-.writeassist-spinner {
+.betterprompt-spinner {
   width: 9px;
   height: 9px;
   border-radius: 50%;
   border: 2px solid color-mix(in srgb, CanvasText 20%, transparent);
   border-top-color: CanvasText;
-  animation: writeassist-spin 0.8s linear infinite;
+  animation: betterprompt-spin 0.8s linear infinite;
 }
-@keyframes writeassist-spin {
+@keyframes betterprompt-spin {
   to { transform: rotate(360deg); }
 }
-.writeassist-grow { flex: 1; }
-.writeassist-button {
+.betterprompt-grow { flex: 1; }
+.betterprompt-button {
   all: unset;
   cursor: pointer;
   padding: 1px 5px;
@@ -260,9 +260,9 @@ const CSS = `
   opacity: 0.75;
   font-size: 12px;
 }
-.writeassist-button:hover { background: color-mix(in srgb, CanvasText 10%, transparent); opacity: 1; }
-.writeassist-cards { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 0; flex: none; }
-.writeassist-card {
+.betterprompt-button:hover { background: color-mix(in srgb, CanvasText 10%, transparent); opacity: 1; }
+.betterprompt-cards { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 0; flex: none; }
+.betterprompt-card {
   all: unset;
   cursor: pointer;
   display: flex;
@@ -276,19 +276,19 @@ const CSS = `
   border: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
   background: color-mix(in srgb, CanvasText 3%, transparent);
 }
-.writeassist-card:hover { border-color: color-mix(in srgb, CanvasText 30%, transparent); }
-.writeassist-card-active {
+.betterprompt-card:hover { border-color: color-mix(in srgb, CanvasText 30%, transparent); }
+.betterprompt-card-active {
   border-color: color-mix(in srgb, #4c8dff 70%, CanvasText 10%);
   background: color-mix(in srgb, #4c8dff 12%, transparent);
 }
-.writeassist-card-recommended {
+.betterprompt-card-recommended {
   border-color: color-mix(in srgb, #2fbf71 65%, CanvasText 10%);
   background: color-mix(in srgb, #2fbf71 10%, transparent);
 }
-.writeassist-card-recommended:hover {
+.betterprompt-card-recommended:hover {
   border-color: color-mix(in srgb, #2fbf71 85%, CanvasText 10%);
 }
-.writeassist-recommended {
+.betterprompt-recommended {
   flex: none;
   align-self: flex-start;
   padding: 0 4px;
@@ -300,7 +300,7 @@ const CSS = `
   color: color-mix(in srgb, #2fbf71 80%, CanvasText);
   background: color-mix(in srgb, #2fbf71 16%, transparent);
 }
-.writeassist-reason {
+.betterprompt-reason {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -308,7 +308,7 @@ const CSS = `
   flex: none;
   color: color-mix(in srgb, #2fbf71 70%, CanvasText);
 }
-.writeassist-index {
+.betterprompt-index {
   flex: none;
   width: 14px;
   height: 14px;
@@ -319,7 +319,7 @@ const CSS = `
   font-weight: 700;
   background: color-mix(in srgb, CanvasText 10%, transparent);
 }
-.writeassist-text {
+.betterprompt-text {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -327,7 +327,7 @@ const CSS = `
   white-space: pre-wrap;
   word-break: break-word;
 }
-.writeassist-preview {
+.betterprompt-preview {
   /* Fills whatever height the fixed-size panel has left, then scrolls. */
   flex: 1 1 auto;
   min-height: 0;
@@ -339,11 +339,11 @@ const CSS = `
   background: color-mix(in srgb, CanvasText 4%, transparent);
   opacity: 0.85;
 }
-.writeassist-ghost {
+.betterprompt-ghost {
   font-style: italic;
   opacity: 0.55;
 }
-.writeassist-notice {
+.betterprompt-notice {
   width: fit-content;
   margin: 0 auto 6px;
   padding: 4px 12px;
@@ -358,22 +358,22 @@ const CSS = `
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.16);
   backdrop-filter: blur(12px);
 }
-.writeassist-model {
+.betterprompt-model {
   max-width: 30ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.writeassist-settings-list { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
-.writeassist-settings-list code {
+.betterprompt-settings-list { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.betterprompt-settings-list code {
   font-size: 11px;
   padding: 1px 4px;
   border-radius: 4px;
   background: color-mix(in srgb, CanvasText 8%, transparent);
 }
-.writeassist-settings-actions { display: flex; gap: 6px; }
-.writeassist-progress { height: 6px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, CanvasText 12%, transparent); }
-.writeassist-progress > span { display: block; height: 100%; background: color-mix(in srgb, CanvasText 55%, transparent); transition: width 0.3s; }
+.betterprompt-settings-actions { display: flex; gap: 6px; }
+.betterprompt-progress { height: 6px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, CanvasText 12%, transparent); }
+.betterprompt-progress > span { display: block; height: 100%; background: color-mix(in srgb, CanvasText 55%, transparent); transition: width 0.3s; }
 `;
 
 export default Plugin.define({
@@ -1077,7 +1077,7 @@ export default Plugin.define({
     // Reachable without the settings sidebar, which is hidden in narrow windows.
     command(() => ({
       id: "settings",
-      title: "WriteAssist settings",
+      title: "BetterPrompt settings",
       keywords: "models ollama effort configure",
       run: () => ctx.layout.settings(ctx.id),
     }));
@@ -1153,13 +1153,13 @@ export default Plugin.define({
       return (
         <>
           <Show when={notice()}>
-            <div class="writeassist-notice">
+            <div class="betterprompt-notice">
               <span>{notice()?.text}</span>
               <Show when={notice()?.settings}>
                 <button
                   type="button"
-                  class="writeassist-button"
-                  onClick={() => ctx.layout.settings("writeassist")}
+                  class="betterprompt-button"
+                  onClick={() => ctx.layout.settings("betterprompt")}
                 >
                   Settings
                 </button>
@@ -1196,7 +1196,7 @@ export default Plugin.define({
         return (
           <>
             {base}
-            <span class="writeassist-ghost">
+            <span class="betterprompt-ghost">
               {suggestion.slice(base.length)}
             </span>
           </>
@@ -1248,11 +1248,11 @@ export default Plugin.define({
       return (
         <Show when={panel().open || panel().error !== undefined}>
           <div
-            class="writeassist-panel"
-            style={`--writeassist-panel-height: ${panelHeight()};`}
+            class="betterprompt-panel"
+            style={`--betterprompt-panel-height: ${panelHeight()};`}
           >
-            <div class="writeassist-head">
-              <span class="writeassist-logo" aria-hidden="true">
+            <div class="betterprompt-head">
+              <span class="betterprompt-logo" aria-hidden="true">
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -1261,7 +1261,7 @@ export default Plugin.define({
                   stroke-linecap="round"
                   stroke-linejoin="round"
                 >
-                  <title>WriteAssist</title>
+                  <title>BetterPrompt</title>
                   <path d="M4.5 19.5l3.6-.9 10-10a1.9 1.9 0 0 0-2.7-2.7l-10 10-.9 3.6z" />
                   <path d="M13.6 7.4l3 3" />
                   <path
@@ -1271,18 +1271,18 @@ export default Plugin.define({
                   />
                 </svg>
               </span>
-              <span class="writeassist-badge">
+              <span class="betterprompt-badge">
                 {label()} · {effort().name}
                 {panel().auto ? " · auto" : ""}
               </span>
               <Show when={panel().loading}>
-                <span class="writeassist-spinner" />
+                <span class="betterprompt-spinner" />
               </Show>
               <Show when={status()}>
-                <span class="writeassist-muted">{status()}</span>
+                <span class="betterprompt-muted">{status()}</span>
               </Show>
               <Show when={panel().error !== undefined}>
-                <span class="writeassist-error" title={panel().error}>
+                <span class="betterprompt-error" title={panel().error}>
                   {panel().error}
                 </span>
               </Show>
@@ -1293,24 +1293,24 @@ export default Plugin.define({
                   panel().suggestions.length > 0
                 }
               >
-                <span class="writeassist-muted">
+                <span class="betterprompt-muted">
                   {panel().index + 1}/{panel().suggestions.length}
                 </span>
               </Show>
               <Show when={panel().model !== undefined}>
                 <span
-                  class="writeassist-muted writeassist-model"
+                  class="betterprompt-muted betterprompt-model"
                   title={modelLabel()}
                 >
                   via {modelLabel()}
                 </span>
               </Show>
-              <span class="writeassist-grow" />
-              <span class="writeassist-actions">
+              <span class="betterprompt-grow" />
+              <span class="betterprompt-actions">
                 <Show when={panel().suggestions.length > 1}>
                   <button
                     type="button"
-                    class="writeassist-button"
+                    class="betterprompt-button"
                     onClick={() => cycle(-1)}
                     title="Previous suggestion (Shift+Tab)"
                   >
@@ -1318,7 +1318,7 @@ export default Plugin.define({
                   </button>
                   <button
                     type="button"
-                    class="writeassist-button"
+                    class="betterprompt-button"
                     onClick={() => cycle(1)}
                     title="Next suggestion (Tab)"
                   >
@@ -1327,7 +1327,7 @@ export default Plugin.define({
                 </Show>
                 <button
                   type="button"
-                  class="writeassist-button"
+                  class="betterprompt-button"
                   onClick={() => regenerate()}
                   title="Regenerate (Ctrl+.)"
                 >
@@ -1335,7 +1335,7 @@ export default Plugin.define({
                 </button>
                 <button
                   type="button"
-                  class="writeassist-button"
+                  class="betterprompt-button"
                   onClick={() => closePanel()}
                   title="Close (Esc)"
                 >
@@ -1348,30 +1348,30 @@ export default Plugin.define({
                 panel().error !== undefined && panel().suggestions.length === 0
               }
             >
-              <div class="writeassist-muted">
+              <div class="betterprompt-muted">
                 Check `quickModel` / `smartModel` in the plugin options, or
                 press Ctrl+. to retry.
               </div>
             </Show>
-            <div class="writeassist-cards">
+            <div class="betterprompt-cards">
               <For each={panel().suggestions}>
                 {(suggestion, index) => (
                   <button
                     type="button"
-                    class="writeassist-card"
+                    class="betterprompt-card"
                     classList={{
-                      "writeassist-card-active": index() === panel().index,
-                      "writeassist-card-recommended":
+                      "betterprompt-card-active": index() === panel().index,
+                      "betterprompt-card-recommended":
                         index() === 0 && recommendedReason() !== undefined,
                     }}
                     onClick={() => accept(index())}
                     onMouseEnter={() => select(index())}
                     title={suggestion}
                   >
-                    <span class="writeassist-index">{index() + 1}</span>
-                    <span class="writeassist-text">{display(suggestion)}</span>
+                    <span class="betterprompt-index">{index() + 1}</span>
+                    <span class="betterprompt-text">{display(suggestion)}</span>
                     <Show when={index() === 0 && recommendedReason()}>
-                      <span class="writeassist-recommended">Recommended</span>
+                      <span class="betterprompt-recommended">Recommended</span>
                     </Show>
                   </button>
                 )}
@@ -1379,47 +1379,47 @@ export default Plugin.define({
             </div>
             <Show when={recommendedReason()}>
               {(reason) => (
-                <div class="writeassist-reason" title={reason()}>
+                <div class="betterprompt-reason" title={reason()}>
                   {reason()}
                 </div>
               )}
             </Show>
             <Show when={current()}>
-              <div class="writeassist-preview">{preview()}</div>
+              <div class="betterprompt-preview">{preview()}</div>
             </Show>
-            <span class="writeassist-hint writeassist-muted">
-              <span class="writeassist-key-group">
-                <span class="writeassist-key">
+            <span class="betterprompt-hint betterprompt-muted">
+              <span class="betterprompt-key-group">
+                <span class="betterprompt-key">
                   <kbd>Ctrl+Space</kbd> word
                 </span>
-                <span class="writeassist-key">
+                <span class="betterprompt-key">
                   <kbd>Ctrl+Shift+Space</kbd> paragraph
                 </span>
-                <span class="writeassist-key">
+                <span class="betterprompt-key">
                   <kbd>Ctrl+Alt+Space</kbd> prompt
                 </span>
               </span>
-              <span class="writeassist-key-group">
-                <span class="writeassist-key">
+              <span class="betterprompt-key-group">
+                <span class="betterprompt-key">
                   <kbd>Tab</kbd>
                   <kbd>Shift+Tab</kbd> next
                 </span>
-                <span class="writeassist-key">
+                <span class="betterprompt-key">
                   <kbd>Enter</kbd> accept
                 </span>
-                <span class="writeassist-key">
+                <span class="betterprompt-key">
                   <kbd>Esc</kbd> close
                 </span>
               </span>
-              <span class="writeassist-key-group">
-                <span class="writeassist-key">
+              <span class="betterprompt-key-group">
+                <span class="betterprompt-key">
                   <kbd>Ctrl+.</kbd> retry
                 </span>
-                <span class="writeassist-key">
+                <span class="betterprompt-key">
                   <kbd>Alt+.</kbd>
                   <kbd>Alt+,</kbd> effort
                 </span>
-                <span class="writeassist-key">
+                <span class="betterprompt-key">
                   <kbd>Alt+T</kbd> terse
                 </span>
               </span>
@@ -1495,7 +1495,7 @@ export default Plugin.define({
       };
 
       return (
-        <div class="writeassist-settings-list">
+        <div class="betterprompt-settings-list">
           <Show when={info()}>
             {(current) => (
               <>
@@ -1523,7 +1523,7 @@ export default Plugin.define({
                       Downloading {tiny}: {pull().status ?? "starting"}
                       {percent() !== undefined ? ` · ${percent()}%` : ""}
                     </div>
-                    <div class="writeassist-progress">
+                    <div class="betterprompt-progress">
                       <span style={{ width: `${percent() ?? 5}%` }} />
                     </div>
                   </Show>
@@ -1537,10 +1537,10 @@ export default Plugin.define({
                     <div>Download failed: {pull().error}</div>
                   </Show>
                 </Show>
-                <div class="writeassist-settings-actions">
+                <div class="betterprompt-settings-actions">
                   <button
                     type="button"
-                    class="writeassist-button"
+                    class="betterprompt-button"
                     disabled={
                       !current().available || pull().state === "pulling"
                     }
@@ -1554,7 +1554,7 @@ export default Plugin.define({
                   </button>
                   <button
                     type="button"
-                    class="writeassist-button"
+                    class="betterprompt-button"
                     onClick={() => void check()}
                   >
                     Refresh
@@ -1563,10 +1563,10 @@ export default Plugin.define({
               </>
             )}
           </Show>
-          <div class="writeassist-settings-actions">
+          <div class="betterprompt-settings-actions">
             <button
               type="button"
-              class="writeassist-button"
+              class="betterprompt-button"
               onClick={() =>
                 ctx.system.openExternal("https://ollama.com/library/qwen2.5")
               }
@@ -1575,7 +1575,7 @@ export default Plugin.define({
             </button>
             <button
               type="button"
-              class="writeassist-button"
+              class="betterprompt-button"
               onClick={() =>
                 ctx.system.openExternal("https://opencode.ai/docs/models")
               }
@@ -1584,7 +1584,7 @@ export default Plugin.define({
             </button>
             <button
               type="button"
-              class="writeassist-button"
+              class="betterprompt-button"
               title="DwarfStar: a local inference engine for Metal, CUDA and ROCm"
               onClick={() =>
                 ctx.system.openExternal("https://github.com/antirez/ds4")
@@ -1601,7 +1601,7 @@ export default Plugin.define({
       const ui = ctx.ui;
       return (
         <ui.SettingsLayout
-          title="WriteAssist"
+          title="BetterPrompt"
           description="Autocorrect and model-backed completions for prompts."
         >
           <ui.SettingsSection title="Models">
@@ -1610,7 +1610,7 @@ export default Plugin.define({
               title="Completion models"
               description="Set quickModel, smartModel, localModels and fallbackModels in opencode.json."
             >
-              <div class="writeassist-settings-list">
+              <div class="betterprompt-settings-list">
                 <div>Quick: {quickModel ?? "composer model"}</div>
                 <div>Smart: {smartModel ?? "composer model"}</div>
                 <div>
@@ -1639,7 +1639,7 @@ export default Plugin.define({
               title="Effort levels"
               description="Alt+. and Alt+, cycle these levels; each level can pick a model, variant and suggestion count."
             >
-              <div class="writeassist-settings-list">
+              <div class="betterprompt-settings-list">
                 <div>
                   {effortLevels
                     .map((level) =>
@@ -1685,9 +1685,9 @@ export default Plugin.define({
             <ui.SettingsRow
               id="hotkeys"
               title="Keyboard shortcuts"
-              description="Every WriteAssist binding."
+              description="Every BetterPrompt binding."
             >
-              <div class="writeassist-settings-list">
+              <div class="betterprompt-settings-list">
                 <div>
                   <kbd>Ctrl+Space</kbd> complete word
                 </div>
@@ -1758,10 +1758,10 @@ export default Plugin.define({
     }
 
     ctx.add(SettingsPage, {
-      id: "writeassist",
+      id: "betterprompt",
       icon: "settings-gear",
       get title() {
-        return "WriteAssist";
+        return "BetterPrompt";
       },
       entries: [
         {
@@ -1833,7 +1833,7 @@ export default Plugin.define({
           text,
         );
         const label = `${level.name}${mode ? ` · ${mode}` : ""}${terse() ? " · terse" : ""}`;
-        const title = `WriteAssist ${level.name}: ${order}${terse() ? ", terse output" : ""}. Prompt completion always uses paid models first`;
+        const title = `BetterPrompt ${level.name}: ${order}${terse() ? ", terse output" : ""}. Prompt completion always uses paid models first`;
         return {
           icon,
           // The host truncates the capsule, so the full reason stays in title.
