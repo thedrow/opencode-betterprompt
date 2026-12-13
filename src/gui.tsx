@@ -1323,6 +1323,14 @@ export default Plugin.define({
             >
               OpenCode models
             </button>
+            <button
+              type="button"
+              class="writeassist-button"
+              title="DwarfStar: a local inference engine for Metal, CUDA and ROCm"
+              onClick={() => ctx.system.openExternal("https://github.com/antirez/ds4")}
+            >
+              DwarfStar
+            </button>
           </div>
         </div>
       );
