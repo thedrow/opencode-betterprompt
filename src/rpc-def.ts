@@ -57,6 +57,42 @@ export type CorrectOutput = {
   text: string;
 };
 
+/** Look up a cached suggestion batch for an exact prompt and settings. */
+export type CacheGetInput = {
+  prompt: string;
+  /** Serialized generation settings; opaque to the server. */
+  settings: string;
+  /** Allow trigram/LIKE candidate filtering (medium effort and above). */
+  fuzzy?: boolean;
+};
+
+export type CacheGetOutput = {
+  hit: boolean;
+  /** The normalized prompt the batch was generated for. */
+  prompt?: string;
+  /** The settings the batch was generated with. */
+  settings?: string;
+  suggestions?: string[];
+  model?: CompletionModel;
+  notice?: string;
+};
+
+export type CachePutInput = {
+  prompt: string;
+  settings: string;
+  suggestions: string[];
+  model?: CompletionModel;
+  notice?: string;
+};
+
+export type CachePutOutput = {
+  stored: boolean;
+};
+
+export type CacheClearOutput = {
+  cleared: boolean;
+};
+
 export const Complete = Rpc.define({
   id: "betterprompt.complete",
   methods: {
@@ -183,6 +219,71 @@ export const Complete = Rpc.define({
           error: { type: "string" },
         },
         required: ["state"],
+      },
+    },
+    cacheGet: {
+      input: {
+        type: "object",
+        properties: {
+          prompt: { type: "string" },
+          settings: { type: "string" },
+          fuzzy: { type: "boolean" },
+        },
+        required: ["prompt", "settings"],
+      },
+      output: {
+        type: "object",
+        properties: {
+          hit: { type: "boolean" },
+          prompt: { type: "string" },
+          settings: { type: "string" },
+          suggestions: { type: "array", items: { type: "string" } },
+          notice: { type: "string" },
+          model: {
+            type: "object",
+            properties: {
+              providerID: { type: "string" },
+              modelID: { type: "string" },
+              variant: { type: "string" },
+            },
+            required: ["providerID", "modelID"],
+          },
+        },
+        required: ["hit"],
+      },
+    },
+    cachePut: {
+      input: {
+        type: "object",
+        properties: {
+          prompt: { type: "string" },
+          settings: { type: "string" },
+          suggestions: { type: "array", items: { type: "string" } },
+          notice: { type: "string" },
+          model: {
+            type: "object",
+            properties: {
+              providerID: { type: "string" },
+              modelID: { type: "string" },
+              variant: { type: "string" },
+            },
+            required: ["providerID", "modelID"],
+          },
+        },
+        required: ["prompt", "settings", "suggestions"],
+      },
+      output: {
+        type: "object",
+        properties: { stored: { type: "boolean" } },
+        required: ["stored"],
+      },
+    },
+    cacheClear: {
+      input: { type: "object", properties: {} },
+      output: {
+        type: "object",
+        properties: { cleared: { type: "boolean" } },
+        required: ["cleared"],
       },
     },
   },

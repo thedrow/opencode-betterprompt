@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Plugin } from "@opencode/plugin";
 import { aspellKnows, aspellSuggester } from "./aspell";
 import { autocorrectText } from "./autocorrect";
+import { openCacheStore } from "./cache-store";
 import {
   buildCompletionPrompt,
   DEFAULT_COMPLETION_SKILL,
@@ -121,6 +122,17 @@ export default Plugin.define({
     // Grammar pass over full-prompt suggestions; opt out with harper: false.
     const harperEnabled = ctx.options?.harper !== false;
     let pullState: PullState = { state: "idle" };
+    // A disposable sqlite cache for completed suggestion batches. It holds
+    // prompt text and suggestions only, never anything secret, and the file
+    // can be deleted at any time; without node:sqlite the GUI keeps its LRU.
+    const cacheStore = await openCacheStore({
+      path:
+        typeof ctx.options?.cachePath === "string"
+          ? ctx.options.cachePath
+          : undefined,
+      project: ctx.location?.directory,
+      limit: Number(ctx.options?.cacheDbLimit) || undefined,
+    });
 
     const promptHook = await ctx.session.hook("prompt", (event) => {
       const prompt = event.prompt;
@@ -358,11 +370,69 @@ export default Plugin.define({
         return { started: true };
       },
       pullStatus: async () => pullState,
+      cacheGet: async (input) => {
+        const request = input as {
+          prompt?: unknown;
+          settings?: unknown;
+          fuzzy?: unknown;
+        };
+        if (
+          typeof request?.prompt !== "string" ||
+          typeof request?.settings !== "string"
+        )
+          return { hit: false };
+        const entry = cacheStore?.get(
+          request.prompt,
+          request.settings,
+          request.fuzzy === true,
+        );
+        if (!entry) return { hit: false };
+        return {
+          hit: true,
+          prompt: entry.prompt,
+          settings: entry.settings,
+          suggestions: entry.suggestions,
+          model: entry.model,
+          notice: entry.notice,
+        };
+      },
+      cachePut: async (input) => {
+        const request = input as {
+          prompt?: unknown;
+          settings?: unknown;
+          suggestions?: unknown;
+          model?: CompletionInput["model"];
+          notice?: unknown;
+        };
+        if (
+          typeof request?.prompt !== "string" ||
+          typeof request?.settings !== "string" ||
+          !Array.isArray(request.suggestions)
+        )
+          return { stored: false };
+        if (!cacheStore) return { stored: false };
+        cacheStore.put({
+          prompt: request.prompt,
+          settings: request.settings,
+          suggestions: request.suggestions.filter(
+            (item): item is string => typeof item === "string",
+          ),
+          model: request.model,
+          notice:
+            typeof request.notice === "string" ? request.notice : undefined,
+        });
+        return { stored: true };
+      },
+      cacheClear: async () => {
+        cacheStore?.clear();
+        return { cleared: true };
+      },
     });
 
     return async () => {
       await rpc.dispose();
       await promptHook.dispose();
+      cacheStore?.close();
     };
   },
 });

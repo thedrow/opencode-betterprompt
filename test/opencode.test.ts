@@ -17,6 +17,8 @@ const PLUGIN_FILES = [
   "allow.txt",
   "aspell.ts",
   "autocorrect.ts",
+  "cache-store.ts",
+  "cache.ts",
   "complete.ts",
   "harper.ts",
   "models.ts",

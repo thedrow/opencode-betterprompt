@@ -24,10 +24,19 @@ import {
   defaultFeedbackPath,
   type FeedbackAction,
 } from "./feedback";
+import {
+  LruCache,
+  cacheKey,
+  cacheSettingsKey,
+  normalizePrompt,
+  type CacheEntry,
+} from "./cache";
 import { parseModel, uniqueModels } from "./models";
 import type { PullState } from "./ollama";
 import {
   Complete,
+  type CacheGetOutput,
+  type CachePutInput,
   type CompletionInput,
   type CompletionMode,
   type CompletionModel,
@@ -56,6 +65,8 @@ type PanelState = {
   eta?: number;
   /** How long the last finished request took, in ms. */
   duration?: number;
+  /** Answered from the suggestion cache: no model call, no spinner. */
+  cached?: boolean;
   /** A paid prompt completion is waiting for Enter (confirm) or Esc (cancel). */
   confirm?: boolean;
 };
@@ -597,6 +608,23 @@ export default Plugin.define({
     > = {};
     /** Recent request durations per mode, used for the ETA. */
     const durations: Partial<Record<CompletionMode, number[]>> = {};
+    /**
+     * Completed batches, most recent last. The LRU answers synchronously so a
+     * retyped prompt shows its suggestions again without a spinner or a model
+     * call; the cap keeps memory bounded during rapid editing.
+     */
+    const cacheLimit = Math.max(
+      1,
+      Math.trunc(Number(option("cacheLimit")) || 50),
+    );
+    const cache = new LruCache<string, CacheEntry>(cacheLimit);
+    /** The sqlite store is worth a round trip from medium effort upward. */
+    const remoteCacheEnabled = () => {
+      const medium = effortLevels.findIndex(
+        (level) => level.name.trim().toLowerCase() === "medium",
+      );
+      return effortIndex() >= (medium >= 0 ? medium : 1);
+    };
     /** Backoff state shared by automatic requests. */
     let failure:
       { message: string; attempt: number; until: number } | undefined;
@@ -690,6 +718,7 @@ export default Plugin.define({
         error: undefined,
         suggestions: [],
         selected: [],
+        cached: false,
         confirm: false,
       }));
     }
@@ -710,6 +739,7 @@ export default Plugin.define({
     function resetChat() {
       dismissed = false;
       suppressText = undefined;
+      clearCache();
       if (timer) {
         clearTimeout(timer);
         timer = undefined;
@@ -750,6 +780,181 @@ export default Plugin.define({
             : (parseModel(role) ?? composerModel());
       if (!base) return undefined;
       return level.variant ? { ...base, variant: level.variant } : base;
+    }
+
+    /** Everything that changes the model's answer, serialized for the key. */
+    function cacheSettings(
+      mode: CompletionMode,
+      count: number,
+      hint?: string,
+    ): string {
+      return cacheSettingsKey({
+        mode,
+        count,
+        hint,
+        terse: terse(),
+        effort: effort().name,
+        model: composerModel(),
+        vale: {
+          enabled: valeEnabled(),
+          config: valeConfig().trim() || undefined,
+          style: valeStyle(),
+        },
+        harper: { enabled: harperEnabled() },
+      });
+    }
+
+    /** The count and hint a request with this mode and origin would use. */
+    function cacheContext(
+      mode: CompletionMode,
+      auto: boolean,
+    ): { count: number; hint?: string } {
+      const count = auto ? 1 : countFor();
+      const previous = untrack(panel).suggestions.slice(0, 3);
+      return {
+        count,
+        hint:
+          auto && continuous() && previous.length > 0
+            ? previous.join("\n---\n")
+            : undefined,
+      };
+    }
+
+    function cacheLookup(
+      text: string,
+      mode: CompletionMode,
+      auto: boolean,
+    ): CacheEntry | undefined {
+      const { count, hint } = cacheContext(mode, auto);
+      return cache.get(cacheKey(text, cacheSettings(mode, count, hint)));
+    }
+
+    /**
+     * Answer from a cached batch: no spinner, and any in-flight request for
+     * the discarded text is cancelled. Refuses a batch whose prompt does not
+     * match the composer exactly, so a stale key can never answer.
+     */
+    function serveCache(
+      entry: CacheEntry,
+      mode: CompletionMode,
+      auto: boolean,
+    ): boolean {
+      const current = composer()?.text() ?? "";
+      if (normalizePrompt(current) !== entry.prompt) return false;
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      inFlight?.abort();
+      inFlight = undefined;
+      sequence++;
+      setPanel((state) => ({
+        open: entry.suggestions.length > 0 || !auto || state.open,
+        mode,
+        auto,
+        loading: false,
+        suggestions: entry.suggestions,
+        index: 0,
+        base: current,
+        model: entry.model,
+        startedAt: undefined,
+        eta: undefined,
+        duration: undefined,
+        cached: true,
+        confirm: false,
+      }));
+      if (entry.notice) flash(entry.notice, true, 6000);
+      return true;
+    }
+
+    /** A synchronous LRU hit for the current text, if there is one. */
+    function serveCached(
+      text: string,
+      mode: CompletionMode,
+      auto: boolean,
+    ): boolean {
+      const entry = cacheLookup(text, mode, auto);
+      return entry ? serveCache(entry, mode, auto) : false;
+    }
+
+    /** The cache RPC methods; older server parts may not implement them. */
+    type CacheClient = {
+      cacheGet?: (input: {
+        prompt: string;
+        settings: string;
+        fuzzy?: boolean;
+      }) => Promise<CacheGetOutput>;
+      cachePut?: (input: CachePutInput) => Promise<{ stored: boolean }>;
+      cacheClear?: () => Promise<{ cleared: boolean }>;
+    };
+
+    function cacheClient(): CacheClient {
+      try {
+        return ctx.client.rpc(Complete) as unknown as CacheClient;
+      } catch {
+        return {};
+      }
+    }
+
+    /** The sqlite-backed lookup, used from medium effort upward. */
+    async function remoteCacheLookup(
+      text: string,
+      settings: string,
+    ): Promise<CacheEntry | undefined> {
+      const client = cacheClient();
+      if (!client.cacheGet) return undefined;
+      try {
+        const result = await client.cacheGet({
+          prompt: text,
+          settings,
+          fuzzy: true,
+        });
+        if (!result?.hit) return undefined;
+        const prompt =
+          typeof result.prompt === "string"
+            ? normalizePrompt(result.prompt)
+            : "";
+        // The server verifies this too; never trust a batch for another prompt.
+        if (prompt !== normalizePrompt(text) || result.settings !== settings)
+          return undefined;
+        return {
+          prompt,
+          settings,
+          suggestions: Array.isArray(result.suggestions)
+            ? result.suggestions.filter(
+                (suggestion): suggestion is string =>
+                  typeof suggestion === "string" &&
+                  suggestion.trim().length > 0,
+              )
+            : [],
+          model: result.model,
+          notice: result.notice,
+          at: Date.now(),
+        };
+      } catch {
+        return undefined;
+      }
+    }
+
+    function remoteCachePut(entry: CacheEntry): void {
+      const client = cacheClient();
+      if (!client.cachePut) return;
+      void client
+        .cachePut({
+          prompt: entry.prompt,
+          settings: entry.settings,
+          suggestions: entry.suggestions,
+          model: entry.model,
+          notice: entry.notice,
+        })
+        .catch(() => {});
+    }
+
+    /** Settings changed or the chat was reset: the old batches no longer apply. */
+    function clearCache(): void {
+      cache.clear();
+      const client = cacheClient();
+      if (client.cacheClear) void client.cacheClear().catch(() => {});
     }
 
     /** The model the current effort level asks for, before fallbacks. */
@@ -898,7 +1103,7 @@ export default Plugin.define({
 
     async function request(
       mode: CompletionMode,
-      options: { auto?: boolean; confirmed?: boolean } = {},
+      options: { auto?: boolean; confirmed?: boolean; force?: boolean } = {},
     ) {
       const target = composer();
       if (!target) return;
@@ -927,6 +1132,33 @@ export default Plugin.define({
         }
       }
 
+      const { count, hint } = cacheContext(mode, auto);
+      const settings = cacheSettings(mode, count, hint);
+      const key = cacheKey(text, settings);
+
+      // This request supersedes everything older: an in-flight completion
+      // was for the discarded text and must not answer for the new one.
+      const ticket = ++sequence;
+      inFlight?.abort();
+      inFlight = undefined;
+
+      // A cached batch answers before any spinner or model call. The remote
+      // store is consulted from medium effort upward, behind the same exact
+      // prompt and settings check.
+      if (options.force !== true) {
+        const local = cache.get(key);
+        if (local && serveCache(local, mode, auto)) return;
+        if (remoteCacheEnabled()) {
+          const remote = await remoteCacheLookup(text, settings);
+          const current = composer()?.text() ?? "";
+          if (ticket !== sequence || current !== text) return;
+          if (remote && serveCache(remote, mode, auto)) {
+            cache.set(key, remote);
+            return;
+          }
+        }
+      }
+
       // Paid prompt completion rewrites the whole prompt, so ask first.
       // Automatic refreshes never prompt: they are not new user actions.
       if (
@@ -935,10 +1167,6 @@ export default Plugin.define({
         !auto &&
         options.confirmed !== true
       ) {
-        inFlight?.abort();
-        inFlight = undefined;
-        // A result from the interrupted request must not replace the prompt.
-        sequence++;
         setPanel({
           open: true,
           mode,
@@ -953,20 +1181,9 @@ export default Plugin.define({
         return;
       }
 
-      // Interrupt the previous request: only the latest result may apply.
-      inFlight?.abort();
       const controller = new AbortController();
       inFlight = controller;
-
-      const count = auto ? 1 : countFor();
-      // Continuous mode evolves an existing suggestion: give the model the
-      // suggestions the user is already looking at as extra context.
-      const previous = untrack(panel).suggestions.slice(0, 3);
-      const hint =
-        auto && continuous() && previous.length > 0
-          ? previous.join("\n---\n")
-          : undefined;
-      const id = ++sequence;
+      const id = ticket;
       const startedAt = Date.now();
       setPanel({
         open: true,
@@ -980,6 +1197,7 @@ export default Plugin.define({
         startedAt,
         eta: estimate(mode),
         duration: undefined,
+        cached: false,
       });
 
       try {
@@ -1010,14 +1228,28 @@ export default Plugin.define({
         recordSuccess();
         // The style pass could not run or could not be repaired; say so
         // instead of silently returning unchecked suggestions.
-        if (typeof result?.notice === "string" && result.notice)
-          flash(result.notice, true, 6000);
+        const notice =
+          typeof result?.notice === "string" && result.notice
+            ? result.notice
+            : undefined;
+        if (notice) flash(notice, true, 6000);
         const suggestions = Array.isArray(result?.suggestions)
           ? result.suggestions.filter(
               (suggestion) =>
                 typeof suggestion === "string" && suggestion.trim().length > 0,
             )
           : [];
+        // Every successful batch is cached for the prompt that was asked.
+        const entry: CacheEntry = {
+          prompt: normalizePrompt(text),
+          settings,
+          suggestions,
+          model: result?.model,
+          notice,
+          at: Date.now(),
+        };
+        cache.set(key, entry);
+        remoteCachePut(entry);
         setPanel((state) => ({
           ...state,
           loading: false,
@@ -1031,6 +1263,7 @@ export default Plugin.define({
           model: result?.model ?? state.model,
           duration,
           eta: undefined,
+          cached: false,
         }));
       } catch (error) {
         // An aborted or superseded request is not a failure.
@@ -1205,7 +1438,8 @@ export default Plugin.define({
       const state = untrack(panel);
       if (!state.open && !state.error) return;
       recordFeedback("regenerate", state, state.suggestions[state.index]);
-      void request(state.mode, { auto: state.auto });
+      // An explicit retry asks the model again instead of replaying the cache.
+      void request(state.mode, { auto: state.auto, force: true });
     }
 
     function changeEffort(delta: number) {
@@ -1221,6 +1455,7 @@ export default Plugin.define({
         return;
       }
       setEffortIndex(next);
+      clearCache();
       // The desired model changed, so forget which fallback answered last.
       for (const mode of Object.keys(preferred) as CompletionMode[])
         delete preferred[mode];
@@ -1230,6 +1465,13 @@ export default Plugin.define({
       );
       const state = untrack(panel);
       if (state.open) void request(state.mode, { auto: state.auto });
+    }
+
+    /** Pick an effort level directly (pill or settings) and drop stale batches. */
+    function selectEffort(index: number) {
+      if (index === effortIndex()) return;
+      setEffortIndex(index);
+      clearCache();
     }
 
     function toggleContinuous() {
@@ -1245,6 +1487,7 @@ export default Plugin.define({
         );
         if (index >= 0 && index !== effortIndex()) {
           setEffortIndex(index);
+          clearCache();
           for (const mode of Object.keys(preferred) as CompletionMode[])
             delete preferred[mode];
         }
@@ -1714,6 +1957,7 @@ export default Plugin.define({
       editable: true,
       run: () => {
         setTerse((value) => !value);
+        clearCache();
         flash(`Terse mode ${terse() ? "on" : "off"}`);
       },
     }));
@@ -1783,6 +2027,9 @@ export default Plugin.define({
             }
 
             if (state.open) {
+              // A cached batch for the new text answers immediately, even
+              // after a deletion: no spinner, no request, no model call.
+              if (serveCached(text, state.mode, state.auto)) return;
               // Hybrid mode: the user is editing a suggestion, so refine it
               // with their changes instead of starting over. Do not retry a
               // failed request on every keystroke; Ctrl+. retries on demand.
@@ -1805,6 +2052,9 @@ export default Plugin.define({
               // Keep a suggestion in step with the text: debounce, then ask
               // only when the panel is still closed and not dismissed.
               if (dismissed) return;
+              const mode =
+                untrack(panel).mode === "prompt" ? "word" : untrack(panel).mode;
+              if (serveCached(text, mode, true)) return;
               schedule(() => {
                 const now = untrack(panel);
                 if (now.open || now.loading || dismissed) return;
@@ -1819,6 +2069,7 @@ export default Plugin.define({
             if (!autoWordEnabled) return;
             if (!target.focused()) return;
             if (text.length < 2 || !WORD_END.test(text)) return;
+            if (serveCached(text, "word", true)) return;
 
             schedule(() => {
               if (!untrack(panel).open) void request("word", { auto: true });
@@ -1933,9 +2184,11 @@ export default Plugin.define({
             return `${(elapsedMs / 1000).toFixed(1)}s · slower than usual`;
           return `${(elapsedMs / 1000).toFixed(1)}s / ~${(Math.max(eta, elapsedMs) / 1000).toFixed(1)}s`;
         }
+        const count = state.suggestions.length;
+        if (state.cached)
+          return `${count} suggestion${count === 1 ? "" : "s"} · cached`;
         if (state.error !== undefined || state.duration === undefined)
           return "";
-        const count = state.suggestions.length;
         return `${count} suggestion${count === 1 ? "" : "s"} in ${(state.duration / 1000).toFixed(1)}s`;
       };
 
@@ -2423,6 +2676,7 @@ export default Plugin.define({
                       ? Math.min(6, Math.trunc(count))
                       : undefined,
                   );
+                  clearCache();
                 }}
               />
             </ui.SettingsRow>
@@ -2465,6 +2719,7 @@ export default Plugin.define({
                     if (index >= 0) {
                       effortTouched = true;
                       setEffortIndex(index);
+                      clearCache();
                     }
                   }}
                 />
@@ -2550,7 +2805,10 @@ export default Plugin.define({
               <ui.Switch
                 label="Enable Vale"
                 checked={valeEnabled()}
-                onChange={(checked) => setValeEnabled(checked)}
+                onChange={(checked) => {
+                  setValeEnabled(checked);
+                  clearCache();
+                }}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -2562,7 +2820,10 @@ export default Plugin.define({
                 label="Vale config path"
                 placeholder="/home/you/.vale.ini"
                 value={valeConfig()}
-                onInput={(value) => setValeConfig(value)}
+                onInput={(value) => {
+                  setValeConfig(value);
+                  clearCache();
+                }}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -2574,7 +2835,10 @@ export default Plugin.define({
                 label="Vale profile"
                 options={VALE_STYLE_OPTIONS}
                 value={valeStyle()}
-                onChange={(value) => setValeStyle(value)}
+                onChange={(value) => {
+                  setValeStyle(value);
+                  clearCache();
+                }}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -2585,7 +2849,10 @@ export default Plugin.define({
               <ui.Switch
                 label="Enable Harper"
                 checked={harperEnabled()}
-                onChange={(checked) => setHarperEnabled(checked)}
+                onChange={(checked) => {
+                  setHarperEnabled(checked);
+                  clearCache();
+                }}
               />
             </ui.SettingsRow>
           </ui.SettingsSection>
@@ -2702,7 +2969,7 @@ export default Plugin.define({
                 : option.paid
                   ? "paid"
                   : option.model,
-            run: () => setEffortIndex(index),
+            run: () => selectEffort(index),
           })),
         };
       },
