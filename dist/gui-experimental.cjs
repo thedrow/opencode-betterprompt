@@ -267,10 +267,8 @@
   background: color-mix(in srgb, CanvasText 10%, transparent);
 }
 .betterprompt-text {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  /* The whole suggestion: cards grow and the fixed-height list scrolls. */
+  min-width: 0;
   white-space: pre-wrap;
   word-break: break-word;
 }

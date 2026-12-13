@@ -307,6 +307,44 @@ describe("BetterPrompt UI", () => {
     expect(card?.tabIndex).toBe(-1);
   });
 
+  it("shows a long suggestion in full and scrolls the list", async () => {
+    behavior = createBehavior();
+    const style = applyStyles(behavior);
+    try {
+      const long =
+        "A very long suggestion that keeps going well past two lines of the panel. "
+          .repeat(8)
+          .trim();
+      behavior.complete.mockResolvedValue({
+        suggestions: [long, "short one"],
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-word");
+      await flush();
+
+      const textElement =
+        behavior.container.querySelector(".betterprompt-text");
+      expect(textElement).not.toBeNull();
+      // The whole suggestion reaches the card, not just the first lines.
+      expect(textElement?.textContent).toBe(long);
+      const box = getComputedStyle(textElement as Element);
+      expect(box.display).not.toBe("-webkit-box");
+      const clamp = box.getPropertyValue("-webkit-line-clamp");
+      expect(clamp === "" || clamp === "none").toBe(true);
+      expect(box.overflow).not.toBe("hidden");
+
+      // The panel keeps its fixed height; the card list takes the scroll.
+      const list = behavior.container.querySelector(".betterprompt-cards");
+      expect(getComputedStyle(list as Element).overflowY).toBe("auto");
+      const panel = behavior.container.querySelector(".betterprompt-panel");
+      expect(getComputedStyle(panel as Element).overflow).toBe("hidden");
+    } finally {
+      style.remove();
+    }
+  });
+
   it("does not steal focus when a panel control is pressed", async () => {
     behavior = createBehavior();
     behavior.setText("We fixed the login bug");
