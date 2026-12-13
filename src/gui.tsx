@@ -589,6 +589,17 @@ export default Plugin.define({
       closePanel();
     }
 
+    /** A newly routed chat starts clean: drop the previous chat's panel, hint and request. */
+    function resetChat() {
+      dismissed = false;
+      suppressText = undefined;
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      closePanel();
+    }
+
     function composerModel(): CompletionModel | undefined {
       const current = composer()?.model();
       return current
@@ -1331,10 +1342,21 @@ export default Plugin.define({
     }));
 
     function Driver() {
+      // The screen stays mounted while the route moves between chats, so the
+      // routed session key is what tells the driver it has another composer.
+      let routed = ctx.sessions.current()?.key;
       createEffect(
         on(
-          () => ctx.screen.current()?.composer.text() ?? "",
-          (text) => {
+          () =>
+            [
+              ctx.sessions.current()?.key,
+              ctx.screen.current()?.composer.text() ?? "",
+            ] as const,
+          ([route, text]) => {
+            if (route !== routed) {
+              routed = route;
+              resetChat();
+            }
             if (suppressText !== undefined && text === suppressText) {
               suppressText = undefined;
               return;

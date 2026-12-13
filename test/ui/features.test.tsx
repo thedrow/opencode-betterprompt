@@ -144,6 +144,7 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
     add: (component: unknown, props: unknown) =>
       added.push({ component, props }),
     screen: { current: () => ({ composer }) },
+    sessions: { current: () => undefined },
     client: { rpc: () => ({ complete, correct, ollama, pull, pullStatus }) },
     layout: { settings },
     system: { openExternal },
