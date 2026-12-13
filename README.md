@@ -151,3 +151,15 @@ pick another provider.
 ## License
 
 MIT
+
+## Timing
+
+While a completion runs, the suggestion bar shows a spinner, the elapsed time,
+and an ETA estimated from earlier requests in the same mode. The estimate is
+computed locally from measured durations; it does not spend an extra model call.
+
+## Development
+
+`npm test` runs the unit tests plus a headless end-to-end test that starts a real
+OpenCode server (`opencode serve`) with an isolated HOME, loads the local plugin,
+and calls its RPC. It skips when `opencode` or `aspell` is not installed.

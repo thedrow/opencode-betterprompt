@@ -25,6 +25,12 @@ type PanelState = {
   base: string
   /** The model that answered, after any fallback. */
   model?: CompletionModel
+  /** When the request started, for the elapsed-time display. */
+  startedAt?: number
+  /** Estimated duration in ms, from earlier requests in this mode. */
+  eta?: number
+  /** How long the last finished request took, in ms. */
+  duration?: number
 }
 
 type EffortLevel = {
@@ -121,6 +127,17 @@ const CSS = `
   border-radius: 4px;
   border: 1px solid color-mix(in srgb, CanvasText 22%, transparent);
   background: color-mix(in srgb, CanvasText 6%, transparent);
+}
+.writeassist-spinner {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, CanvasText 20%, transparent);
+  border-top-color: CanvasText;
+  animation: writeassist-spin 0.8s linear infinite;
+}
+@keyframes writeassist-spin {
+  to { transform: rotate(360deg); }
 }
 .writeassist-grow { flex: 1; }
 .writeassist-button {
@@ -257,8 +274,12 @@ export default Plugin.define({
 
     /** The last model that answered, per mode, so an exhausted model is skipped next time. */
     const preferred: Partial<Record<CompletionMode, { model: CompletionModel; at: number }>> = {}
+    /** Smoothed request duration per mode, used for the ETA. */
+    const durations: Partial<Record<CompletionMode, number>> = {}
     /** Backoff state shared by automatic requests. */
     let failure: { message: string; attempt: number; until: number } | undefined
+    /** Timestamp of the last effort key handled by the DOM listener. */
+    let effortHandledAt = 0
 
     let sequence = 0
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -379,6 +400,16 @@ export default Plugin.define({
       return clean.length > 140 ? `${clean.slice(0, 137)}…` : clean
     }
 
+    /** Rough ETA from the smoothed duration of earlier requests in this mode. */
+    function estimate(mode: CompletionMode): number {
+      return Math.round(durations[mode] ?? 1500)
+    }
+
+    function recordDuration(mode: CompletionMode, ms: number) {
+      const previous = durations[mode]
+      durations[mode] = previous ? previous * 0.7 + ms * 0.3 : ms
+    }
+
     async function request(mode: CompletionMode, options: { auto?: boolean } = {}) {
       const target = composer()
       if (!target) return
@@ -390,13 +421,27 @@ export default Plugin.define({
       const count = auto ? 1 : countFor(mode)
       const models = modelChain(mode)
       const id = ++sequence
-      setPanel({ open: true, mode, auto, loading: true, suggestions: [], index: 0, base: text })
+      const startedAt = Date.now()
+      setPanel({
+        open: true,
+        mode,
+        auto,
+        loading: true,
+        suggestions: [],
+        index: 0,
+        base: text,
+        startedAt,
+        eta: estimate(mode),
+        duration: undefined,
+      })
 
       try {
         // `model` mirrors the primary candidate for older server parts.
         const input: CompletionInput = { mode, text, count, models, model: models[0] }
         const result = (await ctx.client.rpc(Complete).complete(input)) as CompletionOutput
         if (id !== sequence) return
+        const duration = Date.now() - startedAt
+        recordDuration(mode, duration)
         if (result?.model) preferred[mode] = { model: result.model, at: Date.now() }
         recordSuccess()
         const suggestions = Array.isArray(result?.suggestions)
@@ -409,6 +454,8 @@ export default Plugin.define({
           index: 0,
           open: suggestions.length > 0,
           model: result?.model ?? state.model,
+          duration,
+          eta: undefined,
         }))
       } catch (error) {
         if (id !== sequence) return
@@ -481,9 +528,34 @@ export default Plugin.define({
 
     const PUNCTUATION = new Set([",", ".", ";", ":", "!", "?"])
 
+    function activeEditor(): HTMLElement | undefined {
+      if (typeof document === "undefined") return undefined
+      const active = document.activeElement
+      if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) return active
+      if (active instanceof HTMLElement && active.isContentEditable) return active
+      return undefined
+    }
+
+    function editorValue(element: HTMLElement): string | undefined {
+      if (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) return element.value
+      return element.innerText ?? element.textContent ?? undefined
+    }
+
+    /**
+     * The composer API reports focus unreliably in the desktop app, so also
+     * accept the case where the focused DOM editor holds the composer text.
+     */
+    function composerIsActive(target: NonNullable<ReturnType<typeof composer>>): boolean {
+      if (target.focused()) return true
+      const active = activeEditor()
+      if (!active) return false
+      const value = editorValue(active)
+      return value !== undefined && value.trimEnd() === target.text().trimEnd()
+    }
+
     function correctionTarget(): { target: NonNullable<ReturnType<typeof composer>>; text: string } | undefined {
       const target = composer()
-      if (!target?.focused()) return undefined
+      if (!target || !composerIsActive(target)) return undefined
       const text = target.text()
       if (!text || /\s$/.test(text)) return undefined
       if (!/[A-Za-z'’-]$/.test(text)) return undefined
@@ -531,8 +603,17 @@ export default Plugin.define({
 
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing) return
-      if (event.ctrlKey || event.metaKey || event.altKey) return
       const key = event.key
+      if (event.altKey && !event.ctrlKey && !event.metaKey && (key === "." || key === ",")) {
+        const target = composer()
+        if (!target || !composerIsActive(target)) return
+        event.preventDefault()
+        event.stopPropagation()
+        effortHandledAt = Date.now()
+        changeEffort(key === "." ? 1 : -1)
+        return
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey) return
       if (key !== " " && !PUNCTUATION.has(key)) return
       applyCorrection(key, event)
     }
@@ -631,7 +712,10 @@ export default Plugin.define({
       section: "prompt",
       bind: "alt+.",
       editable: true,
-      run: () => changeEffort(1),
+      run: () => {
+        if (Date.now() - effortHandledAt < 250) return
+        changeEffort(1)
+      },
     }))
 
     command(() => ({
@@ -640,7 +724,10 @@ export default Plugin.define({
       section: "prompt",
       bind: "alt+,",
       editable: true,
-      run: () => changeEffort(-1),
+      run: () => {
+        if (Date.now() - effortHandledAt < 250) return
+        changeEffort(-1)
+      },
     }))
 
     function Driver() {
@@ -727,6 +814,27 @@ export default Plugin.define({
         return completionDelta(panel().base, suggestion) || suggestion
       }
 
+      const [tick, setTick] = createSignal(0)
+      createEffect(() => {
+        if (!panel().loading) return
+        const interval = setInterval(() => setTick((value) => value + 1), 250)
+        onCleanup(() => clearInterval(interval))
+      })
+      const elapsed = () => {
+        tick()
+        const started = panel().startedAt
+        return started ? Math.max(0, Date.now() - started) : 0
+      }
+      const status = () => {
+        const state = panel()
+        if (state.loading) {
+          return `${(elapsed() / 1000).toFixed(1)}s / ~${((state.eta ?? 0) / 1000).toFixed(1)}s`
+        }
+        if (state.error !== undefined || state.duration === undefined) return ""
+        const count = state.suggestions.length
+        return `${count} suggestion${count === 1 ? "" : "s"} in ${(state.duration / 1000).toFixed(1)}s`
+      }
+
       return (
         <Show when={panel().open || panel().error !== undefined}>
           <div class="writeassist-panel">
@@ -736,7 +844,10 @@ export default Plugin.define({
                 {panel().auto ? " · auto" : ""}
               </span>
               <Show when={panel().loading}>
-                <span class="writeassist-muted">Thinking…</span>
+                <span class="writeassist-spinner" />
+              </Show>
+              <Show when={status()}>
+                <span class="writeassist-muted">{status()}</span>
               </Show>
               <Show when={panel().error !== undefined}>
                 <span class="writeassist-error" title={panel().error}>
