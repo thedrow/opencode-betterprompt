@@ -43,6 +43,7 @@ autocorrect-on-send behavior is a server plugin and works everywhere.
 | `Tab` / `Shift+Tab`   | Next / previous suggestion                |
 | `Enter`               | Accept the selected suggestion            |
 | `Ctrl+.`              | Regenerate suggestions                    |
+| `Alt+.` / `Alt+,`     | Increase / decrease completion effort     |
 | `Esc`                 | Dismiss                                   |
 
 The keys are ordinary OpenCode commands, so you can rebind them in
@@ -64,7 +65,14 @@ The keys are ordinary OpenCode commands, so you can rebind them in
         "refreshDelay": 700,
         "count": 3,
         "quickModel": "provider/cheap-model",
-        "smartModel": "provider/strong-model"
+        "smartModel": "provider/strong-model",
+        "fallbackModels": ["provider/backup-model"],
+        "effort": "medium",
+        "effortLevels": [
+          { "name": "low", "model": "quick", "count": 1 },
+          { "name": "medium", "model": "quick", "count": 3 },
+          { "name": "high", "model": "smart", "variant": "high", "count": 5 }
+        ]
       }
     }
   ]
@@ -84,6 +92,13 @@ The keys are ordinary OpenCode commands, so you can rebind them in
   `provider/model`. Defaults to the model selected in the composer.
 - `smartModel` - model for full-prompt completion. Defaults to the model
   selected in the composer.
+- `fallbackModels` - additional `provider/model` candidates tried in order when
+  the first model is rate limited, out of quota or unavailable.
+- `effort` - initial effort level, by name or index (default `medium`).
+- `effortLevels` - the levels cycled by `Alt+.` / `Alt+,`. Each level has a
+  `name`, an optional `model` (`quick`, `smart`, or `provider/model`), an
+  optional model `variant`, and an optional suggestion `count`. The defaults are
+  low (1 suggestion), medium (3) and high (5, on the smart model).
 
 Use a cheap model for `quickModel` and a strong one for `smartModel`. Some
 deployments reject free models for direct generation (for example with
@@ -106,6 +121,12 @@ pick another provider.
   the text would invalidate the mention offsets.
 - The desktop app has no inline ghost-text API for plugins, so completions are
   shown in the bar above the composer rather than inline.
+- Completion requests try the primary model, then `fallbackModels`, then the
+  composer model. A model that fails (limit reached, rate limited, unavailable)
+  hands its turn to the next one, and the bar shows which model answered. The
+  model that answered is preferred for the next request in that mode.
+- `Alt+.` / `Alt+,` change the effort level, which selects the model, optional
+  variant, and number of suggestions. The current level is shown in the bar.
 
 ## License
 

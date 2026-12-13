@@ -20,11 +20,16 @@ export type CompletionInput = {
   text: string
   count?: number
   hint?: string
+  /** Candidate models, tried in order until one answers. */
+  models?: CompletionModel[]
+  /** First candidate, kept for older clients of this contract. */
   model?: CompletionModel
 }
 
 export type CompletionOutput = {
   suggestions: string[]
+  /** The model that produced the suggestions, when the server knows it. */
+  model?: CompletionModel
 }
 
 export const Complete = Rpc.define({
@@ -38,6 +43,18 @@ export const Complete = Rpc.define({
           text: { type: "string" },
           count: { type: "integer", minimum: 1, maximum: 6 },
           hint: { type: "string" },
+          models: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                providerID: { type: "string" },
+                modelID: { type: "string" },
+                variant: { type: "string" },
+              },
+              required: ["providerID", "modelID"],
+            },
+          },
           model: {
             type: "object",
             properties: {
@@ -54,6 +71,15 @@ export const Complete = Rpc.define({
         type: "object",
         properties: {
           suggestions: { type: "array", items: { type: "string" } },
+          model: {
+            type: "object",
+            properties: {
+              providerID: { type: "string" },
+              modelID: { type: "string" },
+              variant: { type: "string" },
+            },
+            required: ["providerID", "modelID"],
+          },
         },
         required: ["suggestions"],
       },

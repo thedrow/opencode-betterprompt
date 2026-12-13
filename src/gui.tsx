@@ -2,7 +2,14 @@ import { Command, Plugin, Slot, Style, type Command as CommandItem } from "@open
 import { For, Show, createEffect, createSignal, on, onCleanup, untrack } from "solid-js"
 import { autocorrectText } from "./autocorrect"
 import { completionDelta } from "./complete"
-import { Complete, type CompletionInput, type CompletionMode, type CompletionOutput } from "./rpc-def"
+import { parseModel, uniqueModels } from "./models"
+import {
+  Complete,
+  type CompletionInput,
+  type CompletionMode,
+  type CompletionModel,
+  type CompletionOutput,
+} from "./rpc-def"
 
 type PanelState = {
   open: boolean
@@ -15,6 +22,46 @@ type PanelState = {
   index: number
   /** The composer text the suggestions were requested for. */
   base: string
+  /** The model that answered, after any fallback. */
+  model?: CompletionModel
+}
+
+type EffortLevel = {
+  name: string
+  /** "quick", "smart", or an explicit `provider/model`. */
+  model?: string
+  variant?: string
+  count?: number
+}
+
+const DEFAULT_EFFORT: EffortLevel[] = [
+  { name: "low", model: "quick", count: 1 },
+  { name: "medium", model: "quick", count: 3 },
+  { name: "high", model: "smart", count: 5 },
+]
+
+function parseEffortLevels(value: unknown): EffortLevel[] {
+  if (!Array.isArray(value) || value.length === 0) return DEFAULT_EFFORT
+  const levels: EffortLevel[] = []
+  for (const item of value) {
+    if (typeof item === "string" && item.trim()) {
+      levels.push({ name: item.trim() })
+      continue
+    }
+    if (!item || typeof item !== "object") continue
+    const record = item as Record<string, unknown>
+    const name = typeof record.name === "string" && record.name.trim() ? record.name.trim() : `level ${levels.length + 1}`
+    const model = typeof record.model === "string" && record.model ? record.model : undefined
+    const variant = typeof record.variant === "string" && record.variant ? record.variant : undefined
+    const count = Number(record.count)
+    levels.push({
+      name,
+      model,
+      variant,
+      count: Number.isFinite(count) && count > 0 ? Math.min(6, Math.trunc(count)) : undefined,
+    })
+  }
+  return levels.length > 0 ? levels : DEFAULT_EFFORT
 }
 
 const INITIAL: PanelState = {
@@ -56,8 +103,25 @@ const CSS = `
 }
 .writeassist-muted { opacity: 0.62; }
 .writeassist-error { color: #e5484d; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 48ch; }
+.writeassist-keys {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  white-space: nowrap;
+}
+.writeassist-keys > span { display: inline-flex; align-items: center; gap: 3px; }
+.writeassist-keys kbd {
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.6;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, CanvasText 22%, transparent);
+  background: color-mix(in srgb, CanvasText 6%, transparent);
+}
 .writeassist-grow { flex: 1; }
-.writeassist-hint { white-space: nowrap; }
 .writeassist-button {
   all: unset;
   cursor: pointer;
@@ -116,14 +180,25 @@ const CSS = `
   background: color-mix(in srgb, CanvasText 4%, transparent);
   opacity: 0.85;
 }
-`
-
-function splitModel(value: string | undefined): { providerID: string; modelID: string } | undefined {
-  if (!value) return undefined
-  const slash = value.indexOf("/")
-  if (slash <= 0 || slash === value.length - 1) return undefined
-  return { providerID: value.slice(0, slash), modelID: value.slice(slash + 1) }
+.writeassist-notice {
+  width: fit-content;
+  margin: 0 auto 6px;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: CanvasText;
+  background: color-mix(in srgb, Canvas 92%, transparent);
+  border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
+  border-radius: 999px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.16);
+  backdrop-filter: blur(12px);
 }
+.writeassist-model {
+  max-width: 30ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+`
 
 export default Plugin.define({
   setup(ctx) {
@@ -142,14 +217,42 @@ export default Plugin.define({
     const rawSmart = option("smartModel")
     const quickModel = typeof rawQuick === "string" ? rawQuick : undefined
     const smartModel = typeof rawSmart === "string" ? rawSmart : undefined
+    const rawFallbacks = option("fallbackModels")
+    const fallbackModels: string[] = Array.isArray(rawFallbacks)
+      ? (rawFallbacks as readonly unknown[]).filter((item): item is string => typeof item === "string")
+      : []
+    const effortLevels = parseEffortLevels(option("effortLevels"))
+    const rawEffort = option("effort")
+    const initialEffort = (() => {
+      if (typeof rawEffort === "string") {
+        const byName = effortLevels.findIndex((level) => level.name === rawEffort)
+        if (byName >= 0) return byName
+      }
+      const byIndex = Number(rawEffort)
+      if (Number.isInteger(byIndex) && byIndex >= 0 && byIndex < effortLevels.length) return byIndex
+      return Math.min(1, effortLevels.length - 1)
+    })()
 
     const [panel, setPanel] = createSignal<PanelState>(INITIAL)
+    const [effortIndex, setEffortIndex] = createSignal(initialEffort)
+    const [notice, setNotice] = createSignal<string | undefined>()
+
+    /** The last model that answered, per mode, so an exhausted model is skipped next time. */
+    const preferred: Partial<Record<CompletionMode, CompletionModel>> = {}
 
     let sequence = 0
     let timer: ReturnType<typeof setTimeout> | undefined
+    let noticeTimer: ReturnType<typeof setTimeout> | undefined
     let suppressText: string | undefined
 
     const composer = () => ctx.screen.current()?.composer
+    const effort = () => effortLevels[effortIndex()] ?? effortLevels[0]
+
+    function flash(message: string) {
+      setNotice(message)
+      if (noticeTimer) clearTimeout(noticeTimer)
+      noticeTimer = setTimeout(() => setNotice(undefined), 1600)
+    }
 
     function schedule(task: () => void, delay: number) {
       if (timer) clearTimeout(timer)
@@ -164,17 +267,40 @@ export default Plugin.define({
       setPanel((state) => ({ ...state, open: false, loading: false, error: undefined, suggestions: [] }))
     }
 
+    function composerModel(): CompletionModel | undefined {
+      const current = composer()?.model()
+      return current ? { providerID: current.providerID, modelID: current.modelID, variant: current.variant } : undefined
+    }
+
     function countFor(mode: CompletionMode): number {
       const configured = Number(option("count"))
       if (Number.isFinite(configured) && configured > 0) return Math.min(6, Math.trunc(configured))
+      if (typeof effort().count === "number") return effort().count!
       return mode === "paragraph" ? 2 : 3
     }
 
-    function modelFor(mode: CompletionMode) {
-      const configured = splitModel(mode === "prompt" ? smartModel : quickModel)
-      if (configured) return configured
-      const current = composer()?.model()
-      return current ? { providerID: current.providerID, modelID: current.modelID, variant: current.variant } : undefined
+    /** The model the current effort level asks for, before fallbacks. */
+    function effortModel(mode: CompletionMode): CompletionModel | undefined {
+      const level = effort()
+      const role = level.model ?? (mode === "prompt" ? "smart" : "quick")
+      const base =
+        role === "quick"
+          ? (parseModel(quickModel) ?? composerModel())
+          : role === "smart"
+            ? (parseModel(smartModel) ?? composerModel())
+            : (parseModel(role) ?? composerModel())
+      if (!base) return undefined
+      return level.variant ? { ...base, variant: level.variant } : base
+    }
+
+    /** Primary model first, then configured fallbacks, then the composer model. */
+    function modelChain(mode: CompletionMode): CompletionModel[] {
+      return uniqueModels([
+        preferred[mode],
+        effortModel(mode),
+        ...fallbackModels.map((value) => parseModel(value)),
+        composerModel(),
+      ])
     }
 
     async function request(mode: CompletionMode, options: { auto?: boolean } = {}) {
@@ -185,17 +311,27 @@ export default Plugin.define({
 
       const auto = options.auto === true
       const count = auto ? 1 : countFor(mode)
+      const models = modelChain(mode)
       const id = ++sequence
       setPanel({ open: true, mode, auto, loading: true, suggestions: [], index: 0, base: text })
 
       try {
-        const input: CompletionInput = { mode, text, count, model: modelFor(mode) }
+        // `model` mirrors the primary candidate for older server parts.
+        const input: CompletionInput = { mode, text, count, models, model: models[0] }
         const result = (await ctx.client.rpc(Complete).complete(input)) as CompletionOutput
         if (id !== sequence) return
+        if (result?.model) preferred[mode] = result.model
         const suggestions = Array.isArray(result?.suggestions)
           ? result.suggestions.filter((suggestion) => typeof suggestion === "string" && suggestion.trim().length > 0)
           : []
-        setPanel((state) => ({ ...state, loading: false, suggestions, index: 0, open: suggestions.length > 0 }))
+        setPanel((state) => ({
+          ...state,
+          loading: false,
+          suggestions,
+          index: 0,
+          open: suggestions.length > 0,
+          model: result?.model ?? state.model,
+        }))
       } catch (error) {
         if (id !== sequence) return
         setPanel((state) => ({
@@ -234,6 +370,21 @@ export default Plugin.define({
       const state = untrack(panel)
       if (!state.open && !state.error) return
       void request(state.mode, { auto: state.auto })
+    }
+
+    function changeEffort(delta: number) {
+      const next = Math.max(0, Math.min(effortLevels.length - 1, effortIndex() + delta))
+      if (next === effortIndex()) {
+        flash(`Effort: ${effort().name} (${delta > 0 ? "maximum" : "minimum"})`)
+        return
+      }
+      setEffortIndex(next)
+      // The desired model changed, so forget which fallback answered last.
+      for (const mode of Object.keys(preferred) as CompletionMode[]) delete preferred[mode]
+      const level = effortLevels[next]
+      flash(`Effort: ${level.name}${level.count ? ` · ${level.count} suggestions` : ""}`)
+      const state = untrack(panel)
+      if (state.open) void request(state.mode, { auto: state.auto })
     }
 
     /** Only replace text when the caret is at the end, so a space never jumps the cursor. */
@@ -363,6 +514,24 @@ export default Plugin.define({
       run: () => regenerate(),
     }))
 
+    command(() => ({
+      id: "increase-effort",
+      title: "Increase completion effort",
+      section: "prompt",
+      bind: "alt+.",
+      editable: true,
+      run: () => changeEffort(1),
+    }))
+
+    command(() => ({
+      id: "decrease-effort",
+      title: "Decrease completion effort",
+      section: "prompt",
+      bind: "alt+,",
+      editable: true,
+      run: () => changeEffort(-1),
+    }))
+
     function Driver() {
       createEffect(
         on(
@@ -415,14 +584,26 @@ export default Plugin.define({
 
       onCleanup(() => {
         if (timer) clearTimeout(timer)
+        if (noticeTimer) clearTimeout(noticeTimer)
       })
 
-      return <Panel />
+      return (
+        <>
+          <Show when={notice()}>
+            <div class="writeassist-notice">{notice()}</div>
+          </Show>
+          <Panel />
+        </>
+      )
     }
 
     function Panel() {
       const current = () => panel().suggestions[panel().index]
       const label = () => (panel().mode === "word" ? "Word" : panel().mode === "paragraph" ? "Paragraph" : "Prompt")
+      const modelLabel = () => {
+        const model = panel().model
+        return model ? `${model.providerID}/${model.modelID}` : ""
+      }
       const display = (suggestion: string) => {
         if (panel().mode !== "word") return suggestion
         return completionDelta(panel().base, suggestion) || suggestion
@@ -433,7 +614,7 @@ export default Plugin.define({
           <div class="writeassist-panel">
             <div class="writeassist-head">
               <span class="writeassist-badge">
-                {label()}
+                {label()} · {effort().name}
                 {panel().auto ? " · auto" : ""}
               </span>
               <Show when={panel().loading}>
@@ -449,20 +630,41 @@ export default Plugin.define({
                   {panel().index + 1}/{panel().suggestions.length}
                 </span>
               </Show>
+              <Show when={panel().model !== undefined}>
+                <span class="writeassist-muted writeassist-model" title={modelLabel()}>
+                  via {modelLabel()}
+                </span>
+              </Show>
               <span class="writeassist-grow" />
-              <span class="writeassist-muted writeassist-hint">
-                Tab / Shift+Tab · Enter accept · Ctrl+. retry · Esc close
+              <span class="writeassist-keys writeassist-muted">
+                <span>
+                  <kbd>Tab</kbd>
+                  <kbd>Shift+Tab</kbd> next
+                </span>
+                <span>
+                  <kbd>Enter</kbd> accept
+                </span>
+                <span>
+                  <kbd>Ctrl+.</kbd> retry
+                </span>
+                <span>
+                  <kbd>Alt+.</kbd>
+                  <kbd>Alt+,</kbd> effort
+                </span>
+                <span>
+                  <kbd>Esc</kbd> close
+                </span>
               </span>
-              <button class="writeassist-button" onClick={() => cycle(-1)} title="Previous suggestion">
+              <button class="writeassist-button" onClick={() => cycle(-1)} title="Previous suggestion (Shift+Tab)">
                 ‹
               </button>
-              <button class="writeassist-button" onClick={() => cycle(1)} title="Next suggestion">
+              <button class="writeassist-button" onClick={() => cycle(1)} title="Next suggestion (Tab)">
                 ›
               </button>
-              <button class="writeassist-button" onClick={() => regenerate()} title="Regenerate">
+              <button class="writeassist-button" onClick={() => regenerate()} title="Regenerate (Ctrl+.)">
                 ↻
               </button>
-              <button class="writeassist-button" onClick={() => closePanel()} title="Close">
+              <button class="writeassist-button" onClick={() => closePanel()} title="Close (Esc)">
                 ×
               </button>
             </div>

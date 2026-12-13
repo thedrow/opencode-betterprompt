@@ -1,6 +1,6 @@
 {
   "name": "opencode-writeassist",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Typing assistance for OpenCode prompts: autocorrect on space, plus model-backed word, paragraph and full-prompt completion.",
   "type": "module",
   "exports": {

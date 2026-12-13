@@ -5,9 +5,20 @@ import { Plugin } from "@opencode/plugin"
 import { aspellSuggester } from "./aspell"
 import { autocorrectText } from "./autocorrect"
 import { buildCompletionPrompt, parseSuggestions } from "./complete"
+import { uniqueModels } from "./models"
 import { Complete, type CompletionInput } from "./rpc-def"
 
 const here = dirname(fileURLToPath(import.meta.url))
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message
+  if (typeof error === "string") return error
+  try {
+    return JSON.stringify(error)
+  } catch {
+    return String(error)
+  }
+}
 
 function loadAllowList(): string[] {
   const file = join(here, "allow.txt")
@@ -59,14 +70,36 @@ export default Plugin.define({
           count,
           hint: typeof request.hint === "string" ? request.hint : undefined,
         })
-        const model = request.model
-          ? {
-              id: request.model.modelID,
-              providerID: request.model.providerID,
-              variant: request.model.variant,
+        const candidates = uniqueModels(
+          Array.isArray(request.models) && request.models.length > 0 ? request.models : [request.model],
+        )
+
+        // Try each candidate in order. A model that is out of quota, rate
+        // limited or unavailable hands its turn to the next one.
+        if (candidates.length > 0) {
+          const failures: string[] = []
+          for (const candidate of candidates) {
+            try {
+              const result = await ctx.experimental.generate.text({
+                prompt,
+                model: {
+                  id: candidate.modelID,
+                  providerID: candidate.providerID,
+                  variant: candidate.variant,
+                },
+              })
+              return {
+                suggestions: parseSuggestions(result.text, count, request.text),
+                model: candidate,
+              }
+            } catch (error) {
+              failures.push(`${candidate.providerID}/${candidate.modelID}: ${errorMessage(error)}`)
             }
-          : undefined
-        const result = await ctx.experimental.generate.text({ prompt, model })
+          }
+          throw new Error(`Every completion model failed. ${failures.join(" | ")}`)
+        }
+
+        const result = await ctx.experimental.generate.text({ prompt })
         return { suggestions: parseSuggestions(result.text, count, request.text) }
       },
     })
