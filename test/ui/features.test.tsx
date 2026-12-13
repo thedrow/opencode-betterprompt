@@ -29,7 +29,11 @@ type Behavior = {
   added: Added[];
   setText: Mock & ((value: string) => void);
   text: () => string;
-  press: (key: string, init?: KeyboardEventInit) => KeyboardEvent;
+  press: (
+    key: string,
+    init?: KeyboardEventInit,
+    target?: EventTarget,
+  ) => KeyboardEvent;
   setFocused: (focused: boolean) => void;
   complete: Mock;
   correct: Mock;
@@ -186,14 +190,18 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
     return (entry.props as () => CommandItem)();
   };
 
-  const press = (key: string, init: KeyboardEventInit = {}) => {
+  const press = (
+    key: string,
+    init: KeyboardEventInit = {},
+    target: EventTarget = document,
+  ) => {
     const event = new KeyboardEvent("keydown", {
       key,
       bubbles: true,
       cancelable: true,
       ...init,
     });
-    document.dispatchEvent(event);
+    target.dispatchEvent(event);
     return event;
   };
 
@@ -937,6 +945,179 @@ describe("BetterPrompt features", () => {
       await chord({ ctrlKey: true, shiftKey: true, repeat: true });
 
       expect(behavior.complete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("hotkey flow", () => {
+    const chord = async (init: KeyboardEventInit) => {
+      const event = behavior!.press(" ", init);
+      await flush();
+      return event;
+    };
+    const modes = () =>
+      behavior!.complete.mock.calls.map(
+        (call) => (call[0] as { mode: string }).mode,
+      );
+
+    it("routes the three chords in sequence to word, paragraph and prompt", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      await chord({ ctrlKey: true });
+      await chord({ ctrlKey: true, shiftKey: true });
+      await chord({ ctrlKey: true, altKey: true });
+
+      expect(modes()).toEqual(["word", "paragraph", "prompt"]);
+      expect(behavior.complete).toHaveBeenCalledTimes(3);
+    });
+
+    it("ignores repeated keydowns so holding a chord fires only once", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      await chord({ ctrlKey: true, shiftKey: true });
+      await chord({ ctrlKey: true, shiftKey: true, repeat: true });
+      await chord({ ctrlKey: true, shiftKey: true, repeat: true });
+
+      expect(modes()).toEqual(["paragraph"]);
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+    });
+
+    it("survives a host capture listener on documentElement that stops propagation", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+      const editor = document.createElement("textarea");
+      document.body.appendChild(editor);
+      const host = vi.fn((event: Event) => {
+        event.stopPropagation();
+        event.preventDefault();
+      });
+      document.documentElement.addEventListener("keydown", host, true);
+
+      try {
+        const event = behavior.press(
+          " ",
+          { ctrlKey: true, shiftKey: true },
+          editor,
+        );
+        await flush();
+
+        // The plugin listens on `window` capture, the first node of the
+        // capture phase, so it runs before the host's keymap on
+        // `documentElement` and the host never sees the chord.
+        expect(host).not.toHaveBeenCalled();
+        expect(modes()).toEqual(["paragraph"]);
+        expect(event.defaultPrevented).toBe(true);
+      } finally {
+        document.documentElement.removeEventListener("keydown", host, true);
+      }
+    });
+
+    it("treats a no-break space as the space bar on every chord", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      // AltGr on Linux can deliver U+00A0 instead of a plain space; `code`
+      // may or may not be present, the character alone must identify it too.
+      behavior.press("\u00a0", { ctrlKey: true, code: "Space" });
+      behavior.press("\u00a0", { ctrlKey: true, shiftKey: true });
+      behavior.press("\u00a0", { ctrlKey: true, altKey: true, code: "Space" });
+      await flush();
+
+      expect(modes()).toEqual(["word", "paragraph", "prompt"]);
+    });
+
+    it("serves a chord once and does not let the host command replay it", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      await chord({ ctrlKey: true, shiftKey: true });
+      expect(modes()).toEqual(["paragraph"]);
+
+      // The host routes the same key to complete-word right after the
+      // listener served it; the 250ms window must suppress the duplicate.
+      behavior.run("complete-word");
+      await flush();
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+
+      await advance(250);
+      behavior.run("complete-word");
+      await flush();
+      expect(modes()).toEqual(["paragraph", "word"]);
+    });
+
+    it("gives a host-won chord to the next command once, then falls back", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+      // With the composer inactive the listener only records the chord and
+      // leaves the key to the host.
+      behavior.setFocused(false);
+
+      await chord({ ctrlKey: true, altKey: true });
+      expect(behavior.complete).not.toHaveBeenCalled();
+
+      behavior.run("complete-word");
+      await flush();
+      expect(modes()).toEqual(["prompt"]);
+
+      behavior.run("complete-word");
+      await flush();
+      expect(modes()).toEqual(["prompt", "word"]);
+    });
+
+    it("keeps exactly one listener across panel open/close cycles", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      for (let round = 0; round < 3; round++) {
+        behavior.run("complete-word");
+        await flush();
+        expect(
+          behavior.container.querySelector(".betterprompt-panel"),
+        ).not.toBeNull();
+        behavior.run("dismiss-suggestion");
+        expect(
+          behavior.container.querySelector(".betterprompt-panel"),
+        ).toBeNull();
+      }
+      expect(behavior.complete).toHaveBeenCalledTimes(3);
+
+      await chord({ ctrlKey: true, shiftKey: true });
+
+      // One request for the chord: duplicated listeners would send more.
+      expect(behavior.complete).toHaveBeenCalledTimes(4);
+      expect(modes().at(-1)).toBe("paragraph");
+    });
+
+    it("removes the listener on dispose", async () => {
+      const current = createBehavior();
+      current.setText("We fixed the login bug");
+
+      current.dispose();
+      current.press(" ", { ctrlKey: true });
+
+      expect(current.complete).not.toHaveBeenCalled();
+    });
+
+    it("regression: never registers a bind with an empty comma-separated segment", () => {
+      behavior = createBehavior();
+      const binds = behavior.added
+        .filter((item) => item.component === Command)
+        .map((item) => (item.props as () => CommandItem)().bind)
+        .filter(
+          (bind): bind is string => typeof bind === "string" && bind.length > 0,
+        );
+
+      expect(binds.length).toBeGreaterThan(0);
+      for (const bind of binds) {
+        for (const segment of bind.split(",")) {
+          // The host reads a bind as a comma-separated list, so a trailing
+          // comma (e.g. "alt+shift+,") would register a broken entry.
+          expect(segment.trim(), `${bind} has an empty segment`).not.toBe("");
+        }
+      }
+      expect(binds).not.toContain("alt+shift+,");
+      expect(behavior.command("decrease-effort").bind).toBeUndefined();
     });
   });
 
