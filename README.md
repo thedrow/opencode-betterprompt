@@ -85,6 +85,7 @@ correction are built into the plugin and are always active in the composer.
         "vale": true,
         "valeConfig": "/home/you/.vale.ini",
         "valeStyle": "Microsoft",
+        "harper": true,
         "effort": "medium",
         "effortLevels": [
           { "name": "low", "model": "quick", "count": 2 },
@@ -156,6 +157,9 @@ correction are built into the plugin and are always active in the composer.
   `default` (Vale's own config discovery), `Microsoft`, `Google`, `proselint`
   or `write-good`. The profile's style package is downloaded with `vale sync`
   on first use.
+- `harper` - check full-prompt completions with
+  [Harper](https://writewithharper.com), a local grammar checker (default
+  `true`). See [Grammar checks](#grammar-checks).
 - `effort` - initial effort level, by name or index (default `medium`).
 - `effortLevels` - the levels cycled by `Alt+Shift+.` / `Alt+Shift+,`. Each level has a
   `name`, an optional `model` (`quick`, `smart`, or `provider/model`), an
@@ -198,6 +202,10 @@ pick another provider.
   a suggestion with findings gets one bounded repair call, kept only if it has
   strictly fewer findings. Missing proselint, a timeout or a failed repair
   leaves the suggestion untouched. Disable with `proselint: false`.
+- Full-prompt suggestions are also grammar-checked with Harper (bundled as
+  WebAssembly, no external tool): one bounded repair per flagged suggestion,
+  kept only when it has strictly fewer findings. See
+  [Grammar checks](#grammar-checks).
 - A failed completion notifies once, then enters exponential backoff (2s, 4s,
   8s, up to 60s) so automatic hints stop retrying and stop notifying. A success
   clears the failure state and the plugin recovers on its own; while backing off
@@ -248,6 +256,24 @@ controls - a switch, a config path field and a built-in profile selector - for
 the current window. Set `vale`, `valeConfig` and `valeStyle` in `opencode.json`
 to persist them.
 
+## Grammar checks
+
+Full-prompt completions are also checked with
+[Harper](https://writewithharper.com), a fast local English grammar checker.
+Its Rust core is compiled to WebAssembly and shipped as the `harper.js` npm
+dependency, so there is no external binary to install and no network access is
+needed. The wasm module (about 20 MB) is loaded lazily on the first checked
+completion and reused for the rest of the process.
+
+- Findings trigger one bounded repair call to the same model, listing them and
+  telling it the previous answer was wrong. The repaired prompt is accepted
+  only when it has strictly fewer findings; otherwise the original suggestion
+  is kept and a notice says the repair did not help.
+- Harper never fails a completion: a missing package, an unloadable wasm
+  module, a timeout or a crashed lint simply produces no findings.
+- Disable with `harper: false` in `opencode.json`, or with the Harper switch in
+  the settings page (**Settings > Extensions > BetterPrompt > Prose**).
+
 ## License
 
 MIT
@@ -294,6 +320,7 @@ npm test
 ```
 
 `aspell`, `proselint` and `vale` are provided by the shell for the
-server-side dictionary and the full-prompt prose linting. Copier
+server-side dictionary and the full-prompt prose linting; Harper ships with the
+plugin as the `harper.js` npm dependency, so it needs no extra tool. Copier
 metadata lives in `.copier-answers.yml`; refresh the scaffold with
 `copier update`.

@@ -34,6 +34,10 @@ export type CompletionInput = {
     /** Built-in Vale profile. */
     style?: string;
   };
+  /** Per-request Harper choice from the settings page; overrides the options. */
+  harper?: {
+    enabled?: boolean;
+  };
 };
 
 export type CompletionOutput = {
@@ -92,6 +96,12 @@ export const Complete = Rpc.define({
               enabled: { type: "boolean" },
               config: { type: "string" },
               style: { type: "string" },
+            },
+          },
+          harper: {
+            type: "object",
+            properties: {
+              enabled: { type: "boolean" },
             },
           },
         },

@@ -9,6 +9,7 @@ import {
   normalizeWordSuggestion,
   parseSuggestions,
 } from "./complete";
+import { buildHarperRepairPrompt, harperPass, lintHarper } from "./harper";
 import { uniqueModels } from "./models";
 import { ollamaModels, pullOllamaModel, type PullState } from "./ollama";
 import {
@@ -114,6 +115,8 @@ export default Plugin.define({
         : undefined;
     // Prose lint pass over full-prompt suggestions; opt out with proselint: false.
     const proselintEnabled = ctx.options?.proselint !== false;
+    // Grammar pass over full-prompt suggestions; opt out with harper: false.
+    const harperEnabled = ctx.options?.harper !== false;
     let pullState: PullState = { state: "idle" };
 
     const promptHook = await ctx.session.hook("prompt", (event) => {
@@ -196,6 +199,26 @@ export default Plugin.define({
               notice = passed.notice;
             } catch {
               // A completion never fails because of the style pass.
+            }
+          }
+          // Harper runs after the style checks: grammar, then one bounded
+          // repair per flagged suggestion. It loads its wasm lazily, so a
+          // disabled or unavailable checker costs nothing.
+          if (
+            (request.harper?.enabled ?? harperEnabled) &&
+            request.mode === "prompt" &&
+            suggestions.length
+          ) {
+            try {
+              const passed = await harperPass(suggestions, {
+                lint: lintHarper,
+                repair: (text, findings) =>
+                  generate(buildHarperRepairPrompt(text, findings), model),
+              });
+              suggestions = passed.suggestions;
+              notice = passed.notice ?? notice;
+            } catch {
+              // A completion never fails because of the grammar pass.
             }
           }
           // Word completions stay one word: models sometimes answer with a

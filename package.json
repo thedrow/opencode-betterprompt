@@ -41,7 +41,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@opencode/plugin": "latest"
+    "@opencode/plugin": "latest",
+    "harper.js": "^3.2.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

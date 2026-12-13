@@ -486,6 +486,9 @@ export default Plugin.define({
     const [valeStyle, setValeStyle] = createSignal(
       typeof rawValeStyle === "string" ? rawValeStyle : "default",
     );
+    const [harperEnabled, setHarperEnabled] = createSignal(
+      option("harper") !== false,
+    );
     const initialEffort = (() => {
       if (rawEffort !== undefined) {
         if (typeof rawEffort === "string") {
@@ -833,6 +836,7 @@ export default Plugin.define({
             config: valeConfig().trim() || undefined,
             style: valeStyle(),
           },
+          harper: { enabled: harperEnabled() },
         };
         const result = (await ctx.client.rpc(Complete).complete(input, {
           signal: controller.signal,
@@ -2119,6 +2123,17 @@ export default Plugin.define({
                 onChange={(value) => setValeStyle(value)}
               />
             </ui.SettingsRow>
+            <ui.SettingsRow
+              id="harper"
+              title="Harper grammar check"
+              description="Checks full-prompt completions for grammar and wording with Harper, which runs locally. Set harper in opencode.json to persist this choice."
+            >
+              <ui.Switch
+                label="Enable Harper"
+                checked={harperEnabled()}
+                onChange={(checked) => setHarperEnabled(checked)}
+              />
+            </ui.SettingsRow>
           </ui.SettingsSection>
         </ui.SettingsLayout>
       );
@@ -2181,6 +2196,11 @@ export default Plugin.define({
           id: "vale-style",
           title: "Built-in Vale profile",
           keywords: "vale microsoft google proselint write-good",
+        },
+        {
+          id: "harper",
+          title: "Harper grammar check",
+          keywords: "harper grammar spelling wasm prose",
         },
       ],
       render: () => <Settings />,

@@ -18,6 +18,7 @@ const PLUGIN_FILES = [
   "aspell.ts",
   "autocorrect.ts",
   "complete.ts",
+  "harper.ts",
   "models.ts",
   "ollama.ts",
   "proselint.ts",

@@ -1531,6 +1531,7 @@ describe("BetterPrompt features", () => {
         "vale",
         "vale-config",
         "vale-style",
+        "harper",
       ]);
     });
 
@@ -1644,6 +1645,28 @@ describe("BetterPrompt features", () => {
         enabled: false,
         config: "/tmp/.vale.ini",
         style: "Google",
+      });
+    });
+
+    it("renders the Harper switch and feeds it into the request", async () => {
+      behavior = createBehavior();
+      const settings = behavior.renderSettings();
+      await flush();
+
+      const toggle = settings.querySelector<HTMLInputElement>(
+        '[data-id="harper"] input[type="checkbox"]',
+      );
+      expect(toggle?.checked).toBe(true);
+      if (!toggle) throw new Error("the Harper switch did not render");
+      toggle.checked = false;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-prompt");
+      await flush();
+
+      expect(behavior.complete.mock.calls[0][0].harper).toEqual({
+        enabled: false,
       });
     });
 
