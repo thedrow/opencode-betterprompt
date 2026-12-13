@@ -315,7 +315,7 @@ export default Plugin.define({
       bind: "tab",
       editable: true,
       hidden: true,
-      enabled: panel().open,
+      enabled: panel().open && panel().suggestions.length > 0,
       run: () => cycle(1),
     }))
 
@@ -326,7 +326,7 @@ export default Plugin.define({
       bind: "shift+tab",
       editable: true,
       hidden: true,
-      enabled: panel().open,
+      enabled: panel().open && panel().suggestions.length > 0,
       run: () => cycle(-1),
     }))
 
@@ -337,7 +337,7 @@ export default Plugin.define({
       bind: "enter",
       editable: true,
       hidden: true,
-      enabled: panel().open,
+      enabled: panel().open && panel().suggestions.length > 0,
       run: () => accept(),
     }))
 
@@ -391,7 +391,9 @@ export default Plugin.define({
 
             if (state.open) {
               // Hybrid mode: the user is editing a suggestion, so refine it
-              // with their changes instead of starting over.
+              // with their changes instead of starting over. Do not retry a
+              // failed request on every keystroke; Ctrl+. retries on demand.
+              if (state.error !== undefined) return
               schedule(() => {
                 const now = untrack(panel)
                 if (now.open && now.base !== text) void request(now.mode, { auto: now.auto })
