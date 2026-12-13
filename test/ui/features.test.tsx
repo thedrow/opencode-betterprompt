@@ -970,6 +970,318 @@ describe("BetterPrompt features", () => {
     });
   });
 
+  describe("multi-select", () => {
+    async function openMulti(
+      suggestions = ["first suggestion", "second suggestion"],
+      options: Record<string, unknown> = {},
+    ) {
+      behavior = createBehavior(options);
+      // The combine request answers with this unless a test overrides it.
+      behavior.complete.mockResolvedValue({
+        suggestions: ["combined by the model"],
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      // The opening request answers without a model, so no preferred model
+      // shadows the combine effort level.
+      behavior.complete.mockResolvedValueOnce({ suggestions });
+      behavior.setText("We fixed the login bug");
+      behavior.setText.mockClear();
+      behavior.run("complete-word");
+      await flush();
+      return behavior;
+    }
+
+    const cards = (current: Behavior) => [
+      ...current.container.querySelectorAll<HTMLButtonElement>(
+        ".betterprompt-card",
+      ),
+    ];
+
+    const click = (
+      current: Behavior,
+      index: number,
+      init: MouseEventInit = {},
+    ) => {
+      cards(current)[index].dispatchEvent(
+        new MouseEvent("click", { bubbles: true, ...init }),
+      );
+    };
+
+    const marked = (current: Behavior) =>
+      current.container.querySelectorAll(".betterprompt-card-selected").length;
+
+    const efforts = [
+      { name: "low", model: "subq/low" },
+      { name: "medium", model: "subq/medium", variant: "reasoning" },
+      { name: "high", model: "subq/high", paid: true },
+    ];
+
+    it("toggles a suggestion with ctrl+click without accepting it", async () => {
+      const current = await openMulti();
+
+      click(current, 1, { ctrlKey: true });
+
+      expect(marked(current)).toBe(1);
+      expect(
+        cards(current)[1].classList.contains("betterprompt-card-selected"),
+      ).toBe(true);
+      expect(current.setText).not.toHaveBeenCalled();
+      expect(
+        current.container.querySelector(".betterprompt-panel"),
+      ).not.toBeNull();
+
+      click(current, 1, { ctrlKey: true });
+
+      expect(marked(current)).toBe(0);
+    });
+
+    it("toggles the active card with ctrl+shift+enter", async () => {
+      const current = await openMulti();
+
+      const event = current.press("Enter", {
+        ctrlKey: true,
+        shiftKey: true,
+      });
+      expect(event.defaultPrevented).toBe(true);
+      expect(
+        cards(current)[0].classList.contains("betterprompt-card-selected"),
+      ).toBe(true);
+      expect(current.setText).not.toHaveBeenCalled();
+
+      current.press("Enter", { ctrlKey: true, shiftKey: true });
+
+      expect(marked(current)).toBe(0);
+      expect(
+        current.container.querySelector(".betterprompt-panel"),
+      ).not.toBeNull();
+    });
+
+    it("accepts one combined text from the model for a multi-selection", async () => {
+      const current = await openMulti([
+        "We fixed the login bug by retrying the request.",
+        "We fixed the login bug with a timeout.",
+      ]);
+      click(current, 0, { ctrlKey: true });
+      click(current, 1, { ctrlKey: true });
+      current.complete.mockResolvedValueOnce({
+        suggestions: ["We fixed the login bug by retrying with a timeout."],
+        model: { providerID: "subq", modelID: "savant" },
+      });
+
+      current.run("accept-suggestion");
+      await flush();
+
+      expect(current.setText).toHaveBeenCalledWith(
+        "We fixed the login bug by retrying with a timeout.",
+      );
+      const input = current.complete.mock.calls[1][0];
+      expect(input).toMatchObject({ count: 1, text: "We fixed the login bug" });
+      expect(input.hint).toContain("by retrying the request.");
+      expect(input.hint).toContain("with a timeout.");
+      expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
+    });
+
+    it("falls back to the distinct-delta merge when combining fails", async () => {
+      const current = await openMulti([
+        "We fixed the login bug by retrying the request.",
+        "We fixed the login bug with a timeout.",
+        "We fixed the login bug by retrying the request.",
+      ]);
+      // Mark in a deliberate order; the last one repeats an added part.
+      click(current, 1, { ctrlKey: true });
+      click(current, 0, { ctrlKey: true });
+      click(current, 2, { ctrlKey: true });
+      current.complete.mockRejectedValueOnce(new Error("combine failed"));
+
+      current.run("accept-suggestion");
+      await flush();
+
+      expect(current.setText).toHaveBeenCalledWith(
+        "We fixed the login bug with a timeout. by retrying the request.",
+      );
+      expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
+    });
+
+    it("clears the selection when a new request starts", async () => {
+      const current = await openMulti();
+      click(current, 0, { ctrlKey: true });
+      expect(marked(current)).toBe(1);
+
+      current.complete.mockResolvedValueOnce({
+        suggestions: ["fresh first", "fresh second"],
+      });
+      current.run("regenerate-suggestion");
+      await flush();
+
+      expect(marked(current)).toBe(0);
+      expect(cards(current)).toHaveLength(2);
+    });
+
+    it("clears the selection when the panel is dismissed", async () => {
+      const current = await openMulti();
+      click(current, 0, { ctrlKey: true });
+
+      current.run("dismiss-suggestion");
+      expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
+
+      current.complete.mockResolvedValueOnce({
+        suggestions: ["first suggestion", "second suggestion"],
+      });
+      current.run("complete-word");
+      await flush();
+
+      expect(marked(current)).toBe(0);
+    });
+
+    it("keeps single-select behavior with at most one mark", async () => {
+      const current = await openMulti();
+      click(current, 0, { ctrlKey: true });
+
+      expect(textOf(current.container, ".betterprompt-preview")).toBe(
+        "first suggestion",
+      );
+      current.run("accept-suggestion");
+
+      expect(current.setText).toHaveBeenCalledWith("first suggestion");
+      expect(current.complete).toHaveBeenCalledTimes(1);
+    });
+
+    it("combines at the medium effort level by default", async () => {
+      const current = await openMulti(
+        ["first suggestion", "second suggestion"],
+        { quickModel: "subq/quick", effortLevels: efforts },
+      );
+      click(current, 0, { ctrlKey: true });
+      click(current, 1, { ctrlKey: true });
+
+      current.run("accept-suggestion");
+      await flush();
+
+      expect(current.complete.mock.calls[1][0].models[0]).toEqual({
+        providerID: "subq",
+        modelID: "medium",
+        variant: "reasoning",
+      });
+      expect(current.pill().label).toBe("low");
+    });
+
+    it("uses combineEffort when it is configured", async () => {
+      const current = await openMulti(
+        ["first suggestion", "second suggestion"],
+        {
+          quickModel: "subq/quick",
+          combineEffort: "high",
+          effortLevels: efforts,
+        },
+      );
+      click(current, 0, { ctrlKey: true });
+      click(current, 1, { ctrlKey: true });
+
+      current.run("accept-suggestion");
+      await flush();
+
+      expect(current.complete.mock.calls[1][0].models[0]).toEqual({
+        providerID: "subq",
+        modelID: "high",
+      });
+      expect(current.pill().label).toBe("low");
+      expect(
+        current.container.querySelector(".betterprompt-confirm"),
+      ).toBeNull();
+    });
+
+    it("keeps paid models last unless Alt+P turns paid combining on", async () => {
+      const options = {
+        quickModel: "subq/quick",
+        localModels: ["ollama/local"],
+        effortLevels: efforts,
+      };
+      const off = await openMulti(
+        ["first suggestion", "second suggestion"],
+        options,
+      );
+      click(off, 0, { ctrlKey: true });
+      click(off, 1, { ctrlKey: true });
+      off.run("accept-suggestion");
+      await flush();
+
+      const normal = keys(off.complete.mock.calls[1][0].models);
+      expect(normal.indexOf("ollama/local")).toBeLessThan(
+        normal.indexOf("subq/medium"),
+      );
+      expect(off.pill().label).toBe("low · local");
+      off.dispose();
+      behavior = undefined;
+
+      const paid = await openMulti(
+        ["first suggestion", "second suggestion"],
+        options,
+      );
+      click(paid, 0, { ctrlKey: true });
+      click(paid, 1, { ctrlKey: true });
+      paid.run("toggle-combine-paid");
+      expect(textOf(paid.container, ".betterprompt-badge-paid")).toContain(
+        "combine · paid",
+      );
+      paid.run("accept-suggestion");
+      await flush();
+
+      const paidFirst = keys(paid.complete.mock.calls[1][0].models);
+      expect(paidFirst.indexOf("subq/medium")).toBeLessThan(
+        paidFirst.indexOf("ollama/local"),
+      );
+      expect(paid.pill().label).toBe("low · local");
+    });
+
+    it("toggles paid combining with alt+p and starts from the option", async () => {
+      const current = await openMulti();
+      expect(current.command("toggle-combine-paid").bind).toBe("alt+p");
+      expect(
+        current.container.querySelector(".betterprompt-badge-paid"),
+      ).toBeNull();
+
+      current.run("toggle-combine-paid");
+      expect(textOf(current.container, ".betterprompt-badge-paid")).toContain(
+        "combine · paid",
+      );
+      expect(textOf(current.container, ".betterprompt-notice")).toContain(
+        "Combine paid mode on",
+      );
+
+      current.run("toggle-combine-paid");
+      expect(
+        current.container.querySelector(".betterprompt-badge-paid"),
+      ).toBeNull();
+      expect(textOf(current.container, ".betterprompt-notice")).toContain(
+        "Combine paid mode off",
+      );
+      current.dispose();
+      behavior = undefined;
+
+      const fromOption = await openMulti(undefined, { combinePaid: true });
+      expect(
+        textOf(fromOption.container, ".betterprompt-badge-paid"),
+      ).toContain("combine · paid");
+    });
+
+    it("documents the multi-select bindings in the legend and settings", async () => {
+      const current = await openMulti();
+      expect(textOf(current.container, ".betterprompt-hint")).toContain(
+        "Ctrl+Shift+Enter",
+      );
+      expect(textOf(current.container, ".betterprompt-hint")).toContain(
+        "Alt+P",
+      );
+
+      const settings = current.renderSettings();
+      await flush();
+
+      expect(textOf(settings, '[data-id="hotkeys"]')).toContain(
+        "Ctrl+Shift+Enter",
+      );
+      expect(textOf(settings, '[data-id="hotkeys"]')).toContain("Alt+P");
+    });
+  });
   describe("mode chords", () => {
     const chord = async (init: KeyboardEventInit) => {
       const event = behavior!.press(" ", init);
@@ -1463,6 +1775,8 @@ describe("BetterPrompt features", () => {
         "previous-suggestion": "shift+tab",
         "accept-suggestion": "enter",
         "dismiss-suggestion": "escape",
+        "toggle-suggestion-selection": "ctrl+shift+enter",
+        "toggle-combine-paid": "alt+p",
         "regenerate-suggestion": "ctrl+.",
         "increase-effort": "alt+shift+.",
         // A comma cannot be expressed: the host reads a bind as a

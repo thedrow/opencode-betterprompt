@@ -45,8 +45,10 @@ autocorrect-on-send behavior is a server plugin and works everywhere.
 | `Tab` / `Shift+Tab`   | Next / previous suggestion                |
 | `↑` / `↓`             | Select previous / next suggestion         |
 | `←` / `→`             | Page backward / forward                   |
-| `Enter`               | Accept the selected suggestion            |
+| `Enter`               | Accept the selected suggestion, or combine the multi-selection |
+| `Ctrl+Shift+Enter` / `Ctrl+Click` | Add / remove a suggestion from the multi-selection |
 | `Ctrl+.`              | Regenerate suggestions                    |
+| `Alt+P`               | Toggle paid models for combining          |
 | `Alt+Shift+.` / `Alt+Shift+,` | Increase / decrease completion effort |
 | `Alt+T`               | Toggle terse ("caveman") mode             |
 | `Alt+C`               | Toggle continuous mode                   |
@@ -89,6 +91,8 @@ correction are built into the plugin and are always active in the composer.
         "valeStyle": "Microsoft",
         "harper": true,
         "effort": "medium",
+        "combineEffort": "medium",
+        "combinePaid": false,
         "effortLevels": [
           { "name": "low", "model": "quick", "count": 2 },
           { "name": "medium", "model": "quick", "count": 3 },
@@ -163,6 +167,12 @@ correction are built into the plugin and are always active in the composer.
   [Harper](https://writewithharper.com), a local grammar checker (default
   `true`). See [Grammar checks](#grammar-checks).
 - `effort` - initial effort level, by name or index (default `medium`).
+- `combineEffort` - effort level used for the one request that merges a
+  multi-selection (default `medium`). It selects the model, variant and reasoning
+  of the combine step only; the active effort level never changes.
+- `combinePaid` - start with paid models allowed for combining (default
+  `false`). `Alt+P` toggles it at runtime; it applies to the combine request
+  alone and never changes the session's effort level.
 - `effortLevels` - the levels cycled by `Alt+Shift+.` / `Alt+Shift+,`. Each level has a
   `name`, an optional `model` (`quick`, `smart`, or `provider/model`), an
   optional model `variant`, an optional suggestion `count`, and an optional
@@ -218,6 +228,13 @@ pick another provider.
 - `Alt+Shift+.` / `Alt+Shift+,` change the effort level, which selects the model, optional
   variant, and number of suggestions. The current level is shown in the bar, and
   the bar always lists the active hotkeys at its top, above the suggestions.
+- Multi-select: `Ctrl+Click` (or `Cmd+Click`) and `Ctrl+Shift+Enter` mark
+  suggestions, in the order marked. With two or more marked, `Enter` sends one
+  combine request at the `combineEffort` level (default `medium` reasoning) and
+  inserts its answer; when that request fails or no model is available, the
+  distinct added parts of the marked suggestions are merged locally instead.
+  `Alt+P` lets only that combine request use paid models first, without touching
+  the session's effort level. `Esc` or a new request clears the selection.
 - Starting a completion while another one is still running interrupts the old
   one: the request is aborted when the transport supports it, and a late result
   is ignored by request id either way, so only the latest answer is shown.

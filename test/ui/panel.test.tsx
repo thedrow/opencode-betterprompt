@@ -439,12 +439,14 @@ describe("BetterPrompt UI", () => {
       "←",
       "→",
       "Enter",
+      "Ctrl+Shift+Enter",
       "Esc",
       "Ctrl+.",
       "Alt+Shift+.",
       "Alt+Shift+,",
       "Alt+T",
       "Alt+C",
+      "Alt+P",
     ]);
     for (const label of [
       "word",

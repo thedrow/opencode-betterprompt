@@ -206,6 +206,29 @@ export function completionDelta(base: string, suggestion: string): string {
   return suggestion.slice(index).trimStart();
 }
 
+/**
+ * Merge several suggestions into one text: the base, then the distinct new
+ * parts of each suggestion in the given order. This is the local fallback for
+ * the multi-select accept when the model combine request cannot answer.
+ */
+export function combineSuggestions(
+  base: string,
+  suggestions: string[],
+): string {
+  const parts: string[] = [];
+  for (const suggestion of suggestions) {
+    const delta = completionDelta(base, suggestion);
+    if (!delta || parts.includes(delta)) continue;
+    parts.push(delta);
+  }
+  let text = base;
+  for (const part of parts) {
+    if (!text || /\s$/u.test(text) || /^[,.;:!?)]/u.test(part)) text += part;
+    else text += ` ${part}`;
+  }
+  return text;
+}
+
 const WORD_CHAR = /[\p{L}\p{M}'’-]/u;
 
 /**

@@ -17,7 +17,7 @@ import {
   untrack,
 } from "solid-js";
 import { autocorrectText } from "./autocorrect";
-import { completionDelta } from "./complete";
+import { combineSuggestions, completionDelta } from "./complete";
 import { parseModel, uniqueModels } from "./models";
 import type { PullState } from "./ollama";
 import {
@@ -38,6 +38,8 @@ type PanelState = {
   error?: string;
   suggestions: string[];
   index: number;
+  /** Suggestion indices marked for multi-select, in the order they were marked. */
+  selected: number[];
   /** The composer text the suggestions were requested for. */
   base: string;
   /** The model that answered, after any fallback. */
@@ -156,6 +158,7 @@ const INITIAL: PanelState = {
   loading: false,
   suggestions: [],
   index: 0,
+  selected: [],
   base: "",
 };
 
@@ -337,6 +340,29 @@ const CSS = `
   border-color: color-mix(in srgb, #4c8dff 70%, CanvasText 10%);
   background: color-mix(in srgb, #4c8dff 12%, transparent);
 }
+.betterprompt-card-selected {
+  border-color: color-mix(in srgb, #e5a50d 75%, CanvasText 10%);
+  background: color-mix(in srgb, #e5a50d 10%, transparent);
+}
+.betterprompt-card-selected:hover {
+  border-color: color-mix(in srgb, #e5a50d 90%, CanvasText 10%);
+}
+.betterprompt-check {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+  font-weight: 700;
+  color: #1b1b1b;
+  background: #e5a50d;
+}
+.betterprompt-badge-paid {
+  color: color-mix(in srgb, #e5a50d 85%, CanvasText);
+  background: color-mix(in srgb, #e5a50d 16%, transparent);
+}
 .betterprompt-card-recommended {
   border-color: color-mix(in srgb, #2fbf71 65%, CanvasText 10%);
   background: color-mix(in srgb, #2fbf71 10%, transparent);
@@ -482,6 +508,13 @@ export default Plugin.define({
       Number(option("preferredTTL")) || 300_000,
     );
     const effortLevels = parseEffortLevels(option("effortLevels"));
+    // The effort level used for the one model request that merges a
+    // multi-selection. Medium reasoning is the default.
+    const rawCombineEffort = option("combineEffort");
+    const combineEffortName =
+      typeof rawCombineEffort === "string" && rawCombineEffort.trim()
+        ? rawCombineEffort.trim()
+        : "medium";
     const rawEffort = option("effort");
     const continuousOption = option("continuous") === true;
     const rawContinuousEffort = option("continuousEffort");
@@ -544,6 +577,10 @@ export default Plugin.define({
     const [effortIndex, setEffortIndex] = createSignal(initialEffort);
     const [terse, setTerse] = createSignal(terseOption);
     const [continuous, setContinuous] = createSignal(continuousOption);
+    // Paid models for the combine request only; the session effort stays put.
+    const [combinePaid, setCombinePaid] = createSignal(
+      option("combinePaid") === true,
+    );
     const [notice, setNotice] = createSignal<Notice | undefined>();
 
     /** The last model that answered, per mode, so an exhausted model is skipped next time. */
@@ -557,6 +594,10 @@ export default Plugin.define({
       { message: string; attempt: number; until: number } | undefined;
     /** Timestamp of the last effort key handled by the DOM listener. */
     let effortHandledAt = 0;
+    /** Timestamp of the last multi-select chord handled by the DOM listener. */
+    let toggleHandledAt = 0;
+    /** Invalidates a combine request when the panel closes or moves on. */
+    let combineToken = 0;
     /** Timestamp of the last Ctrl+Space chord handled by the DOM listener. */
     let modeHandledAt = 0;
     /**
@@ -599,6 +640,7 @@ export default Plugin.define({
 
     function closePanel() {
       sequence++;
+      combineToken++;
       inFlight?.abort();
       inFlight = undefined;
       setPanel((state) => ({
@@ -607,6 +649,7 @@ export default Plugin.define({
         loading: false,
         error: undefined,
         suggestions: [],
+        selected: [],
         confirm: false,
       }));
     }
@@ -647,9 +690,11 @@ export default Plugin.define({
       return 2;
     }
 
-    /** The model the current effort level asks for, before fallbacks. */
-    function effortModel(mode: CompletionMode): CompletionModel | undefined {
-      const level = effort();
+    /** The model an effort level asks for, before fallbacks. */
+    function effortModelFor(
+      level: EffortLevel,
+      mode: CompletionMode,
+    ): CompletionModel | undefined {
       const role = level.model ?? (mode === "prompt" ? "smart" : "quick");
       const base =
         role === "quick"
@@ -659,6 +704,20 @@ export default Plugin.define({
             : (parseModel(role) ?? composerModel());
       if (!base) return undefined;
       return level.variant ? { ...base, variant: level.variant } : base;
+    }
+
+    /** The model the current effort level asks for, before fallbacks. */
+    function effortModel(mode: CompletionMode): CompletionModel | undefined {
+      return effortModelFor(effort(), mode);
+    }
+
+    /** The effort level used for combining: `combineEffort`, medium by default. */
+    function combineLevel(): EffortLevel {
+      return (
+        effortLevels.find((level) => level.name === combineEffortName) ??
+        effortLevels.find((level) => level.name === "medium") ??
+        effortLevels[Math.min(1, effortLevels.length - 1)]
+      );
     }
 
     function freshPreferred(mode: CompletionMode): CompletionModel | undefined {
@@ -690,6 +749,33 @@ export default Plugin.define({
         ...fallbackModels.map((value) => parseModel(value)),
       ];
       const paidFirst = mode === "prompt" || effort().paid === true;
+      return uniqueModels(
+        paidFirst
+          ? [...external, freshPreferred(mode), ...local, composerModel()]
+          : [freshPreferred(mode), ...local, ...external, composerModel()],
+      );
+    }
+
+    /**
+     * The model chain for the one combine request. It always starts from the
+     * combine effort level, and only puts paid external models before the free
+     * local ones when the user turned paid combining on (Alt+P).
+     */
+    function combineModelChain(mode: CompletionMode): CompletionModel[] {
+      const level = combineLevel();
+      const levelModel = effortModelFor(level, mode);
+      const quick = parseModel(quickModel);
+      const smart = parseModel(smartModel);
+      const local = localModels.map((value) => parseModel(value));
+      const external = [
+        levelModel,
+        smart,
+        quick,
+        ...fallbackModels.map((value) => parseModel(value)),
+      ];
+      // Only the explicit Alt+P toggle turns paid ordering on: the active
+      // effort level's own paid flag must not leak into the combine request.
+      const paidFirst = combinePaid();
       return uniqueModels(
         paidFirst
           ? [...external, freshPreferred(mode), ...local, composerModel()]
@@ -775,6 +861,8 @@ export default Plugin.define({
 
       const auto = options.auto === true;
       if (auto && inBackoff()) return;
+      // A new batch supersedes a combine request still in flight.
+      combineToken++;
       const models = modelChain(mode);
       if (models.length === 0) {
         flash(
@@ -812,6 +900,7 @@ export default Plugin.define({
           loading: false,
           suggestions: [],
           index: 0,
+          selected: [],
           base: text,
           confirm: true,
         });
@@ -840,6 +929,7 @@ export default Plugin.define({
         loading: true,
         suggestions: [],
         index: 0,
+        selected: [],
         base: text,
         startedAt,
         eta: estimate(mode),
@@ -908,6 +998,84 @@ export default Plugin.define({
       }
     }
 
+    /** Mark or unmark a suggestion for multi-select. */
+    function toggleSelected(index = untrack(panel).index) {
+      setPanel((state) => {
+        if (!state.suggestions[index]) return state;
+        const selected = state.selected.includes(index)
+          ? state.selected.filter((item) => item !== index)
+          : [...state.selected, index];
+        return { ...state, selected };
+      });
+    }
+
+    function isSelected(index: number): boolean {
+      return panel().selected.includes(index);
+    }
+
+    /**
+     * Merge the marked suggestions with one model request, then insert the
+     * answer. Falls back to the local distinct-delta merge when no model is
+     * available or the request fails.
+     */
+    async function acceptCombined(
+      state: PanelState,
+      target: NonNullable<ReturnType<typeof composer>>,
+    ) {
+      const selected = state.selected
+        .map((item) => state.suggestions[item])
+        .filter((item): item is string => typeof item === "string");
+      const local = combineSuggestions(state.base, selected);
+      const apply = (text: string) => {
+        suppressText = text;
+        target.setText(text);
+        target.focus();
+        closePanel();
+      };
+      const models = combineModelChain(state.mode);
+      if (models.length === 0) {
+        apply(local);
+        return;
+      }
+      const token = ++combineToken;
+      setPanel((now) => ({
+        ...now,
+        loading: true,
+        error: undefined,
+        startedAt: Date.now(),
+        eta: undefined,
+        duration: undefined,
+      }));
+      try {
+        const result = (await ctx.client.rpc(Complete).complete({
+          mode: state.mode,
+          text: state.base,
+          count: 1,
+          hint: selected.join("\n---\n"),
+          terse: terse(),
+          models,
+          model: models[0],
+          vale: {
+            enabled: valeEnabled(),
+            config: valeConfig().trim() || undefined,
+            style: valeStyle(),
+          },
+          harper: { enabled: harperEnabled() },
+        })) as CompletionOutput;
+        if (token !== combineToken) return;
+        const combined = Array.isArray(result?.suggestions)
+          ? result.suggestions.find(
+              (suggestion) =>
+                typeof suggestion === "string" && suggestion.trim().length > 0,
+            )
+          : undefined;
+        apply(combined ?? local);
+      } catch {
+        if (token !== combineToken) return;
+        apply(local);
+      }
+    }
+
     function accept(index = untrack(panel).index) {
       const state = untrack(panel);
       if (state.confirm) {
@@ -918,6 +1086,12 @@ export default Plugin.define({
       if (!suggestion) return;
       const target = composer();
       if (!target) return;
+      // Zero or one mark keeps the single-select behavior: accept the active
+      // card. Two or more marks are merged into one combined text.
+      if (state.selected.length > 1) {
+        void acceptCombined(state, target);
+        return;
+      }
       suppressText = suggestion;
       target.setText(suggestion);
       target.focus();
@@ -1248,6 +1422,24 @@ export default Plugin.define({
         return;
       }
       if (event.ctrlKey || event.metaKey || event.altKey) {
+        // Multi-select: Ctrl/Cmd+Shift+Enter marks the active card without
+        // breaking typing. Plain Enter still accepts.
+        if (
+          (event.ctrlKey || event.metaKey) &&
+          event.shiftKey &&
+          key === "Enter"
+        ) {
+          const state = untrack(panel);
+          if (!state.open || state.suggestions.length === 0) return;
+          const target = composer();
+          if (!target || !composerIsActive(target)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.repeat) return;
+          toggleHandledAt = Date.now();
+          toggleSelected();
+          return;
+        }
         // Serve the mode chords here: this listener is on `window`, so it runs
         // before the host's keymap, whose root is `document.documentElement`.
         // The chord is recorded either way, so a host command that still fires
@@ -1370,6 +1562,20 @@ export default Plugin.define({
     }));
 
     command(() => ({
+      id: "toggle-suggestion-selection",
+      title: "Add or remove completion from multi-selection",
+      section: "prompt",
+      bind: "ctrl+shift+enter",
+      editable: true,
+      hidden: true,
+      enabled: panel().open && panel().suggestions.length > 0,
+      run: () => {
+        if (Date.now() - toggleHandledAt < 250) return;
+        toggleSelected();
+      },
+    }));
+
+    command(() => ({
       id: "dismiss-suggestion",
       title: "Dismiss completion",
       section: "prompt",
@@ -1434,6 +1640,20 @@ export default Plugin.define({
       run: () => {
         setTerse((value) => !value);
         flash(`Terse mode ${terse() ? "on" : "off"}`);
+      },
+    }));
+
+    command(() => ({
+      id: "toggle-combine-paid",
+      title: combinePaid()
+        ? "Turn off paid models for combining"
+        : "Turn on paid models for combining",
+      keywords: "combine merge multi-select paid",
+      bind: "alt+p",
+      editable: true,
+      run: () => {
+        setCombinePaid((value) => !value);
+        flash(`Combine paid mode ${combinePaid() ? "on" : "off"}`);
       },
     }));
 
@@ -1575,8 +1795,19 @@ export default Plugin.define({
         if (panel().mode !== "word") return suggestion;
         return completionDelta(panel().base, suggestion) || suggestion;
       };
+      // The local merge of the marked suggestions, shown before accepting.
+      const combined = () => {
+        const state = panel();
+        if (state.selected.length < 2) return undefined;
+        const selected = state.selected
+          .map((item) => state.suggestions[item])
+          .filter((item): item is string => typeof item === "string");
+        return combineSuggestions(state.base, selected);
+      };
       // The whole suggestion, with the part that would be added in grey.
       const preview = () => {
+        const combination = combined();
+        if (combination !== undefined) return combination;
         const suggestion = current() ?? "";
         const base = panel().base;
         if (panel().mode === "word" || !base || !suggestion.startsWith(base))
@@ -1677,6 +1908,16 @@ export default Plugin.define({
                   {panel().index + 1}/{panel().suggestions.length}
                 </span>
               </Show>
+              <Show when={combinePaid()}>
+                <span class="betterprompt-badge betterprompt-badge-paid">
+                  combine · paid
+                </span>
+              </Show>
+              <Show when={panel().selected.length > 0}>
+                <span class="betterprompt-muted">
+                  {panel().selected.length} marked
+                </span>
+              </Show>
               <Show when={panel().model !== undefined}>
                 <span
                   class="betterprompt-muted betterprompt-model"
@@ -1760,6 +2001,9 @@ export default Plugin.define({
                   <kbd>Enter</kbd> accept
                 </span>
                 <span class="betterprompt-key">
+                  <kbd>Ctrl+Shift+Enter</kbd> multi-select
+                </span>
+                <span class="betterprompt-key">
                   <kbd>Esc</kbd> close
                 </span>
               </span>
@@ -1776,6 +2020,9 @@ export default Plugin.define({
                 </span>
                 <span class="betterprompt-key">
                   <kbd>Alt+C</kbd> continuous
+                </span>
+                <span class="betterprompt-key">
+                  <kbd>Alt+P</kbd> paid combine
                 </span>
               </span>
             </span>
@@ -1806,16 +2053,29 @@ export default Plugin.define({
                     class="betterprompt-card"
                     classList={{
                       "betterprompt-card-active": index() === panel().index,
+                      "betterprompt-card-selected": isSelected(index()),
                       "betterprompt-card-recommended":
                         index() === 0 && recommendedReason() !== undefined,
                     }}
                     tabIndex={-1}
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => accept(index())}
+                    onClick={(event) => {
+                      // Ctrl/Cmd+click marks a card instead of accepting it.
+                      if (event.ctrlKey || event.metaKey) {
+                        toggleSelected(index());
+                        return;
+                      }
+                      accept(index());
+                    }}
                     onMouseEnter={() => select(index())}
                     title={suggestion}
                   >
                     <span class="betterprompt-index">{index() + 1}</span>
+                    <Show when={isSelected(index())}>
+                      <span class="betterprompt-check" aria-hidden="true">
+                        ✓
+                      </span>
+                    </Show>
                     <span class="betterprompt-text">{display(suggestion)}</span>
                     <Show when={index() === 0 && recommendedReason()}>
                       <span class="betterprompt-recommended">Recommended</span>
@@ -2180,6 +2440,14 @@ export default Plugin.define({
                 </div>
                 <div>
                   <kbd>Enter</kbd> accept · <kbd>Esc</kbd> dismiss
+                </div>
+                <div>
+                  <kbd>Ctrl+Shift+Enter</kbd> / <kbd>Ctrl+Click</kbd> add or
+                  remove a suggestion from the multi-selection
+                </div>
+                <div>
+                  <kbd>Alt+P</kbd> paid models for combining (never changes the
+                  effort level)
                 </div>
                 <div>
                   <kbd>Ctrl+.</kbd> regenerate
