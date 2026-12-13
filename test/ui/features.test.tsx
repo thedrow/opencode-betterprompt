@@ -1086,6 +1086,7 @@ describe("WriteAssist features", () => {
         "download",
         "effort",
         "count",
+        "panel-height",
         "hotkeys",
         "vale",
         "vale-config",

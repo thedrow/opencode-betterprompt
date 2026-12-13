@@ -75,6 +75,14 @@ const DEFAULT_EFFORT: EffortLevel[] = [
   { name: "high", model: "smart", count: 5, paid: true },
 ];
 
+/** Accept a number (percent of the viewport) or a CSS length for the panel cap. */
+function parsePanelHeight(value: unknown): string {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0)
+    return `${Math.min(100, value)}vh`;
+  if (typeof value === "string" && value.trim()) return value.trim();
+  return "15vh";
+}
+
 function parseEffortLevels(value: unknown): EffortLevel[] {
   if (!Array.isArray(value) || value.length === 0) return DEFAULT_EFFORT;
   const levels: EffortLevel[] = [];
@@ -125,21 +133,31 @@ const INITIAL: PanelState = {
 const CSS = `
 .writeassist-panel {
   width: min(960px, calc(100% - 24px));
-  margin: 0 auto 6px;
-  padding: 8px 10px;
+  margin: 0 auto 8px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
   font-size: 12px;
   line-height: 1.4;
   color: CanvasText;
   background: color-mix(in srgb, Canvas 92%, transparent);
   border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
-  border-radius: 10px;
+  border-radius: 12px;
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
   backdrop-filter: blur(12px);
+  max-height: var(--writeassist-panel-height, 15vh);
+  overflow-y: auto;
 }
-.writeassist-head { display: flex; align-items: center; gap: 8px; min-height: 20px; }
+.writeassist-head { display: flex; align-items: center; gap: 10px; min-height: 20px; }
+.writeassist-logo {
+  display: inline-flex;
+  flex: none;
+  width: 1.2em;
+  height: 1.2em;
+  opacity: 0.85;
+}
+.writeassist-logo svg { width: 100%; height: 100%; }
 .writeassist-badge {
   padding: 1px 7px;
   border-radius: 999px;
@@ -151,16 +169,23 @@ const CSS = `
 }
 .writeassist-muted { opacity: 0.62; }
 .writeassist-error { color: #e5484d; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 48ch; }
-.writeassist-keys {
+.writeassist-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: color-mix(in srgb, CanvasText 5%, transparent);
+}
+.writeassist-hint {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  gap: 4px 14px;
   flex-wrap: wrap;
-  gap: 4px 10px;
   white-space: nowrap;
 }
-.writeassist-keys > span { display: inline-flex; align-items: center; gap: 3px; }
-.writeassist-keys kbd {
+.writeassist-hint > span { display: inline-flex; align-items: center; gap: 3px; }
+.writeassist-hint kbd {
   font: inherit;
   font-size: 10px;
   line-height: 1.6;
@@ -184,23 +209,23 @@ const CSS = `
 .writeassist-button {
   all: unset;
   cursor: pointer;
-  padding: 2px 6px;
+  padding: 4px 8px;
   border-radius: 6px;
   opacity: 0.75;
   font-size: 13px;
 }
 .writeassist-button:hover { background: color-mix(in srgb, CanvasText 10%, transparent); opacity: 1; }
-.writeassist-cards { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+.writeassist-cards { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 2px; }
 .writeassist-card {
   all: unset;
   cursor: pointer;
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: flex-start;
-  min-width: 180px;
+  min-width: 200px;
   max-width: 320px;
   flex: 1 0 auto;
-  padding: 6px 8px;
+  padding: 8px 12px;
   border-radius: 8px;
   border: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
   background: color-mix(in srgb, CanvasText 3%, transparent);
@@ -327,6 +352,9 @@ export default Plugin.define({
       Number.isFinite(initialCount) && initialCount > 0
         ? Math.min(6, Math.trunc(initialCount))
         : undefined,
+    );
+    const [panelHeight, setPanelHeight] = createSignal(
+      parsePanelHeight(option("panelHeight")),
     );
     const [valeEnabled, setValeEnabled] = createSignal(
       option("vale") !== false,
@@ -1136,8 +1164,30 @@ export default Plugin.define({
 
       return (
         <Show when={panel().open || panel().error !== undefined}>
-          <div class="writeassist-panel">
+          <div
+            class="writeassist-panel"
+            style={`--writeassist-panel-height: ${panelHeight()};`}
+          >
             <div class="writeassist-head">
+              <span class="writeassist-logo" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <title>WriteAssist</title>
+                  <path d="M4.5 19.5l3.6-.9 10-10a1.9 1.9 0 0 0-2.7-2.7l-10 10-.9 3.6z" />
+                  <path d="M13.6 7.4l3 3" />
+                  <path
+                    d="M19.5 2.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"
+                    fill="currentColor"
+                    stroke="none"
+                  />
+                </svg>
+              </span>
               <span class="writeassist-badge">
                 {label()} · {effort().name}
                 {panel().auto ? " · auto" : ""}
@@ -1173,69 +1223,42 @@ export default Plugin.define({
                 </span>
               </Show>
               <span class="writeassist-grow" />
-              <span class="writeassist-keys writeassist-muted">
-                <span>
-                  <kbd>Ctrl+Space</kbd> word
-                </span>
-                <span>
-                  <kbd>Ctrl+Shift+Space</kbd> paragraph
-                </span>
-                <span>
-                  <kbd>Ctrl+Alt+Space</kbd> prompt
-                </span>
-                <span>
-                  <kbd>Tab</kbd>
-                  <kbd>Shift+Tab</kbd> next
-                </span>
-                <span>
-                  <kbd>Enter</kbd> accept
-                </span>
-                <span>
-                  <kbd>Ctrl+.</kbd> retry
-                </span>
-                <span>
-                  <kbd>Alt+.</kbd>
-                  <kbd>Alt+,</kbd> effort
-                </span>
-                <span>
-                  <kbd>Alt+T</kbd> terse
-                </span>
-                <span>
-                  <kbd>Esc</kbd> close
-                </span>
+              <span class="writeassist-actions">
+                <Show when={panel().suggestions.length > 1}>
+                  <button
+                    type="button"
+                    class="writeassist-button"
+                    onClick={() => cycle(-1)}
+                    title="Previous suggestion (Shift+Tab)"
+                  >
+                    ‹
+                  </button>
+                  <button
+                    type="button"
+                    class="writeassist-button"
+                    onClick={() => cycle(1)}
+                    title="Next suggestion (Tab)"
+                  >
+                    ›
+                  </button>
+                </Show>
+                <button
+                  type="button"
+                  class="writeassist-button"
+                  onClick={() => regenerate()}
+                  title="Regenerate (Ctrl+.)"
+                >
+                  ↻
+                </button>
+                <button
+                  type="button"
+                  class="writeassist-button"
+                  onClick={() => closePanel()}
+                  title="Close (Esc)"
+                >
+                  ×
+                </button>
               </span>
-              <button
-                type="button"
-                class="writeassist-button"
-                onClick={() => cycle(-1)}
-                title="Previous suggestion (Shift+Tab)"
-              >
-                ‹
-              </button>
-              <button
-                type="button"
-                class="writeassist-button"
-                onClick={() => cycle(1)}
-                title="Next suggestion (Tab)"
-              >
-                ›
-              </button>
-              <button
-                type="button"
-                class="writeassist-button"
-                onClick={() => regenerate()}
-                title="Regenerate (Ctrl+.)"
-              >
-                ↻
-              </button>
-              <button
-                type="button"
-                class="writeassist-button"
-                onClick={() => closePanel()}
-                title="Close (Esc)"
-              >
-                ×
-              </button>
             </div>
             <Show
               when={
@@ -1268,6 +1291,19 @@ export default Plugin.define({
             </div>
             <Show when={current()}>
               <div class="writeassist-preview">{preview()}</div>
+            </Show>
+            <Show when={panel().suggestions.length > 0}>
+              <span class="writeassist-hint writeassist-muted">
+                <span>
+                  <kbd>Tab</kbd> next
+                </span>
+                <span>
+                  <kbd>Enter</kbd> accept
+                </span>
+                <span>
+                  <kbd>Esc</kbd> close
+                </span>
+              </span>
             </Show>
           </div>
         </Show>
@@ -1513,6 +1549,18 @@ export default Plugin.define({
                 }}
               />
             </ui.SettingsRow>
+            <ui.SettingsRow
+              id="panel-height"
+              title="Completion panel height"
+              description="Maximum height of the completion panel: 15vh is 15% of the screen. Accepts any CSS length. Set panelHeight in opencode.json to persist."
+            >
+              <ui.TextInput
+                label="Panel height"
+                placeholder="15vh"
+                value={panelHeight()}
+                onInput={(value) => setPanelHeight(parsePanelHeight(value))}
+              />
+            </ui.SettingsRow>
           </ui.SettingsSection>
           <ui.SettingsSection title="Hotkeys">
             <ui.SettingsRow
@@ -1612,6 +1660,11 @@ export default Plugin.define({
           id: "count",
           title: "Suggestions per request",
           keywords: "count versions variants suggestions",
+        },
+        {
+          id: "panel-height",
+          title: "Completion panel height",
+          keywords: "height size panel screen 15vh",
         },
         {
           id: "hotkeys",
