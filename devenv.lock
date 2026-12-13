@@ -95,11 +95,11 @@
         "nixpkgs": "nixpkgs_2"
       },
       "locked": {
-        "lastModified": 1797178479,
-        "narHash": "sha256-+zgvWfN7xtfxuvMJYxkFjDwuUv2M8+AbWzP2j6F2A4U=",
+        "lastModified": 1797181610,
+        "narHash": "sha256-EPs3YX+a9hWvC5wfC+8Q50CBxPBRDv5MPnVLCAf8kKI=",
         "owner": "devenv-stdlib",
         "repo": "devenv-stdlib",
-        "rev": "3a0c320402751f485268d5f88d3e1c70b0b5e747",
+        "rev": "d463871d19ac616f8b671ebca8cccaad08aa3348",
         "type": "github"
       },
       "original": {
