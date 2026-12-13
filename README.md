@@ -71,6 +71,7 @@ correction are built into the plugin and are always active in the composer.
         "quickModel": "provider/cheap-model",
         "smartModel": "provider/strong-model",
         "localModels": ["ollama/qwen2.5:0.5b"],
+        "ollamaUrl": "http://127.0.0.1:11434",
         "fallbackModels": ["provider/backup-model"],
         "preferredTTL": 300000,
         "effort": "medium",
@@ -106,6 +107,8 @@ correction are built into the plugin and are always active in the composer.
 - `localModels` - `provider/model` entries for a local inference engine. They are
   tried before external models, so a running local model wins; when it is down
   the request falls through to the external ones.
+- `ollamaUrl` - the Ollama daemon used by the "Download a small local model"
+  button in the settings page (default `http://127.0.0.1:11434`).
 - `preferredTTL` - how long a model that answered stays preferred, in
   milliseconds (default `300000`). After it expires, local and stronger models
   are tried again.

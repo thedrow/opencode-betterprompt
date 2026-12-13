@@ -110,6 +110,49 @@ export const Complete = Rpc.define({
         required: ["text"],
       },
     },
+    ollama: {
+      input: { type: "object", properties: {} },
+      output: {
+        type: "object",
+        properties: {
+          available: { type: "boolean" },
+          models: { type: "array", items: { type: "string" } },
+        },
+        required: ["available"],
+      },
+    },
+    pull: {
+      input: {
+        type: "object",
+        properties: { model: { type: "string" } },
+        required: ["model"],
+      },
+      output: {
+        type: "object",
+        properties: {
+          started: { type: "boolean" },
+          error: { type: "string" },
+        },
+        required: ["started"],
+      },
+    },
+    pullStatus: {
+      input: { type: "object", properties: {} },
+      output: {
+        type: "object",
+        properties: {
+          state: {
+            type: "string",
+            enum: ["idle", "pulling", "done", "error"],
+          },
+          status: { type: "string" },
+          completed: { type: "number" },
+          total: { type: "number" },
+          error: { type: "string" },
+        },
+        required: ["state"],
+      },
+    },
   },
   events: {},
 });

@@ -6,6 +6,7 @@ import { aspellSuggester } from "./aspell";
 import { autocorrectText } from "./autocorrect";
 import { buildCompletionPrompt, parseSuggestions } from "./complete";
 import { uniqueModels } from "./models";
+import { ollamaModels, pullOllamaModel, type PullState } from "./ollama";
 import { Complete, type CompletionInput, type CorrectInput } from "./rpc-def";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -53,6 +54,11 @@ export default Plugin.define({
       typeof ctx.options?.lang === "string" ? ctx.options.lang : undefined;
     const mapOnly = ctx.options?.mapOnly === true;
     const suggest = mapOnly ? undefined : aspellSuggester(lang);
+    const ollamaUrl =
+      typeof ctx.options?.ollamaUrl === "string"
+        ? ctx.options.ollamaUrl.replace(/\/+$/, "")
+        : "http://127.0.0.1:11434";
+    let pullState: PullState = { state: "idle" };
 
     const promptHook = await ctx.session.hook("prompt", (event) => {
       const prompt = event.prompt;
@@ -138,6 +144,30 @@ export default Plugin.define({
         });
         return { text: corrected };
       },
+      ollama: async () => {
+        const models = await ollamaModels(ollamaUrl);
+        return { available: models !== undefined, models: models ?? [] };
+      },
+      pull: async (input) => {
+        const request = input as { model?: unknown };
+        const model =
+          typeof request?.model === "string" ? request.model.trim() : "";
+        if (!model) return { started: false, error: "model is required" };
+        if (pullState.state === "pulling")
+          return { started: false, error: "a download is already running" };
+        pullState = { state: "pulling", status: "starting" };
+        void pullOllamaModel(ollamaUrl, model, (progress) => {
+          pullState = { ...pullState, ...progress };
+        })
+          .then(() => {
+            pullState = { state: "done", status: "success" };
+          })
+          .catch((error) => {
+            pullState = { state: "error", error: errorMessage(error) };
+          });
+        return { started: true };
+      },
+      pullStatus: async () => pullState,
     });
 
     return async () => {

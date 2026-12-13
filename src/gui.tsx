@@ -18,6 +18,7 @@ import {
 import { autocorrectText } from "./autocorrect";
 import { completionDelta } from "./complete";
 import { parseModel, uniqueModels } from "./models";
+import type { PullState } from "./ollama";
 import {
   Complete,
   type CompletionInput,
@@ -254,6 +255,8 @@ const CSS = `
   background: color-mix(in srgb, CanvasText 8%, transparent);
 }
 .writeassist-settings-actions { display: flex; gap: 6px; }
+.writeassist-progress { height: 6px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, CanvasText 12%, transparent); }
+.writeassist-progress > span { display: block; height: 100%; background: color-mix(in srgb, CanvasText 55%, transparent); transition: width 0.3s; }
 `;
 
 export default Plugin.define({
@@ -1172,6 +1175,159 @@ export default Plugin.define({
       );
     }
 
+    function DownloadRow() {
+      const tiny = "qwen2.5:0.5b";
+      const [info, setInfo] = createSignal<{
+        available: boolean;
+        models: string[];
+      }>();
+      const [pull, setPull] = createSignal<PullState>({ state: "idle" });
+
+      const check = async () => {
+        try {
+          setInfo(
+            (await ctx.client.rpc(Complete).ollama({})) as {
+              available: boolean;
+              models: string[];
+            },
+          );
+        } catch {
+          setInfo({ available: false, models: [] });
+        }
+      };
+      void check();
+
+      // The pull runs on the server; poll it for progress while it lasts.
+      createEffect(() => {
+        if (pull().state !== "pulling") return;
+        const timer = setInterval(() => {
+          void ctx.client
+            .rpc(Complete)
+            .pullStatus({})
+            .then((status) => setPull(status as PullState))
+            .catch(() => {});
+        }, 1_000);
+        onCleanup(() => clearInterval(timer));
+      });
+
+      const start = async () => {
+        try {
+          const result = (await ctx.client.rpc(Complete).pull({
+            model: tiny,
+          })) as { started: boolean; error?: string };
+          setPull(
+            result.started
+              ? { state: "pulling", status: "starting" }
+              : {
+                  state: "error",
+                  error: result.error ?? "could not start the download",
+                },
+          );
+        } catch (error) {
+          setPull({
+            state: "error",
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      };
+
+      const percent = () => {
+        const progress = pull();
+        if (!progress.total || !progress.completed) return undefined;
+        return Math.min(
+          100,
+          Math.round((progress.completed / progress.total) * 100),
+        );
+      };
+
+      return (
+        <div class="writeassist-settings-list">
+          <Show when={info()}>
+            {(current) => (
+              <Show
+                when={current().available}
+                fallback={
+                  <>
+                    <div>Install Ollama, then pull a tiny model:</div>
+                    <code>ollama pull {tiny}</code>
+                    <div>
+                      Then set <code>localModels</code> to{" "}
+                      <code>["ollama/{tiny}"]</code>.
+                    </div>
+                  </>
+                }
+              >
+                <div>
+                  Ollama is running
+                  {current().models.length > 0
+                    ? ` (${current().models.length} models installed)`
+                    : ""}
+                  .
+                </div>
+                <Show when={pull().state === "pulling"}>
+                  <div>
+                    Downloading {tiny}: {pull().status ?? "starting"}
+                    {percent() !== undefined ? ` · ${percent()}%` : ""}
+                  </div>
+                  <div class="writeassist-progress">
+                    <span style={{ width: `${percent() ?? 5}%` }} />
+                  </div>
+                </Show>
+                <Show when={pull().state === "done"}>
+                  <div>
+                    Downloaded {tiny}. Set <code>localModels</code> to{" "}
+                    <code>["ollama/{tiny}"]</code>.
+                  </div>
+                </Show>
+                <Show when={pull().state === "error"}>
+                  <div>Download failed: {pull().error}</div>
+                </Show>
+                <div class="writeassist-settings-actions">
+                  <button
+                    type="button"
+                    class="writeassist-button"
+                    disabled={pull().state === "pulling"}
+                    onClick={() => void start()}
+                  >
+                    {pull().state === "pulling"
+                      ? "Downloading…"
+                      : `Download ${tiny}`}
+                  </button>
+                  <button
+                    type="button"
+                    class="writeassist-button"
+                    onClick={() => void check()}
+                  >
+                    Refresh
+                  </button>
+                </div>
+              </Show>
+            )}
+          </Show>
+          <div class="writeassist-settings-actions">
+            <button
+              type="button"
+              class="writeassist-button"
+              onClick={() =>
+                ctx.system.openExternal("https://ollama.com/library/qwen2.5")
+              }
+            >
+              Browse models
+            </button>
+            <button
+              type="button"
+              class="writeassist-button"
+              onClick={() =>
+                ctx.system.openExternal("https://opencode.ai/docs/models")
+              }
+            >
+              OpenCode models
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     function Settings() {
       const ui = ctx.ui;
       return (
@@ -1205,36 +1361,7 @@ export default Plugin.define({
               title="Download a small local model"
               description="Completions do not need much juice, so a tiny model is enough."
             >
-              <div class="writeassist-settings-list">
-                <div>Install Ollama, then pull a tiny model:</div>
-                <code>ollama pull qwen2.5:0.5b</code>
-                <div>
-                  Then set <code>localModels</code> to{" "}
-                  <code>["ollama/qwen2.5:0.5b"]</code>.
-                </div>
-                <div class="writeassist-settings-actions">
-                  <button
-                    type="button"
-                    class="writeassist-button"
-                    onClick={() =>
-                      ctx.system.openExternal(
-                        "https://ollama.com/library/qwen2.5",
-                      )
-                    }
-                  >
-                    Browse models
-                  </button>
-                  <button
-                    type="button"
-                    class="writeassist-button"
-                    onClick={() =>
-                      ctx.system.openExternal("https://opencode.ai/docs/models")
-                    }
-                  >
-                    OpenCode models
-                  </button>
-                </div>
-              </div>
+              <DownloadRow />
             </ui.SettingsRow>
           </ui.SettingsSection>
           <ui.SettingsSection title="Effort">

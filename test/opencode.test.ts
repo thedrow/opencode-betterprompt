@@ -15,6 +15,7 @@ const PLUGIN_FILES = [
   "autocorrect.ts",
   "complete.ts",
   "models.ts",
+  "ollama.ts",
   "rpc-def.ts",
   "technical-words.ts",
 ];
