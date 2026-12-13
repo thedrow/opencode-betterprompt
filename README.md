@@ -41,7 +41,7 @@ autocorrect-on-send behavior is a server plugin and works everywhere.
 | `,` `.` `;` `:` `!` `?` | Autocorrect the word before punctuation  |
 | `Ctrl+Space`          | Word completion                           |
 | `Ctrl+Shift+Space`    | Paragraph completion                      |
-| `Ctrl+Alt+Space`      | Full prompt completion                    |
+| `Ctrl+Alt+Space`      | Full prompt completion (paid models first) |
 | `Tab` / `Shift+Tab`   | Next / previous suggestion                |
 | `Enter`               | Accept the selected suggestion            |
 | `Ctrl+.`              | Regenerate suggestions                    |
@@ -78,7 +78,7 @@ correction are built into the plugin and are always active in the composer.
         "effortLevels": [
           { "name": "low", "model": "quick", "count": 1 },
           { "name": "medium", "model": "quick", "count": 3 },
-          { "name": "high", "model": "smart", "variant": "high", "count": 5 }
+          { "name": "high", "model": "smart", "variant": "high", "count": 5, "paid": true }
         ]
       }
     }
@@ -115,8 +115,11 @@ correction are built into the plugin and are always active in the composer.
 - `effort` - initial effort level, by name or index (default `medium`).
 - `effortLevels` - the levels cycled by `Alt+.` / `Alt+,`. Each level has a
   `name`, an optional `model` (`quick`, `smart`, or `provider/model`), an
-  optional model `variant`, and an optional suggestion `count`. The defaults are
-  low (1 suggestion), medium (3) and high (5, on the smart model).
+  optional model `variant`, an optional suggestion `count`, and an optional
+  `paid` flag that tries external models before local ones. The defaults are
+  low (1 suggestion), medium (3) and high (5, on the smart model, paid). The
+  active level and whether it is paid or local-first show in the pill above
+  the composer, which opens this settings page.
 
 Use a cheap model for `quickModel` and a strong one for `smartModel`. Some
 deployments reject free models for direct generation (for example with
@@ -138,10 +141,13 @@ pick another provider.
 - Skips prompts that carry file, agent or skill attachments, because rewriting
   the text would invalidate the mention offsets.
 - The desktop app has no inline ghost-text API for plugins, so completions are
-  shown in the bar above the composer rather than inline.
-- Completion requests are tried in this order: a recently successful model
-  (kept for `preferredTTL`), `localModels`, the effort model, the smart model,
-  the quick model, `fallbackModels`, and finally the composer model. A model that
+  shown in the bar above the composer rather than inline; the selected one is
+  previewed with the text that would be added in grey.
+- Word and paragraph completions are tried in this order: a recently successful
+  model (kept for `preferredTTL`), `localModels`, the effort model, the smart
+  model, the quick model, `fallbackModels`, and finally the composer model.
+  Prompt completion is the paid mode for complex prompts, so it tries the
+  external models first and keeps local models as the last resort. A model that
   fails (limit reached, rate limited, engine down, network error) hands its turn
   to the next one, and the bar shows which model answered.
 - A failed completion notifies once, then enters exponential backoff (2s, 4s,

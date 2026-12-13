@@ -1,5 +1,6 @@
 import {
   Command,
+  ComposerPill,
   Plugin,
   SettingsPage,
   Slot,
@@ -55,12 +56,14 @@ type EffortLevel = {
   model?: string;
   variant?: string;
   count?: number;
+  /** Spend on external models before trying local ones. */
+  paid?: boolean;
 };
 
 const DEFAULT_EFFORT: EffortLevel[] = [
   { name: "low", model: "quick", count: 1 },
   { name: "medium", model: "quick", count: 3 },
-  { name: "high", model: "smart", count: 5 },
+  { name: "high", model: "smart", count: 5, paid: true },
 ];
 
 function parseEffortLevels(value: unknown): EffortLevel[] {
@@ -90,6 +93,7 @@ function parseEffortLevels(value: unknown): EffortLevel[] {
       name,
       model,
       variant,
+      paid: record.paid === true,
       count:
         Number.isFinite(count) && count > 0
           ? Math.min(6, Math.trunc(count))
@@ -225,6 +229,10 @@ const CSS = `
   word-break: break-word;
   background: color-mix(in srgb, CanvasText 4%, transparent);
   opacity: 0.85;
+}
+.writeassist-ghost {
+  font-style: italic;
+  opacity: 0.55;
 }
 .writeassist-notice {
   width: fit-content;
@@ -414,24 +422,29 @@ export default Plugin.define({
     }
 
     /**
-     * The completion fallback order: a recently successful model, then local
-     * models (they are free and private), then the effort model, then the
-     * stronger external model before the cheaper one, then configured
-     * fallbacks and finally the composer model.
+     * The completion fallback order. Word and paragraph completions are cheap
+     * and frequent, so a recently successful model and local models (free and
+     * private) come first unless the effort level is marked paid. Prompt
+     * completion is always the paid mode for complex prompts: the stronger
+     * external models go first, and local models become the last resort.
      */
     function modelChain(mode: CompletionMode): CompletionModel[] {
       const levelModel = effortModel(mode);
       const quick = parseModel(quickModel);
       const smart = parseModel(smartModel);
-      return uniqueModels([
-        freshPreferred(mode),
-        ...localModels.map((value) => parseModel(value)),
+      const local = localModels.map((value) => parseModel(value));
+      const external = [
         levelModel,
         smart,
         quick,
         ...fallbackModels.map((value) => parseModel(value)),
-        composerModel(),
-      ]);
+      ];
+      const paidFirst = mode === "prompt" || effort().paid === true;
+      return uniqueModels(
+        paidFirst
+          ? [...external, freshPreferred(mode), ...local, composerModel()]
+          : [freshPreferred(mode), ...local, ...external, composerModel()],
+      );
     }
 
     function backoffDelay(attempt: number): number {
@@ -833,7 +846,8 @@ export default Plugin.define({
 
     command(() => ({
       id: "complete-prompt",
-      title: "Complete prompt",
+      title: "Complete prompt (paid models first)",
+      keywords: "complex help full paid",
       section: "prompt",
       bind: "ctrl+alt+space",
       editable: true,
@@ -1020,6 +1034,21 @@ export default Plugin.define({
         if (panel().mode !== "word") return suggestion;
         return completionDelta(panel().base, suggestion) || suggestion;
       };
+      // The whole suggestion, with the part that would be added in grey.
+      const preview = () => {
+        const suggestion = current() ?? "";
+        const base = panel().base;
+        if (panel().mode === "word" || !base || !suggestion.startsWith(base))
+          return suggestion;
+        return (
+          <>
+            {base}
+            <span class="writeassist-ghost">
+              {suggestion.slice(base.length)}
+            </span>
+          </>
+        );
+      };
 
       const [tick, setTick] = createSignal(0);
       createEffect(
@@ -1176,7 +1205,7 @@ export default Plugin.define({
               </For>
             </div>
             <Show when={current()}>
-              <div class="writeassist-preview">{current()}</div>
+              <div class="writeassist-preview">{preview()}</div>
             </Show>
           </div>
         </Show>
@@ -1392,7 +1421,13 @@ export default Plugin.define({
               description="Alt+. and Alt+, cycle these levels; each level can pick a model, variant and suggestion count."
             >
               <div class="writeassist-settings-list">
-                <div>{effortLevels.map((level) => level.name).join(" → ")}</div>
+                <div>
+                  {effortLevels
+                    .map((level) =>
+                      level.paid ? `${level.name} (paid)` : level.name,
+                    )
+                    .join(" → ")}
+                </div>
               </div>
             </ui.SettingsRow>
           </ui.SettingsSection>
@@ -1424,6 +1459,23 @@ export default Plugin.define({
 
     ctx.add(Style, CSS);
     ctx.add(Slot, { at: "window.bottom", render: () => <Driver /> });
+
+    // Keep the active effort and paid/local ordering visible above the composer.
+    ctx.add(ComposerPill, {
+      id: "mode",
+      show: () => {
+        const level = effort();
+        const icon: "bolt" | "cube" = level.paid ? "bolt" : "cube";
+        return {
+          icon,
+          label: level.paid ? `${level.name} · paid` : `${level.name} · local`,
+          title: level.paid
+            ? `WriteAssist ${level.name}: paid models first. Prompt completion always uses paid models first.`
+            : `WriteAssist ${level.name}: local models first. Prompt completion always uses paid models first.`,
+          run: () => ctx.layout.settings(ctx.id),
+        };
+      },
+    });
 
     return () => {
       if (typeof document !== "undefined")
