@@ -919,6 +919,14 @@ export default Plugin.define({
       },
     }));
 
+    // Reachable without the settings sidebar, which is hidden in narrow windows.
+    command(() => ({
+      id: "settings",
+      title: "WriteAssist settings",
+      keywords: "models ollama effort configure",
+      run: () => ctx.layout.settings(ctx.id),
+    }));
+
     function Driver() {
       createEffect(
         on(
