@@ -35,6 +35,7 @@ type Behavior = {
     target?: EventTarget,
   ) => KeyboardEvent;
   setFocused: (focused: boolean) => void;
+  setActiveElement: (element: Element | undefined) => void;
   complete: Mock;
   correct: Mock;
   ollama: Mock;
@@ -205,6 +206,15 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
     return event;
   };
 
+  // happy-dom does not move focus on element.focus(), so tests that model the
+  // prompt editor owning focus install it as document.activeElement by hand.
+  const setActiveElement = (element: Element | undefined) => {
+    Object.defineProperty(document, "activeElement", {
+      configurable: true,
+      get: () => element ?? null,
+    });
+  };
+
   const pill = (): Pill =>
     (
       entryFor(ComposerPill).props as {
@@ -231,6 +241,7 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
     text,
     press,
     setFocused,
+    setActiveElement,
     complete,
     correct,
     ollama,
@@ -289,6 +300,7 @@ describe("BetterPrompt features", () => {
   afterEach(() => {
     behavior?.dispose();
     behavior = undefined;
+    delete (document as unknown as Record<string, unknown>).activeElement;
     vi.useRealTimers();
     document.body.innerHTML = "";
   });
@@ -311,6 +323,21 @@ describe("BetterPrompt features", () => {
       behavior.press(".");
 
       expect(behavior.setText).toHaveBeenCalledWith("receive.");
+    });
+
+    it("does not correct from a text field that does not hold the composer text", () => {
+      behavior = createBehavior();
+      behavior.setFocused(false);
+      behavior.setText("We fixed the login bug");
+      const input = document.createElement("input");
+      input.value = "unrelated search";
+      document.body.appendChild(input);
+      behavior.setActiveElement(input);
+      behavior.setText.mockClear();
+
+      behavior.press(" ");
+
+      expect(behavior.setText).not.toHaveBeenCalled();
     });
 
     it("does not correct when the caret is not at the end", () => {
@@ -951,6 +978,17 @@ describe("BetterPrompt features", () => {
     };
     const mode = () => behavior!.complete.mock.calls[0]?.[0]?.mode;
 
+    // The desktop composer's focus API is unreliable, and happy-dom does not
+    // move focus on focus(), so tests install the prompt editor by hand.
+    const promptEditor = (value: string) => {
+      const editor = document.createElement("div");
+      editor.contentEditable = "true";
+      editor.textContent = value;
+      document.body.appendChild(editor);
+      behavior!.setActiveElement(editor);
+      return editor;
+    };
+
     it("completes a word on ctrl+space", async () => {
       behavior = createBehavior();
       behavior.setText("We fixed the login bug");
@@ -993,6 +1031,53 @@ describe("BetterPrompt features", () => {
         code: "Space",
       });
       await flush();
+
+      expect(mode()).toBe("prompt");
+      expect(event.defaultPrevented).toBe(true);
+    });
+
+    it("serves the chord while the prompt editor has focus even if the composer API says otherwise", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+      // The composer API reports no focus while the user is typing.
+      behavior.setFocused(false);
+      promptEditor("We fixed the login bug");
+
+      const event = await chord({ ctrlKey: true, shiftKey: true });
+
+      expect(mode()).toBe("paragraph");
+      expect(event.defaultPrevented).toBe(true);
+    });
+
+    it("serves the chord when the prompt editor renders decorations the composer text omits", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+      behavior.setFocused(false);
+      // An attachment chip is part of the editor's text but not of
+      // composer.text(), which leaves attachments out.
+      promptEditor("We fixed the login bug\nscreenshot.png");
+
+      const event = await chord({ ctrlKey: true });
+
+      expect(mode()).toBe("word");
+      expect(event.defaultPrevented).toBe(true);
+    });
+
+    it("serves the chord when the prompt editor sits inside a shadow root", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+      behavior.setFocused(false);
+      // document.activeElement is the shadow host, not the editor itself.
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const shadow = host.attachShadow({ mode: "open" });
+      const editor = document.createElement("textarea");
+      editor.value = "We fixed the login bug";
+      shadow.appendChild(editor);
+      editor.focus();
+      behavior.setActiveElement(host);
+
+      const event = await chord({ ctrlKey: true, altKey: true });
 
       expect(mode()).toBe("prompt");
       expect(event.defaultPrevented).toBe(true);
@@ -1249,6 +1334,21 @@ describe("BetterPrompt features", () => {
       behavior.press(".", { altKey: true, repeat: true });
 
       expect(behavior.pill().label).toBe("low");
+    });
+
+    it("raises the effort from the prompt editor when the focus API is unreliable", () => {
+      behavior = createBehavior();
+      behavior.setFocused(false);
+      const editor = document.createElement("div");
+      editor.contentEditable = "true";
+      editor.textContent = "We fixed the login bug\nscreenshot.png";
+      document.body.appendChild(editor);
+      behavior.setActiveElement(editor);
+      expect(behavior.pill().label).toBe("low");
+
+      behavior.press(".", { altKey: true });
+
+      expect(behavior.pill().label).toBe("medium");
     });
 
     it("does not double-apply a keydown and its command within 250ms", async () => {

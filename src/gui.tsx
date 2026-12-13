@@ -1053,16 +1053,24 @@ export default Plugin.define({
     /** The end of a word: letters and combining marks in any script, plus inner apostrophes. */
     const WORD_END = /[\p{L}\p{M}'’-]+$/u;
 
-    function activeEditor(): HTMLElement | undefined {
+    /** The focused element, piercing shadow roots as the host's own focus code does. */
+    function focusedElement(): HTMLElement | undefined {
       if (typeof document === "undefined") return undefined;
-      const active = document.activeElement;
+      let active: Element | null = document.activeElement;
+      while (active instanceof HTMLElement && active.shadowRoot?.activeElement)
+        active = active.shadowRoot.activeElement;
+      return active instanceof HTMLElement ? active : undefined;
+    }
+
+    function activeEditor(): HTMLElement | undefined {
+      const active = focusedElement();
+      if (!active) return undefined;
       if (
         active instanceof HTMLTextAreaElement ||
         active instanceof HTMLInputElement
       )
         return active;
-      if (active instanceof HTMLElement && active.isContentEditable)
-        return active;
+      if (active.isContentEditable) return active;
       return undefined;
     }
 
@@ -1087,6 +1095,20 @@ export default Plugin.define({
       if (!active) return false;
       const value = editorValue(active);
       return value !== undefined && value.trimEnd() === target.text().trimEnd();
+    }
+
+    /**
+     * Whether the prompt context owns a key event. The host hands modified
+     * keys to a focused text field instead of running its keymap, so while an
+     * editor has focus the plugin has to serve its own chords or they do
+     * nothing. `composerIsActive` alone is not enough: the composer API
+     * misreports focus, and the editor's DOM text carries decorations
+     * (mentions, attachments) that the composer text leaves out.
+     */
+    function promptOwnsKey(
+      target: NonNullable<ReturnType<typeof composer>>,
+    ): boolean {
+      return composerIsActive(target) || activeEditor() !== undefined;
     }
 
     function correctionTarget():
@@ -1217,7 +1239,7 @@ export default Plugin.define({
         (key === "." || key === "," || key === ">" || key === "<")
       ) {
         const target = composer();
-        if (!target || !composerIsActive(target)) return;
+        if (!target || !promptOwnsKey(target)) return;
         event.preventDefault();
         event.stopPropagation();
         if (event.repeat) return;
@@ -1234,7 +1256,7 @@ export default Plugin.define({
           const mode = modeOf(event);
           chordMode = { mode, at: Date.now() };
           const target = composer();
-          if (!target || !composerIsActive(target)) return;
+          if (!target || !promptOwnsKey(target)) return;
           event.preventDefault();
           event.stopPropagation();
           if (event.repeat) return;
