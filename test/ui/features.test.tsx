@@ -564,6 +564,162 @@ describe("BetterPrompt features", () => {
         "Check `quickModel` / `smartModel`",
       );
     });
+    it("keeps a hotkey request from being replaced by a pending automatic word hint", async () => {
+      behavior = createBehavior();
+      // The paragraph request finds nothing, so the panel closes...
+      behavior.complete.mockResolvedValueOnce({
+        suggestions: [],
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      behavior.setText("We fixed the login bug");
+      await advance(500); // the automatic word hint is now pending
+      behavior.run("complete-paragraph");
+      await flush();
+      await advance(500); // ...and the old hint timer must not fire
+
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+      expect(
+        behavior.container.querySelector(".betterprompt-panel"),
+      ).toBeNull();
+    });
+  });
+
+  describe("request lifecycle", () => {
+    it("aborts the previous request when a new completion starts", async () => {
+      behavior = createBehavior();
+      let resolveWord!: (value: unknown) => void;
+      let wordSignal: AbortSignal | undefined;
+      behavior.complete.mockImplementationOnce(
+        (_input: unknown, options?: { signal?: AbortSignal }) =>
+          new Promise((resolve) => {
+            wordSignal = options?.signal;
+            resolveWord = resolve;
+          }),
+      );
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+      expect(wordSignal?.aborted).toBe(false);
+
+      behavior.complete.mockResolvedValueOnce({
+        suggestions: ["paragraph result"],
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      behavior.run("complete-paragraph");
+      await flush();
+
+      expect(wordSignal?.aborted).toBe(true);
+      resolveWord({
+        suggestions: ["stale word result"],
+        model: { providerID: "old", modelID: "old" },
+      });
+      await flush();
+
+      expect(textOf(behavior.container, ".betterprompt-text")).toContain(
+        "paragraph result",
+      );
+      expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
+        "Paragraph · low",
+      );
+    });
+
+    it("ignores a stale result when the transport cannot be aborted", async () => {
+      behavior = createBehavior();
+      let resolveWord!: (value: unknown) => void;
+      behavior.complete.mockImplementationOnce(
+        () => new Promise((resolve) => (resolveWord = resolve)),
+      );
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+      behavior.complete.mockResolvedValueOnce({
+        suggestions: ["paragraph result"],
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      behavior.run("complete-paragraph");
+      await flush();
+
+      resolveWord({
+        suggestions: ["stale word result"],
+        model: { providerID: "old", modelID: "old" },
+      });
+      await flush();
+
+      expect(textOf(behavior.container, ".betterprompt-text")).toContain(
+        "paragraph result",
+      );
+      expect(behavior.container.textContent).not.toContain("stale word");
+      expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
+        "Paragraph · low",
+      );
+    });
+
+    it("asks before a paid prompt completion and cancels on escape", async () => {
+      behavior = createBehavior();
+      behavior.run("increase-effort");
+      behavior.run("increase-effort");
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-prompt");
+      await flush();
+
+      expect(behavior.complete).not.toHaveBeenCalled();
+      expect(textOf(behavior.container, ".betterprompt-confirm")).toContain(
+        "Complete the entire prompt?",
+      );
+      expect(textOf(behavior.container, ".betterprompt-confirm")).toContain(
+        "Enter to confirm",
+      );
+      expect(textOf(behavior.container, ".betterprompt-confirm")).toContain(
+        "Esc to cancel",
+      );
+      expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
+        "Prompt · high",
+      );
+
+      behavior.run("dismiss-suggestion");
+
+      expect(behavior.complete).not.toHaveBeenCalled();
+      expect(
+        behavior.container.querySelector(".betterprompt-panel"),
+      ).toBeNull();
+    });
+
+    it("sends a paid prompt completion after enter confirms", async () => {
+      behavior = createBehavior();
+      behavior.run("increase-effort");
+      behavior.run("increase-effort");
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-prompt");
+      await flush();
+      expect(behavior.complete).not.toHaveBeenCalled();
+
+      behavior.run("accept-suggestion");
+      await flush();
+
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+      expect(behavior.complete.mock.calls[0][0]).toMatchObject({
+        mode: "prompt",
+      });
+      expect(
+        behavior.container.querySelector(".betterprompt-confirm"),
+      ).toBeNull();
+    });
+
+    it("does not ask before word or paragraph completions in paid mode", async () => {
+      behavior = createBehavior();
+      behavior.run("increase-effort");
+      behavior.run("increase-effort");
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-word");
+      await flush();
+
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+      expect(
+        behavior.container.querySelector(".betterprompt-confirm"),
+      ).toBeNull();
+    });
   });
 
   describe("suggestion navigation", () => {
@@ -815,6 +971,7 @@ describe("BetterPrompt features", () => {
         "decrease-effort": "alt+,",
         settings: undefined,
         "toggle-terse": "alt+t",
+        "toggle-continuous": "alt+c",
       };
       for (const [id, bind] of Object.entries(binds)) {
         expect(behavior.command(id).bind, id).toBe(bind);
@@ -855,6 +1012,26 @@ describe("BetterPrompt features", () => {
       expect(behavior.complete.mock.calls[0][0]).toMatchObject({
         mode: "prompt",
       });
+    });
+
+    it("labels the badge with the mode of each hotkey request", async () => {
+      for (const [command, badge] of [
+        ["complete-word", "Word · low"],
+        ["complete-paragraph", "Paragraph · low"],
+        ["complete-prompt", "Prompt · low"],
+      ] as const) {
+        behavior = createBehavior();
+        behavior.setText("We fixed the login bug");
+
+        behavior.run(command);
+        await flush();
+
+        expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
+          badge,
+        );
+        behavior.dispose();
+        behavior = undefined;
+      }
     });
 
     it("tab (next-suggestion command) cycles forward", async () => {
@@ -957,6 +1134,119 @@ describe("BetterPrompt features", () => {
       expect(textOf(behavior.container, ".betterprompt-notice")).toContain(
         "Terse mode off",
       );
+    });
+  });
+
+  describe("continuous mode", () => {
+    it("toggles with Alt+C and defaults to medium effort", () => {
+      behavior = createBehavior();
+      expect(behavior.pill().label).toBe("low");
+
+      behavior.run("toggle-continuous");
+      expect(behavior.pill().label).toBe("medium");
+      expect(textOf(behavior.container, ".betterprompt-notice")).toContain(
+        "Continuous mode on",
+      );
+
+      behavior.run("toggle-continuous");
+      expect(textOf(behavior.container, ".betterprompt-notice")).toContain(
+        "Continuous mode off",
+      );
+    });
+
+    it("honours a continuousEffort override", () => {
+      behavior = createBehavior({
+        continuous: true,
+        continuousEffort: "high",
+      });
+
+      expect(behavior.pill().label).toBe("high · paid");
+    });
+
+    it("requests on a debounce with the medium effort while typing", async () => {
+      behavior = createBehavior({
+        continuous: true,
+        quickModel: "subq/quick",
+        effortLevels: [
+          { name: "low", model: "subq/low" },
+          { name: "medium", model: "subq/medium" },
+        ],
+      });
+      behavior.setText("We fixed the login bug");
+
+      await advance(699);
+      expect(behavior.complete).not.toHaveBeenCalled();
+      await advance(1);
+
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+      expect(behavior.complete.mock.calls[0][0]).toMatchObject({
+        mode: "word",
+        count: 1,
+      });
+      expect(keys(behavior.complete.mock.calls[0][0].models)[0]).toBe(
+        "subq/medium",
+      );
+    });
+
+    it("applies only the latest continuous result when typing quickly", async () => {
+      behavior = createBehavior({ continuous: true });
+      const resolvers: Array<(value: unknown) => void> = [];
+      behavior.complete.mockImplementation(
+        () => new Promise((resolve) => resolvers.push(resolve)),
+      );
+      behavior.setText("We fixed");
+      await advance(700);
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+
+      behavior.setText("We fixed the login bug");
+      await advance(700);
+      expect(behavior.complete).toHaveBeenCalledTimes(2);
+
+      resolvers[0]({
+        suggestions: ["stale result"],
+        model: { providerID: "old", modelID: "old" },
+      });
+      await flush();
+      resolvers[1]({
+        suggestions: ["fresh result"],
+        model: { providerID: "new", modelID: "new" },
+      });
+      await flush();
+
+      expect(textOf(behavior.container, ".betterprompt-text")).toContain(
+        "fresh result",
+      );
+      expect(behavior.container.textContent).not.toContain("stale result");
+    });
+
+    it("stops refreshing when continuous mode is turned off", async () => {
+      behavior = createBehavior({ continuous: true, autoWord: false });
+      behavior.complete.mockResolvedValueOnce({
+        suggestions: [],
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      behavior.setText("We fixed");
+      await advance(700);
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+
+      behavior.run("toggle-continuous");
+      behavior.setText("We fixed the login bug");
+      await advance(1_400);
+
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+    });
+
+    it("stays quiet after the panel is dismissed", async () => {
+      behavior = createBehavior({ continuous: true, autoWord: false });
+      behavior.setText("We fixed");
+      await advance(700);
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+
+      behavior.run("dismiss-suggestion");
+      behavior.setText("We fixed the login bug");
+      await advance(1_400);
+
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -1095,6 +1385,7 @@ describe("BetterPrompt features", () => {
         "effort",
         "count",
         "panel-height",
+        "continuous",
         "hotkeys",
         "vale",
         "vale-config",
@@ -1132,6 +1423,24 @@ describe("BetterPrompt features", () => {
         button(settings, "Download qwen2.5:0.5b (Ollama not running)")
           ?.disabled,
       ).toBe(true);
+    });
+
+    it("toggles continuous mode from the settings switch", async () => {
+      behavior = createBehavior();
+      const settings = behavior.renderSettings();
+      await flush();
+
+      const toggle = settings.querySelector<HTMLInputElement>(
+        '[data-id="continuous"] input[type="checkbox"]',
+      );
+      expect(toggle?.checked).toBe(false);
+      if (!toggle) throw new Error("the continuous switch did not render");
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+
+      expect(textOf(behavior.container, ".betterprompt-notice")).toContain(
+        "Continuous mode on",
+      );
     });
 
     it("lists the configured models", async () => {

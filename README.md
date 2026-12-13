@@ -47,6 +47,7 @@ autocorrect-on-send behavior is a server plugin and works everywhere.
 | `Ctrl+.`              | Regenerate suggestions                    |
 | `Alt+.` / `Alt+,`     | Increase / decrease completion effort     |
 | `Alt+T`               | Toggle terse ("caveman") mode             |
+| `Alt+C`               | Toggle continuous mode                   |
 | `Esc`                 | Dismiss                                   |
 
 The completion keys are ordinary OpenCode commands, so you can rebind them in
@@ -70,7 +71,9 @@ correction are built into the plugin and are always active in the composer.
         "autoWordDelay": 900,
         "refreshDelay": 700,
         "count": 2,
-        "panelHeight": "15vh",
+        "panelHeight": "25vh",
+        "continuous": false,
+        "continuousEffort": "medium",
         "quickModel": "provider/cheap-model",
         "smartModel": "provider/strong-model",
         "localModels": ["ollama/qwen2.5:0.5b"],
@@ -111,9 +114,15 @@ correction are built into the plugin and are always active in the composer.
   you edit (default `700`).
 - `count` - how many alternatives to request (default 2). Each effort level can
   set its own `count`.
-- `panelHeight` - fixed height of the completion panel (default `15vh`, i.e.
-  15% of the screen); the preview scrolls inside it. A number means percent of
+- `panelHeight` - fixed height of the completion panel (default `25vh`, i.e.
+  25% of the screen); the preview scrolls inside it. A number means percent of
   the viewport height; a string is any CSS length.
+- `continuous` - keep the suggestion in step with the prompt as you type
+  (default `false`). Text changes trigger a debounced refresh (`refreshDelay`),
+  a new request interrupts the previous one, and full-prompt rewrites stay
+  manual. `Alt+C` toggles it at runtime.
+- `continuousEffort` - the effort level continuous mode starts at (default
+  `medium`), unless you have changed the effort level yourself.
 - `quickModel` - model for word and paragraph completion, as
   `provider/model`. Defaults to the model selected in the composer.
 - `smartModel` - model for full-prompt completion. Defaults to the model
@@ -195,7 +204,20 @@ pick another provider.
   `ollama pull qwen2.5:0.5b` - completions do not need much juice.
 - `Alt+.` / `Alt+,` change the effort level, which selects the model, optional
   variant, and number of suggestions. The current level is shown in the bar, and
-  the bar always lists the active hotkeys.
+  the bar always lists the active hotkeys at its top, above the suggestions.
+- Starting a completion while another one is still running interrupts the old
+  one: the request is aborted when the transport supports it, and a late result
+  is ignored by request id either way, so only the latest answer is shown.
+- Paid prompt completion asks first: at an effort level marked `paid`, a
+  full-prompt completion shows "Complete the entire prompt? Enter to confirm ·
+  Esc to cancel" and only sends the request after `Enter`. Word and paragraph
+  completions, non-paid levels and automatic refreshes never ask.
+- Continuous mode (`continuous`, toggled with `Alt+C`) keeps the suggestion in
+  step with the prompt: text changes schedule a debounced (`refreshDelay`)
+  completion, the newest request interrupts the previous one, and the panel
+  stays quiet after you dismiss it. It starts at the `continuousEffort` level
+  (default `medium`) unless you have changed the effort yourself, and it never
+  rewrites the whole prompt automatically.
 
 ## Prose style checks
 

@@ -257,7 +257,7 @@ describe("BetterPrompt UI", () => {
     expect(behavior.container.querySelector(".betterprompt-reason")).toBeNull();
   });
 
-  it("shows the full hotkey legend in the panel", async () => {
+  it("shows the full hotkey legend at the top of the panel", async () => {
     behavior = createBehavior();
     behavior.setText("We fixed the login bug");
 
@@ -266,6 +266,16 @@ describe("BetterPrompt UI", () => {
 
     const legend = behavior.container.querySelector(".betterprompt-hint");
     expect(legend).not.toBeNull();
+    // The legend sits directly under the header, above the cards and preview,
+    // so a result arriving never pushes it down.
+    const panel = behavior.container.querySelector(".betterprompt-panel");
+    const children = [...(panel?.children ?? [])];
+    expect(children[0]?.classList.contains("betterprompt-head")).toBe(true);
+    expect(children[1]?.classList.contains("betterprompt-hint")).toBe(true);
+    const cardsAt = children.findIndex((child) =>
+      child.classList.contains("betterprompt-cards"),
+    );
+    expect(cardsAt).toBeGreaterThan(children.indexOf(legend as Element));
     expect(
       [...(legend?.querySelectorAll("kbd") ?? [])].map(
         (key) => key.textContent,
@@ -282,6 +292,7 @@ describe("BetterPrompt UI", () => {
       "Alt+.",
       "Alt+,",
       "Alt+T",
+      "Alt+C",
     ]);
     for (const label of [
       "word",
@@ -293,6 +304,7 @@ describe("BetterPrompt UI", () => {
       "retry",
       "effort",
       "terse",
+      "continuous",
     ])
       expect(legend?.textContent).toContain(label);
   });
@@ -312,7 +324,7 @@ describe("BetterPrompt UI", () => {
     expect(panel?.querySelector(".betterprompt-preview")).not.toBeNull();
   });
 
-  it("defaults the fixed panel height to 15vh", async () => {
+  it("defaults the fixed panel height to 25vh", async () => {
     behavior = createBehavior();
     behavior.setText("We fixed the login bug");
 
@@ -323,7 +335,7 @@ describe("BetterPrompt UI", () => {
       behavior.container
         .querySelector(".betterprompt-panel")
         ?.getAttribute("style"),
-    ).toContain("--betterprompt-panel-height: 15vh");
+    ).toContain("--betterprompt-panel-height: 25vh");
   });
 
   it("closes the panel with the close button", async () => {

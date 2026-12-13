@@ -48,6 +48,8 @@ type PanelState = {
   eta?: number;
   /** How long the last finished request took, in ms. */
   duration?: number;
+  /** A paid prompt completion is waiting for Enter (confirm) or Esc (cancel). */
+  confirm?: boolean;
 };
 
 type EffortLevel = {
@@ -80,7 +82,7 @@ function parsePanelHeight(value: unknown): string {
   if (typeof value === "number" && Number.isFinite(value) && value > 0)
     return `${Math.min(100, value)}vh`;
   if (typeof value === "string" && value.trim()) return value.trim();
-  return "15vh";
+  return "25vh";
 }
 
 function parseEffortLevels(value: unknown): EffortLevel[] {
@@ -171,7 +173,7 @@ const CSS = `
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
   backdrop-filter: blur(12px);
   /* Fixed height: the panel never resizes between completions. */
-  height: var(--betterprompt-panel-height, 15vh);
+  height: var(--betterprompt-panel-height, 25vh);
   overflow: hidden;
 }
 .betterprompt-head { display: flex; align-items: center; gap: 6px; min-height: 16px; flex: none; }
@@ -194,6 +196,27 @@ const CSS = `
 }
 .betterprompt-muted { opacity: 0.62; }
 .betterprompt-error { color: #e5484d; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 48ch; }
+.betterprompt-confirm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: color-mix(in srgb, #e5a50d 85%, CanvasText);
+  background: color-mix(in srgb, #e5a50d 12%, transparent);
+  border: 1px solid color-mix(in srgb, #e5a50d 45%, transparent);
+}
+.betterprompt-confirm kbd {
+  font: inherit;
+  font-size: 11px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, CanvasText 30%, transparent);
+  background: color-mix(in srgb, CanvasText 8%, transparent);
+}
 .betterprompt-actions {
   display: inline-flex;
   align-items: center;
@@ -204,32 +227,33 @@ const CSS = `
 .betterprompt-hint {
   display: flex;
   align-items: center;
-  gap: 3px 12px;
+  gap: 8px 20px;
   flex-wrap: wrap;
   white-space: nowrap;
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.6;
   color: color-mix(in srgb, CanvasText 85%, transparent);
   flex: none;
+  padding: 3px 0 5px;
 }
 .betterprompt-key-group {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px 8px;
+  gap: 5px 14px;
 }
 .betterprompt-key-group + .betterprompt-key-group {
-  padding-left: 10px;
+  padding-left: 16px;
   border-left: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
 }
-.betterprompt-key { display: inline-flex; align-items: center; gap: 2px; }
+.betterprompt-key { display: inline-flex; align-items: center; gap: 5px; }
 .betterprompt-hint kbd {
   font: inherit;
-  font-size: 10px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 650;
   line-height: 1.5;
-  padding: 0 4px;
-  border-radius: 3px;
+  padding: 1px 6px;
+  border-radius: 4px;
   color: AccentColor;
   border: 1px solid color-mix(in srgb, AccentColor 55%, transparent);
   background: color-mix(in srgb, AccentColor 15%, transparent);
@@ -423,6 +447,12 @@ export default Plugin.define({
     );
     const effortLevels = parseEffortLevels(option("effortLevels"));
     const rawEffort = option("effort");
+    const continuousOption = option("continuous") === true;
+    const rawContinuousEffort = option("continuousEffort");
+    const continuousEffortName =
+      typeof rawContinuousEffort === "string" && rawContinuousEffort.trim()
+        ? rawContinuousEffort.trim()
+        : "medium";
     const rawValeConfig = option("valeConfig");
     const rawValeStyle = option("valeStyle");
     const initialCount = Number(option("count"));
@@ -444,19 +474,28 @@ export default Plugin.define({
       typeof rawValeStyle === "string" ? rawValeStyle : "default",
     );
     const initialEffort = (() => {
-      if (typeof rawEffort === "string") {
+      if (rawEffort !== undefined) {
+        if (typeof rawEffort === "string") {
+          const byName = effortLevels.findIndex(
+            (level) => level.name === rawEffort,
+          );
+          if (byName >= 0) return byName;
+        }
+        const byIndex = Number(rawEffort);
+        if (
+          Number.isInteger(byIndex) &&
+          byIndex >= 0 &&
+          byIndex < effortLevels.length
+        )
+          return byIndex;
+      }
+      // Continuous mode reasons more by default; the user can still change it.
+      if (continuousOption) {
         const byName = effortLevels.findIndex(
-          (level) => level.name === rawEffort,
+          (level) => level.name === continuousEffortName,
         );
         if (byName >= 0) return byName;
       }
-      const byIndex = Number(rawEffort);
-      if (
-        Number.isInteger(byIndex) &&
-        byIndex >= 0 &&
-        byIndex < effortLevels.length
-      )
-        return byIndex;
       // Start at the lowest effort: responsiveness first, escalate on demand.
       return 0;
     })();
@@ -465,6 +504,7 @@ export default Plugin.define({
     const [panel, setPanel] = createSignal<PanelState>(INITIAL);
     const [effortIndex, setEffortIndex] = createSignal(initialEffort);
     const [terse, setTerse] = createSignal(terseOption);
+    const [continuous, setContinuous] = createSignal(continuousOption);
     const [notice, setNotice] = createSignal<Notice | undefined>();
 
     /** The last model that answered, per mode, so an exhausted model is skipped next time. */
@@ -483,6 +523,12 @@ export default Plugin.define({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
     let suppressText: string | undefined;
+    /** The in-flight completion, aborted when a newer request starts. */
+    let inFlight: AbortController | undefined;
+    /** The user changed the effort level by hand. */
+    let effortTouched = false;
+    /** The user dismissed the panel; continuous mode stays quiet until reopened. */
+    let dismissed = false;
 
     const composer = () => ctx.screen.current()?.composer;
     const effort = () => effortLevels[effortIndex()] ?? effortLevels[0];
@@ -503,13 +549,22 @@ export default Plugin.define({
 
     function closePanel() {
       sequence++;
+      inFlight?.abort();
+      inFlight = undefined;
       setPanel((state) => ({
         ...state,
         open: false,
         loading: false,
         error: undefined,
         suggestions: [],
+        confirm: false,
       }));
+    }
+
+    /** The user closed the panel on purpose: continuous mode stays quiet. */
+    function dismissPanel() {
+      dismissed = true;
+      closePanel();
     }
 
     function composerModel(): CompletionModel | undefined {
@@ -650,7 +705,7 @@ export default Plugin.define({
 
     async function request(
       mode: CompletionMode,
-      options: { auto?: boolean } = {},
+      options: { auto?: boolean; confirmed?: boolean } = {},
     ) {
       const target = composer();
       if (!target) return;
@@ -667,6 +722,46 @@ export default Plugin.define({
         );
         return;
       }
+
+      // A manual request supersedes any pending automatic refresh.
+      if (!auto) {
+        dismissed = false;
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+      }
+
+      // Paid prompt completion rewrites the whole prompt, so ask first.
+      // Automatic refreshes never prompt: they are not new user actions.
+      if (
+        mode === "prompt" &&
+        effort().paid === true &&
+        !auto &&
+        options.confirmed !== true
+      ) {
+        inFlight?.abort();
+        inFlight = undefined;
+        // A result from the interrupted request must not replace the prompt.
+        sequence++;
+        setPanel({
+          open: true,
+          mode,
+          auto,
+          loading: false,
+          suggestions: [],
+          index: 0,
+          base: text,
+          confirm: true,
+        });
+        return;
+      }
+
+      // Interrupt the previous request: only the latest result may apply.
+      inFlight?.abort();
+      const controller = new AbortController();
+      inFlight = controller;
+
       const count = auto ? 1 : countFor();
       const id = ++sequence;
       const startedAt = Date.now();
@@ -698,9 +793,9 @@ export default Plugin.define({
             style: valeStyle(),
           },
         };
-        const result = (await ctx.client
-          .rpc(Complete)
-          .complete(input)) as CompletionOutput;
+        const result = (await ctx.client.rpc(Complete).complete(input, {
+          signal: controller.signal,
+        })) as CompletionOutput;
         if (id !== sequence) return;
         const duration = Date.now() - startedAt;
         recordDuration(mode, duration);
@@ -728,16 +823,23 @@ export default Plugin.define({
           eta: undefined,
         }));
       } catch (error) {
-        if (id !== sequence) return;
+        // An aborted or superseded request is not a failure.
+        if (id !== sequence || controller.signal.aborted) return;
         recordFailure(
           error instanceof Error ? error.message : String(error),
           auto,
         );
+      } finally {
+        if (inFlight === controller) inFlight = undefined;
       }
     }
 
     function accept(index = untrack(panel).index) {
       const state = untrack(panel);
+      if (state.confirm) {
+        void request(state.mode, { auto: state.auto, confirmed: true });
+        return;
+      }
       const suggestion = state.suggestions[index];
       if (!suggestion) return;
       const target = composer();
@@ -772,6 +874,7 @@ export default Plugin.define({
     }
 
     function changeEffort(delta: number) {
+      effortTouched = true;
       const next = Math.max(
         0,
         Math.min(effortLevels.length - 1, effortIndex() + delta),
@@ -792,6 +895,26 @@ export default Plugin.define({
       );
       const state = untrack(panel);
       if (state.open) void request(state.mode, { auto: state.auto });
+    }
+
+    function toggleContinuous() {
+      setContinuous((value) => !value);
+      dismissed = false;
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      if (continuous() && !effortTouched) {
+        const index = effortLevels.findIndex(
+          (level) => level.name === continuousEffortName,
+        );
+        if (index >= 0 && index !== effortIndex()) {
+          setEffortIndex(index);
+          for (const mode of Object.keys(preferred) as CompletionMode[])
+            delete preferred[mode];
+        }
+      }
+      flash(`Continuous mode ${continuous() ? "on" : "off"}`);
     }
 
     /** Only replace text when the caret is at the end, so a space never jumps the cursor. */
@@ -1027,7 +1150,9 @@ export default Plugin.define({
       bind: "enter",
       editable: true,
       hidden: true,
-      enabled: panel().open && panel().suggestions.length > 0,
+      enabled:
+        panel().open &&
+        (panel().suggestions.length > 0 || panel().confirm === true),
       run: () => accept(),
     }));
 
@@ -1039,7 +1164,7 @@ export default Plugin.define({
       editable: true,
       hidden: true,
       enabled: panel().open,
-      run: () => closePanel(),
+      run: () => dismissPanel(),
     }));
 
     command(() => ({
@@ -1097,6 +1222,17 @@ export default Plugin.define({
       },
     }));
 
+    command(() => ({
+      id: "toggle-continuous",
+      title: continuous()
+        ? "Turn off continuous mode"
+        : "Turn on continuous mode",
+      keywords: "continuous live follow typing refresh automatic",
+      bind: "alt+c",
+      editable: true,
+      run: () => toggleContinuous(),
+    }));
+
     function Driver() {
       createEffect(
         on(
@@ -1109,6 +1245,7 @@ export default Plugin.define({
 
             const state = untrack(panel);
             if (!text) {
+              dismissed = false;
               if (state.open) closePanel();
               return;
             }
@@ -1117,8 +1254,9 @@ export default Plugin.define({
             if (!target) return;
 
             // A space or a fence means the current word is done; drop an
-            // automatic word hint instead of refreshing it.
-            if (/[\s`]$/.test(text)) {
+            // automatic word hint instead of refreshing it. Continuous mode
+            // keeps the suggestion evolving through spaces and fences.
+            if (/[\s`]$/.test(text) && !continuous()) {
               if (state.open && state.auto) closePanel();
               return;
             }
@@ -1130,8 +1268,26 @@ export default Plugin.define({
               if (state.error !== undefined) return;
               schedule(() => {
                 const now = untrack(panel);
-                if (now.open && now.base !== text)
-                  void request(now.mode, { auto: now.auto });
+                if (!now.open || now.base === text) return;
+                // Continuous refreshes stay cheap: never rewrite the whole
+                // prompt automatically, and never re-ask for paid work.
+                if (continuous() && now.mode === "prompt") return;
+                void request(now.mode, { auto: now.auto });
+              }, refreshDelay);
+              return;
+            }
+
+            if (continuous()) {
+              // Keep a suggestion in step with the text: debounce, then ask
+              // only when the panel is still closed and not dismissed.
+              if (dismissed) return;
+              schedule(() => {
+                const now = untrack(panel);
+                if (now.open || now.loading || dismissed) return;
+                if (!(composer()?.text() ?? "").trim()) return;
+                // Full-prompt rewrites stay manual: they are paid work.
+                const mode = now.mode === "prompt" ? "word" : now.mode;
+                void request(mode, { auto: true });
               }, refreshDelay);
               return;
             }
@@ -1339,13 +1495,59 @@ export default Plugin.define({
                 <button
                   type="button"
                   class="betterprompt-button"
-                  onClick={() => closePanel()}
+                  onClick={() => dismissPanel()}
                   title="Close (Esc)"
                 >
                   ×
                 </button>
               </span>
             </div>
+            <span class="betterprompt-hint">
+              <span class="betterprompt-key-group">
+                <span class="betterprompt-key">
+                  <kbd>Ctrl+Space</kbd> word
+                </span>
+                <span class="betterprompt-key">
+                  <kbd>Ctrl+Shift+Space</kbd> paragraph
+                </span>
+                <span class="betterprompt-key">
+                  <kbd>Ctrl+Alt+Space</kbd> prompt
+                </span>
+              </span>
+              <span class="betterprompt-key-group">
+                <span class="betterprompt-key">
+                  <kbd>Tab</kbd>
+                  <kbd>Shift+Tab</kbd> next
+                </span>
+                <span class="betterprompt-key">
+                  <kbd>Enter</kbd> accept
+                </span>
+                <span class="betterprompt-key">
+                  <kbd>Esc</kbd> close
+                </span>
+              </span>
+              <span class="betterprompt-key-group">
+                <span class="betterprompt-key">
+                  <kbd>Ctrl+.</kbd> retry
+                </span>
+                <span class="betterprompt-key">
+                  <kbd>Alt+.</kbd>
+                  <kbd>Alt+,</kbd> effort
+                </span>
+                <span class="betterprompt-key">
+                  <kbd>Alt+T</kbd> terse
+                </span>
+                <span class="betterprompt-key">
+                  <kbd>Alt+C</kbd> continuous
+                </span>
+              </span>
+            </span>
+            <Show when={panel().confirm}>
+              <div class="betterprompt-confirm">
+                Complete the entire prompt? <kbd>Enter</kbd> to confirm ·{" "}
+                <kbd>Esc</kbd> to cancel
+              </div>
+            </Show>
             <Show
               when={
                 panel().error !== undefined && panel().suggestions.length === 0
@@ -1390,43 +1592,6 @@ export default Plugin.define({
             <Show when={current()}>
               <div class="betterprompt-preview">{preview()}</div>
             </Show>
-            <span class="betterprompt-hint">
-              <span class="betterprompt-key-group">
-                <span class="betterprompt-key">
-                  <kbd>Ctrl+Space</kbd> word
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>Ctrl+Shift+Space</kbd> paragraph
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>Ctrl+Alt+Space</kbd> prompt
-                </span>
-              </span>
-              <span class="betterprompt-key-group">
-                <span class="betterprompt-key">
-                  <kbd>Tab</kbd>
-                  <kbd>Shift+Tab</kbd> next
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>Enter</kbd> accept
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>Esc</kbd> close
-                </span>
-              </span>
-              <span class="betterprompt-key-group">
-                <span class="betterprompt-key">
-                  <kbd>Ctrl+.</kbd> retry
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>Alt+.</kbd>
-                  <kbd>Alt+,</kbd> effort
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>Alt+T</kbd> terse
-                </span>
-              </span>
-            </span>
           </div>
         </Show>
       );
@@ -1674,14 +1839,46 @@ export default Plugin.define({
             <ui.SettingsRow
               id="panel-height"
               title="Completion panel height"
-              description="Fixed height of the completion panel: 15vh is 15% of the screen, and the preview scrolls inside it. Accepts any CSS length. Set panelHeight in opencode.json to persist."
+              description="Fixed height of the completion panel: 25vh is 25% of the screen, and the preview scrolls inside it. Accepts any CSS length. Set panelHeight in opencode.json to persist."
             >
               <ui.TextInput
                 label="Panel height"
-                placeholder="15vh"
+                placeholder="25vh"
                 value={panelHeight()}
                 onInput={(value) => setPanelHeight(parsePanelHeight(value))}
               />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="continuous"
+              title="Continuous mode"
+              description="Refreshes the suggestion as you type (debounced), at the continuous effort level. Alt+C toggles it. Set continuous and continuousEffort in opencode.json to persist."
+            >
+              <div class="betterprompt-settings-list">
+                <ui.Switch
+                  label="Continuous mode"
+                  checked={continuous()}
+                  onChange={() => toggleContinuous()}
+                />
+                <ui.Select
+                  label="Continuous effort"
+                  options={effortLevels.map((level) => ({
+                    value: level.name,
+                    label: level.name,
+                  }))}
+                  value={
+                    effortLevels[effortIndex()]?.name ?? continuousEffortName
+                  }
+                  onChange={(value) => {
+                    const index = effortLevels.findIndex(
+                      (level) => level.name === value,
+                    );
+                    if (index >= 0) {
+                      effortTouched = true;
+                      setEffortIndex(index);
+                    }
+                  }}
+                />
+              </div>
             </ui.SettingsRow>
           </ui.SettingsSection>
           <ui.SettingsSection title="Hotkeys">
@@ -1715,6 +1912,9 @@ export default Plugin.define({
                 </div>
                 <div>
                   <kbd>Alt+T</kbd> terse mode
+                </div>
+                <div>
+                  <kbd>Alt+C</kbd> continuous mode
                 </div>
               </div>
             </ui.SettingsRow>
@@ -1786,7 +1986,12 @@ export default Plugin.define({
         {
           id: "panel-height",
           title: "Completion panel height",
-          keywords: "height size panel screen 15vh",
+          keywords: "height size panel screen 25vh",
+        },
+        {
+          id: "continuous",
+          title: "Continuous mode",
+          keywords: "continuous live follow typing debounce refresh",
         },
         {
           id: "hotkeys",
