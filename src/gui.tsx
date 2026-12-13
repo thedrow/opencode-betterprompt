@@ -180,8 +180,8 @@ const CSS = `
 .betterprompt-logo {
   display: inline-flex;
   flex: none;
-  width: 1em;
-  height: 1em;
+  width: 1.3em;
+  height: 1.3em;
   opacity: 0.85;
 }
 .betterprompt-logo svg { width: 100%; height: 100%; }
@@ -417,6 +417,11 @@ export default Plugin.define({
     const autoWordEnabled = option("autoWord") !== false;
     const autoWordDelay = Math.max(250, Number(option("autoWordDelay")) || 900);
     const refreshDelay = Math.max(200, Number(option("refreshDelay")) || 700);
+    // Extra breathing room between continuous-mode requests so a fast typist
+    // does not flood the model.
+    const [continuousDelay, setContinuousDelay] = createSignal(
+      Math.max(200, Number(option("continuousDelay")) || 1200),
+    );
     const rawAllow = option("allow");
     const allow: string[] = Array.isArray(rawAllow)
       ? (rawAllow as readonly unknown[]).filter(
@@ -1101,7 +1106,29 @@ export default Plugin.define({
         changeEffort(key === "." ? 1 : -1);
         return;
       }
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) {
+        // Handle the mode shortcuts here as well: the host binding matcher
+        // can ignore extra modifiers, which made Ctrl+Shift+Space and
+        // Ctrl+Alt+Space fall through to the word command.
+        if (
+          event.ctrlKey &&
+          !event.metaKey &&
+          (key === " " || key === "Spacebar")
+        ) {
+          const target = composer();
+          if (!target || !composerIsActive(target)) return;
+          const mode = event.altKey
+            ? "prompt"
+            : event.shiftKey
+              ? "paragraph"
+              : "word";
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.repeat) return;
+          void request(mode);
+        }
+        return;
+      }
       if (key !== " " && !PUNCTUATION.has(key)) return;
       if (coarsePointer && !autocorrectTouch) return;
       applyCorrection(key, event);
@@ -1296,7 +1323,7 @@ export default Plugin.define({
                 // prompt automatically, and never re-ask for paid work.
                 if (continuous() && now.mode === "prompt") return;
                 void request(now.mode, { auto: now.auto });
-              }, refreshDelay);
+              }, continuousDelay());
               return;
             }
 
@@ -1311,7 +1338,7 @@ export default Plugin.define({
                 // Full-prompt rewrites stay manual: they are paid work.
                 const mode = now.mode === "prompt" ? "word" : now.mode;
                 void request(mode, { auto: true });
-              }, refreshDelay);
+              }, continuousDelay());
               return;
             }
 
@@ -1925,6 +1952,25 @@ export default Plugin.define({
                 />
               </div>
             </ui.SettingsRow>
+            <ui.SettingsRow
+              id="continuous-delay"
+              title="Continuous mode delay"
+              description="How long to wait after typing before refreshing in continuous mode, so the model is not overwhelmed. Set continuousDelay in opencode.json to persist."
+            >
+              <ui.TextInput
+                label="Delay (ms)"
+                placeholder="1200"
+                value={String(continuousDelay())}
+                onInput={(value) => {
+                  const ms = Number(value);
+                  setContinuousDelay(
+                    Number.isFinite(ms) && ms >= 200
+                      ? Math.min(ms, 10_000)
+                      : 1200,
+                  );
+                }}
+              />
+            </ui.SettingsRow>
           </ui.SettingsSection>
           <ui.SettingsSection title="Hotkeys">
             <ui.SettingsRow
@@ -2037,6 +2083,11 @@ export default Plugin.define({
           id: "continuous",
           title: "Continuous mode",
           keywords: "continuous live follow typing debounce refresh",
+        },
+        {
+          id: "continuous-delay",
+          title: "Continuous mode delay",
+          keywords: "continuous live delay debounce latency throttle",
         },
         {
           id: "hotkeys",

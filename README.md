@@ -118,9 +118,12 @@ correction are built into the plugin and are always active in the composer.
   25% of the screen); the preview scrolls inside it. A number means percent of
   the viewport height; a string is any CSS length.
 - `continuous` - keep the suggestion in step with the prompt as you type
-  (default `false`). Text changes trigger a debounced refresh (`refreshDelay`),
-  a new request interrupts the previous one, and full-prompt rewrites stay
-  manual. `Alt+C` toggles it at runtime.
+  (default `false`). Text changes trigger a debounced refresh
+  (`continuousDelay`), a new request interrupts the previous one, and
+  full-prompt rewrites stay manual. `Alt+C` toggles it at runtime.
+- `continuousDelay` - milliseconds to wait after typing in continuous mode
+  before refreshing (default `1200`, minimum `200`), so a fast typist does not
+  flood the model.
 - `continuousEffort` - the effort level continuous mode starts at (default
   `medium`), unless you have changed the effort level yourself.
 - `quickModel` - model for word and paragraph completion, as

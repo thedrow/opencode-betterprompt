@@ -150,6 +150,16 @@ describe("BetterPrompt UI", () => {
     );
   });
 
+  it("renders the logo in the panel header", async () => {
+    behavior = createBehavior();
+    behavior.setText("We fixed the login bug");
+    await advance(900);
+
+    const logo = behavior.container.querySelector(".betterprompt-logo svg");
+    expect(logo).not.toBeNull();
+    expect(logo?.querySelector("title")?.textContent).toBe("BetterPrompt");
+  });
+
   it("accepts a suggestion into the composer from the card", async () => {
     behavior = createBehavior();
     behavior.setText("We fixed the login bug");
@@ -255,10 +265,10 @@ describe("BetterPrompt UI", () => {
       model: { providerID: "subq", modelID: "savant" },
     });
     behavior.setText("We fixed the login bug");
-    await advance(900);
+    await advance(1_200);
 
     behavior.setText("We fixed the login bug by");
-    await advance(700);
+    await advance(1_200);
 
     const calls = behavior.complete.mock.calls as unknown[][];
     const last = calls[calls.length - 1]?.[0] as Record<string, unknown>;

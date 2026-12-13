@@ -530,7 +530,7 @@ describe("BetterPrompt features", () => {
       expect(behavior.complete).toHaveBeenCalledTimes(1);
 
       behavior.setText("We fixed the login bug by retrying");
-      await advance(699);
+      await advance(1_199);
       expect(behavior.complete).toHaveBeenCalledTimes(1);
       await advance(1);
 
@@ -1017,6 +1017,30 @@ describe("BetterPrompt features", () => {
       });
     });
 
+    it("routes a real ctrl+shift+space keydown to paragraph mode", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      behavior.press(" ", { ctrlKey: true, shiftKey: true });
+      await flush();
+
+      expect(behavior.complete.mock.calls[0][0]).toMatchObject({
+        mode: "paragraph",
+      });
+    });
+
+    it("routes a real ctrl+alt+space keydown to prompt mode", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+
+      behavior.press(" ", { ctrlKey: true, altKey: true });
+      await flush();
+
+      expect(behavior.complete.mock.calls[0][0]).toMatchObject({
+        mode: "prompt",
+      });
+    });
+
     it("labels the badge with the mode of each hotkey request", async () => {
       for (const [command, badge] of [
         ["complete-word", "Word · low"],
@@ -1177,7 +1201,7 @@ describe("BetterPrompt features", () => {
       });
       behavior.setText("We fixed the login bug");
 
-      await advance(699);
+      await advance(1_199);
       expect(behavior.complete).not.toHaveBeenCalled();
       await advance(1);
 
@@ -1198,11 +1222,11 @@ describe("BetterPrompt features", () => {
         () => new Promise((resolve) => resolvers.push(resolve)),
       );
       behavior.setText("We fixed");
-      await advance(700);
+      await advance(1_200);
       expect(behavior.complete).toHaveBeenCalledTimes(1);
 
       behavior.setText("We fixed the login bug");
-      await advance(700);
+      await advance(1_200);
       expect(behavior.complete).toHaveBeenCalledTimes(2);
 
       resolvers[0]({
@@ -1229,12 +1253,12 @@ describe("BetterPrompt features", () => {
         model: { providerID: "subq", modelID: "savant" },
       });
       behavior.setText("We fixed");
-      await advance(700);
+      await advance(1_200);
       expect(behavior.complete).toHaveBeenCalledTimes(1);
 
       behavior.run("toggle-continuous");
       behavior.setText("We fixed the login bug");
-      await advance(1_400);
+      await advance(2_400);
 
       expect(behavior.complete).toHaveBeenCalledTimes(1);
     });
@@ -1242,12 +1266,12 @@ describe("BetterPrompt features", () => {
     it("stays quiet after the panel is dismissed", async () => {
       behavior = createBehavior({ continuous: true, autoWord: false });
       behavior.setText("We fixed");
-      await advance(700);
+      await advance(1_200);
       expect(behavior.complete).toHaveBeenCalledTimes(1);
 
       behavior.run("dismiss-suggestion");
       behavior.setText("We fixed the login bug");
-      await advance(1_400);
+      await advance(2_400);
 
       expect(behavior.complete).toHaveBeenCalledTimes(1);
     });
@@ -1389,6 +1413,7 @@ describe("BetterPrompt features", () => {
         "count",
         "panel-height",
         "continuous",
+        "continuous-delay",
         "hotkeys",
         "vale",
         "vale-config",
