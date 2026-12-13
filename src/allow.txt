@@ -1,0 +1,4 @@
+# Words the autocorrect plugin should never change (one per line, # comments).
+# Add project names, people or jargon here.
+omer
+devenv

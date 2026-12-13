@@ -1,0 +1,33 @@
+{
+  "name": "opencode-autocorrect",
+  "version": "0.1.0",
+  "description": "Autocorrects misspelled words and typos in OpenCode prompts.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "autocorrect",
+    "typo",
+    "spellcheck",
+    "aspell"
+  ],
+  "license": "MIT",
+  "author": "Omer Katz",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thedrow/opencode-autocorrect.git"
+  },
+  "bugs": {
+    "url": "https://github.com/thedrow/opencode-autocorrect/issues"
+  },
+  "homepage": "https://github.com/thedrow/opencode-autocorrect#readme",
+  "dependencies": {
+    "@opencode/plugin": "latest"
+  }
+}
