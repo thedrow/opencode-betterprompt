@@ -9,6 +9,8 @@
  * the server part wires one up from `aspell`.
  */
 
+import { TECHNICAL_WORDS } from "./technical-words.ts";
+
 const TYPOS: Record<string, string> = {
   teh: "the",
   hte: "the",
@@ -93,8 +95,9 @@ const TYPOS: Record<string, string> = {
 };
 
 /** Extra words aspell should not flag. Lowercase. */
-const ALLOW = new Set(
-  `opencode subq savant omer npm npx bun deno nodejs typescript javascript tsx jsx json jsonc yaml toml
+const ALLOW = new Set([
+  ...TECHNICAL_WORDS,
+  ...`opencode subq savant omer npm npx bun deno nodejs typescript javascript tsx jsx json jsonc yaml toml
   markdown repo repos config configs async await subagent subagents serde tokio rustc cargo clippy nix nixos
   flake flakes systemd api apis url urls uri http https ssh tls cli tui gui sdk mcp llm llms tokenizer
   embeddings prompt prompts webhook webhooks backend frontend kebab camelcase snakecase runtime filesystem
@@ -110,7 +113,7 @@ const ALLOW = new Set(
   anthropic openai gemini claude gpt llama mistral subquadratic`
     .split(/\s+/)
     .filter(Boolean),
-);
+]);
 
 const WORD = /[A-Za-z][A-Za-z'’-]*/g;
 

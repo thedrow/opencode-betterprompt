@@ -16,6 +16,7 @@ const PLUGIN_FILES = [
   "complete.ts",
   "models.ts",
   "rpc-def.ts",
+  "technical-words.ts",
 ];
 
 function hasBinary(name: string): boolean {

@@ -94,6 +94,19 @@ test("rejects suggestions that only truncate the word", () => {
   );
 });
 
+test("leaves technical vocabulary from the compiled dictionary alone", () => {
+  const guessing: SpellSuggestions = (line) => {
+    const result = new Map<number, string[]>();
+    const index = line.toLowerCase().indexOf("kubectl");
+    if (index >= 0) result.set(index, ["cubectl"]);
+    return result;
+  };
+  assert.equal(
+    autocorrectText("run kubectl now", { suggest: guessing }),
+    "run kubectl now",
+  );
+});
+
 test("skips very long text", () => {
   const input = "speling ".repeat(3000);
   assert.equal(autocorrectText(input, { suggest }), input);
