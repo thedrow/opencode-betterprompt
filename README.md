@@ -2,7 +2,8 @@
 
 Typing assistance for [OpenCode](https://opencode.ai) prompts:
 
-- **Autocorrect on space** - fixes typos and misspellings as you type.
+- **Autocorrect on space or punctuation** - fixes typos and misspellings as you
+  type.
 - **Word completion** - completes the word you are typing, automatically while
   you pause or on a hotkey.
 - **Paragraph completion** - offers several continuations of the current text.
@@ -37,6 +38,7 @@ autocorrect-on-send behavior is a server plugin and works everywhere.
 | Key                   | Action                                    |
 | --------------------- | ----------------------------------------- |
 | `Space`               | Autocorrect the last word                 |
+| `,` `.` `;` `:` `!` `?` | Autocorrect the word before punctuation  |
 | `Ctrl+Space`          | Word completion                           |
 | `Ctrl+Shift+Space`    | Paragraph completion                      |
 | `Ctrl+Alt+Space`      | Full prompt completion                    |
@@ -46,8 +48,9 @@ autocorrect-on-send behavior is a server plugin and works everywhere.
 | `Alt+.` / `Alt+,`     | Increase / decrease completion effort     |
 | `Esc`                 | Dismiss                                   |
 
-The keys are ordinary OpenCode commands, so you can rebind them in
-**Settings > Shortcuts** under the `prompt` section.
+The completion keys are ordinary OpenCode commands, so you can rebind them in
+**Settings > Shortcuts** under the `prompt` section. Space and punctuation
+correction are built into the plugin and are always active in the composer.
 
 ## Configure
 
@@ -66,7 +69,9 @@ The keys are ordinary OpenCode commands, so you can rebind them in
         "count": 3,
         "quickModel": "provider/cheap-model",
         "smartModel": "provider/strong-model",
+        "localModels": ["ollama/qwen2.5:0.5b"],
         "fallbackModels": ["provider/backup-model"],
+        "preferredTTL": 300000,
         "effort": "medium",
         "effortLevels": [
           { "name": "low", "model": "quick", "count": 1 },
@@ -94,6 +99,12 @@ The keys are ordinary OpenCode commands, so you can rebind them in
   selected in the composer.
 - `fallbackModels` - additional `provider/model` candidates tried in order when
   the first model is rate limited, out of quota or unavailable.
+- `localModels` - `provider/model` entries for a local inference engine. They are
+  tried before external models, so a running local model wins; when it is down
+  the request falls through to the external ones.
+- `preferredTTL` - how long a model that answered stays preferred, in
+  milliseconds (default `300000`). After it expires, local and stronger models
+  are tried again.
 - `effort` - initial effort level, by name or index (default `medium`).
 - `effortLevels` - the levels cycled by `Alt+.` / `Alt+,`. Each level has a
   `name`, an optional `model` (`quick`, `smart`, or `provider/model`), an
@@ -108,25 +119,34 @@ pick another provider.
 ## Behavior
 
 - Uses `aspell` when it is installed on the server; otherwise falls back to a
-  curated typo map. The desktop window always uses the curated map for the
-  space key and the server applies dictionary correction when the prompt is
-  sent.
+  curated typo map. The desktop window applies the curated map immediately on
+  space or punctuation and asks the server's dictionary to correct the text in
+  the background.
 - Never touches fenced code blocks, inline code, URLs, file paths, identifiers
   (`foo_bar`, `index.ts`, `v2`) or `@mentions`.
 - Leaves capitalized words (names, project names) alone unless they match a
   known typo or start a sentence.
-- Space autocorrect only replaces text when the caret is at the end of the
-  prompt, because the composer API has no cursor-aware replace.
+- Autocorrect only replaces text when the caret is at the end of the prompt,
+  because the composer API has no cursor-aware replace.
 - Skips prompts that carry file, agent or skill attachments, because rewriting
   the text would invalidate the mention offsets.
 - The desktop app has no inline ghost-text API for plugins, so completions are
   shown in the bar above the composer rather than inline.
-- Completion requests try the primary model, then `fallbackModels`, then the
-  composer model. A model that fails (limit reached, rate limited, unavailable)
-  hands its turn to the next one, and the bar shows which model answered. The
-  model that answered is preferred for the next request in that mode.
+- Completion requests are tried in this order: a recently successful model
+  (kept for `preferredTTL`), `localModels`, the effort model, the smart model,
+  the quick model, `fallbackModels`, and finally the composer model. A model that
+  fails (limit reached, rate limited, engine down, network error) hands its turn
+  to the next one, and the bar shows which model answered.
+- A failed completion notifies once, then enters exponential backoff (2s, 4s,
+  8s, up to 60s) so automatic hints stop retrying and stop notifying. A success
+  clears the failure state and the plugin recovers on its own; while backing off
+  the notice links to the plugin's model settings.
+- The WriteAssist settings page (**Settings > Extensions**) shows the configured
+  models and suggests pulling a tiny local model with
+  `ollama pull qwen2.5:0.5b` - completions do not need much juice.
 - `Alt+.` / `Alt+,` change the effort level, which selects the model, optional
-  variant, and number of suggestions. The current level is shown in the bar.
+  variant, and number of suggestions. The current level is shown in the bar, and
+  the bar always lists the active hotkeys.
 
 ## License
 

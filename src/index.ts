@@ -6,7 +6,7 @@ import { aspellSuggester } from "./aspell"
 import { autocorrectText } from "./autocorrect"
 import { buildCompletionPrompt, parseSuggestions } from "./complete"
 import { uniqueModels } from "./models"
-import { Complete, type CompletionInput } from "./rpc-def"
+import { Complete, type CompletionInput, type CorrectInput } from "./rpc-def"
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -101,6 +101,17 @@ export default Plugin.define({
 
         const result = await ctx.experimental.generate.text({ prompt })
         return { suggestions: parseSuggestions(result.text, count, request.text) }
+      },
+      correct: async (input) => {
+        const request = input as CorrectInput
+        if (!request || typeof request.text !== "string") return { text: "" }
+        const corrected = autocorrectText(request.text, {
+          allow,
+          lang: typeof request.lang === "string" ? request.lang : lang,
+          mapOnly,
+          suggest,
+        })
+        return { text: corrected }
       },
     })
 

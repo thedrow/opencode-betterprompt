@@ -32,6 +32,15 @@ export type CompletionOutput = {
   model?: CompletionModel
 }
 
+export type CorrectInput = {
+  text: string
+  lang?: string
+}
+
+export type CorrectOutput = {
+  text: string
+}
+
 export const Complete = Rpc.define({
   id: "writeassist.complete",
   methods: {
@@ -82,6 +91,23 @@ export const Complete = Rpc.define({
           },
         },
         required: ["suggestions"],
+      },
+    },
+    correct: {
+      input: {
+        type: "object",
+        properties: {
+          text: { type: "string" },
+          lang: { type: "string" },
+        },
+        required: ["text"],
+      },
+      output: {
+        type: "object",
+        properties: {
+          text: { type: "string" },
+        },
+        required: ["text"],
       },
     },
   },

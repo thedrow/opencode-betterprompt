@@ -1,4 +1,4 @@
-import { Command, Plugin, Slot, Style, type Command as CommandItem } from "@opencode/plugin/gui"
+import { Command, Plugin, SettingsPage, Slot, Style, type Command as CommandItem } from "@opencode/plugin/gui"
 import { For, Show, createEffect, createSignal, on, onCleanup, untrack } from "solid-js"
 import { autocorrectText } from "./autocorrect"
 import { completionDelta } from "./complete"
@@ -9,6 +9,7 @@ import {
   type CompletionMode,
   type CompletionModel,
   type CompletionOutput,
+  type CorrectOutput,
 } from "./rpc-def"
 
 type PanelState = {
@@ -184,6 +185,9 @@ const CSS = `
   width: fit-content;
   margin: 0 auto 6px;
   padding: 4px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 12px;
   color: CanvasText;
   background: color-mix(in srgb, Canvas 92%, transparent);
@@ -198,6 +202,14 @@ const CSS = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.writeassist-settings-list { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.writeassist-settings-list code {
+  font-size: 11px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, CanvasText 8%, transparent);
+}
+.writeassist-settings-actions { display: flex; gap: 6px; }
 `
 
 export default Plugin.define({
@@ -221,6 +233,11 @@ export default Plugin.define({
     const fallbackModels: string[] = Array.isArray(rawFallbacks)
       ? (rawFallbacks as readonly unknown[]).filter((item): item is string => typeof item === "string")
       : []
+    const rawLocal = option("localModels")
+    const localModels: string[] = Array.isArray(rawLocal)
+      ? (rawLocal as readonly unknown[]).filter((item): item is string => typeof item === "string")
+      : []
+    const preferredTTL = Math.max(10_000, Number(option("preferredTTL")) || 300_000)
     const effortLevels = parseEffortLevels(option("effortLevels"))
     const rawEffort = option("effort")
     const initialEffort = (() => {
@@ -233,12 +250,15 @@ export default Plugin.define({
       return Math.min(1, effortLevels.length - 1)
     })()
 
+    type Notice = { text: string; settings?: boolean }
     const [panel, setPanel] = createSignal<PanelState>(INITIAL)
     const [effortIndex, setEffortIndex] = createSignal(initialEffort)
-    const [notice, setNotice] = createSignal<string | undefined>()
+    const [notice, setNotice] = createSignal<Notice | undefined>()
 
     /** The last model that answered, per mode, so an exhausted model is skipped next time. */
-    const preferred: Partial<Record<CompletionMode, CompletionModel>> = {}
+    const preferred: Partial<Record<CompletionMode, { model: CompletionModel; at: number }>> = {}
+    /** Backoff state shared by automatic requests. */
+    let failure: { message: string; attempt: number; until: number } | undefined
 
     let sequence = 0
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -248,10 +268,10 @@ export default Plugin.define({
     const composer = () => ctx.screen.current()?.composer
     const effort = () => effortLevels[effortIndex()] ?? effortLevels[0]
 
-    function flash(message: string) {
-      setNotice(message)
+    function flash(message: string, settings = false, duration = 1800) {
+      setNotice({ text: message, settings })
       if (noticeTimer) clearTimeout(noticeTimer)
-      noticeTimer = setTimeout(() => setNotice(undefined), 1600)
+      noticeTimer = setTimeout(() => setNotice(undefined), duration)
     }
 
     function schedule(task: () => void, delay: number) {
@@ -293,14 +313,70 @@ export default Plugin.define({
       return level.variant ? { ...base, variant: level.variant } : base
     }
 
-    /** Primary model first, then configured fallbacks, then the composer model. */
+    function freshPreferred(mode: CompletionMode): CompletionModel | undefined {
+      const entry = preferred[mode]
+      if (!entry) return undefined
+      if (Date.now() - entry.at > preferredTTL) {
+        delete preferred[mode]
+        return undefined
+      }
+      return entry.model
+    }
+
+    /**
+     * The completion fallback order: a recently successful model, then local
+     * models (they are free and private), then the effort model, then the
+     * stronger external model before the cheaper one, then configured
+     * fallbacks and finally the composer model.
+     */
     function modelChain(mode: CompletionMode): CompletionModel[] {
+      const levelModel = effortModel(mode)
+      const quick = parseModel(quickModel)
+      const smart = parseModel(smartModel)
       return uniqueModels([
-        preferred[mode],
-        effortModel(mode),
+        freshPreferred(mode),
+        ...localModels.map((value) => parseModel(value)),
+        levelModel,
+        smart,
+        quick,
         ...fallbackModels.map((value) => parseModel(value)),
         composerModel(),
       ])
+    }
+
+    function backoffDelay(attempt: number): number {
+      return Math.min(60_000, 2_000 * 2 ** Math.max(0, attempt - 1))
+    }
+
+    function inBackoff(): boolean {
+      return failure !== undefined && Date.now() < failure.until
+    }
+
+    function recordFailure(message: string, auto: boolean) {
+      const attempt = (failure?.attempt ?? 0) + 1
+      const until = Date.now() + backoffDelay(attempt)
+      const first = failure === undefined
+      failure = { message, attempt, until }
+      if (first) {
+        const seconds = Math.round(backoffDelay(attempt) / 1000)
+        flash(`Completions unavailable: ${shortError(message)} Retrying in ${seconds}s.`, true, 5000)
+      }
+      if (auto) {
+        closePanel()
+      } else {
+        setPanel((state) => ({ ...state, loading: false, error: message }))
+      }
+    }
+
+    function recordSuccess() {
+      if (!failure) return
+      failure = undefined
+      flash("Completion model recovered.")
+    }
+
+    function shortError(message: string): string {
+      const clean = message.replace(/\s+/g, " ").trim()
+      return clean.length > 140 ? `${clean.slice(0, 137)}…` : clean
     }
 
     async function request(mode: CompletionMode, options: { auto?: boolean } = {}) {
@@ -310,6 +386,7 @@ export default Plugin.define({
       if (!text.trim()) return
 
       const auto = options.auto === true
+      if (auto && inBackoff()) return
       const count = auto ? 1 : countFor(mode)
       const models = modelChain(mode)
       const id = ++sequence
@@ -320,7 +397,8 @@ export default Plugin.define({
         const input: CompletionInput = { mode, text, count, models, model: models[0] }
         const result = (await ctx.client.rpc(Complete).complete(input)) as CompletionOutput
         if (id !== sequence) return
-        if (result?.model) preferred[mode] = result.model
+        if (result?.model) preferred[mode] = { model: result.model, at: Date.now() }
+        recordSuccess()
         const suggestions = Array.isArray(result?.suggestions)
           ? result.suggestions.filter((suggestion) => typeof suggestion === "string" && suggestion.trim().length > 0)
           : []
@@ -334,11 +412,7 @@ export default Plugin.define({
         }))
       } catch (error) {
         if (id !== sequence) return
-        setPanel((state) => ({
-          ...state,
-          loading: false,
-          error: error instanceof Error ? error.message : String(error),
-        }))
+        recordFailure(error instanceof Error ? error.message : String(error), auto)
       }
     }
 
@@ -405,32 +479,69 @@ export default Plugin.define({
       return range.compareBoundaryPoints(Range.END_TO_END, whole) === 0
     }
 
-    function correctSpace(): boolean {
+    const PUNCTUATION = new Set([",", ".", ";", ":", "!", "?"])
+
+    function correctionTarget(): { target: NonNullable<ReturnType<typeof composer>>; text: string } | undefined {
       const target = composer()
-      if (!target?.focused()) return false
+      if (!target?.focused()) return undefined
       const text = target.text()
-      if (!text || /\s$/.test(text)) return false
-      if (!/[A-Za-z'’-]$/.test(text)) return false
-      if (!cursorAtEnd()) return false
+      if (!text || /\s$/.test(text)) return undefined
+      if (!/[A-Za-z'’-]$/.test(text)) return undefined
+      if (!cursorAtEnd()) return undefined
+      return { target, text }
+    }
+
+    async function correctOnServer(text: string): Promise<string | undefined> {
+      try {
+        const result = (await ctx.client.rpc(Complete).correct({ text, lang })) as CorrectOutput
+        return typeof result?.text === "string" ? result.text : undefined
+      } catch {
+        return undefined
+      }
+    }
+
+    /**
+     * Correct the last word when the user finishes it with a space or
+     * punctuation. The local typo map applies synchronously; when it has no
+     * answer the server's dictionary is asked, and the result is applied only
+     * if the text has not changed in the meantime.
+     */
+    function applyCorrection(key: string, event?: KeyboardEvent) {
+      const found = correctionTarget()
+      if (!found) return
+      const { target, text } = found
       const corrected = autocorrectText(text, { allow, lang, mapOnly })
-      if (corrected === text) return false
-      suppressText = corrected + " "
-      target.setText(corrected + " ")
-      closePanel()
-      return true
+      if (corrected !== text) {
+        event?.preventDefault()
+        event?.stopPropagation()
+        suppressText = corrected + key
+        target.setText(corrected + key)
+        closePanel()
+        return
+      }
+      const expected = text + key
+      void correctOnServer(text).then((fixed) => {
+        if (!fixed || fixed === text) return
+        const current = composer()
+        if (!current || current.text() !== expected) return
+        suppressText = fixed + key
+        current.setText(fixed + key)
+      })
+    }
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing) return
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+      const key = event.key
+      if (key !== " " && !PUNCTUATION.has(key)) return
+      applyCorrection(key, event)
+    }
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("keydown", onKeyDown, true)
     }
 
     const command = (item: () => CommandItem) => ctx.add(Command, item)
-
-    command(() => ({
-      id: "autocorrect-space",
-      title: "Autocorrect the last word on space",
-      section: "prompt",
-      bind: "space",
-      editable: true,
-      hidden: true,
-      run: () => (correctSpace() ? undefined : false),
-    }))
 
     command(() => ({
       id: "complete-word",
@@ -590,7 +701,14 @@ export default Plugin.define({
       return (
         <>
           <Show when={notice()}>
-            <div class="writeassist-notice">{notice()}</div>
+            <div class="writeassist-notice">
+              <span>{notice()!.text}</span>
+              <Show when={notice()!.settings}>
+                <button class="writeassist-button" onClick={() => ctx.layout.settings("writeassist")}>
+                  Model settings
+                </button>
+              </Show>
+            </div>
           </Show>
           <Panel />
         </>
@@ -697,7 +815,90 @@ export default Plugin.define({
       )
     }
 
+    function Settings() {
+      const ui = ctx.ui
+      return (
+        <ui.SettingsLayout
+          title="WriteAssist"
+          description="Autocorrect and model-backed completions for prompts."
+        >
+          <ui.SettingsSection title="Models">
+            <ui.SettingsRow
+              id="models"
+              title="Completion models"
+              description="Set quickModel, smartModel, localModels and fallbackModels in opencode.json."
+            >
+              <div class="writeassist-settings-list">
+                <div>Quick: {quickModel ?? "composer model"}</div>
+                <div>Smart: {smartModel ?? "composer model"}</div>
+                <div>Local: {localModels.length > 0 ? localModels.join(", ") : "none"}</div>
+                <div>Fallbacks: {fallbackModels.length > 0 ? fallbackModels.join(", ") : "none"}</div>
+              </div>
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="download"
+              title="Download a small local model"
+              description="Completions do not need much juice, so a tiny model is enough."
+            >
+              <div class="writeassist-settings-list">
+                <div>
+                  Install Ollama, then pull a tiny model:
+                </div>
+                <code>ollama pull qwen2.5:0.5b</code>
+                <div>
+                  Then set <code>localModels</code> to <code>["ollama/qwen2.5:0.5b"]</code>.
+                </div>
+                <div class="writeassist-settings-actions">
+                  <button
+                    class="writeassist-button"
+                    onClick={() => ctx.system.openExternal("https://ollama.com/library/qwen2.5")}
+                  >
+                    Browse models
+                  </button>
+                  <button
+                    class="writeassist-button"
+                    onClick={() => ctx.system.openExternal("https://opencode.ai/docs/models")}
+                  >
+                    OpenCode models
+                  </button>
+                </div>
+              </div>
+            </ui.SettingsRow>
+          </ui.SettingsSection>
+          <ui.SettingsSection title="Effort">
+            <ui.SettingsRow
+              id="effort"
+              title="Effort levels"
+              description="Alt+. and Alt+, cycle these levels; each level can pick a model, variant and suggestion count."
+            >
+              <div class="writeassist-settings-list">
+                <div>{effortLevels.map((level) => level.name).join(" → ")}</div>
+              </div>
+            </ui.SettingsRow>
+          </ui.SettingsSection>
+        </ui.SettingsLayout>
+      )
+    }
+
+    ctx.add(SettingsPage, {
+      id: "writeassist",
+      icon: "settings-gear",
+      get title() {
+        return "WriteAssist"
+      },
+      entries: [
+        { id: "models", title: "Completion models", keywords: "quick smart local fallback" },
+        { id: "download", title: "Download a small local model", keywords: "ollama free tiny" },
+        { id: "effort", title: "Effort levels", keywords: "effort hotkey" },
+      ],
+      render: () => <Settings />,
+    })
+
     ctx.add(Style, CSS)
     ctx.add(Slot, { at: "window.bottom", render: () => <Driver /> })
+
+    return () => {
+      if (typeof document !== "undefined") document.removeEventListener("keydown", onKeyDown, true)
+    }
   },
 })
