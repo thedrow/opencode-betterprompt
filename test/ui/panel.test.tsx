@@ -111,7 +111,12 @@ function pill(behavior: Behavior) {
   if (!entry) throw new Error("the plugin did not register the effort pill");
   return (
     entry.props as {
-      show: () => { label: string; title: string; icon: string };
+      show: () => {
+        label: string;
+        title: string;
+        icon: string;
+        rows?: { id: string; label: string; detail?: string; run?(): void }[];
+      };
     }
   ).show();
 }
@@ -471,6 +476,18 @@ describe("BetterPrompt UI", () => {
 
     expect(pill(behavior).label).toBe("high · paid");
     expect(pill(behavior).icon).toBe("bolt");
+  });
+
+  it("offers every effort level in the pill dropdown", () => {
+    behavior = createBehavior();
+
+    const rows = pill(behavior).rows ?? [];
+    expect(rows.map((row) => row.label)).toEqual(["low", "medium", "high"]);
+    expect(rows[0].detail).toBe("active");
+
+    rows[2].run?.();
+
+    expect(pill(behavior).label).toBe("high · paid");
   });
 
   it("keeps the recommendation out of the pill at low effort", () => {

@@ -2143,7 +2143,20 @@ export default Plugin.define({
           // The host truncates the capsule, so the full reason stays in title.
           label: reason && text ? `${label} · ${reason}` : label,
           title: reason ? `${title}. ${reason}` : `${title}.`,
-          run: () => ctx.layout.settings(ctx.id),
+          // The pill doubles as the effort picker: one row per level.
+          rows: effortLevels.map((option, index) => ({
+            id: `effort-${index}`,
+            label: option.name,
+            icon: option.paid ? ("bolt" as const) : ("cube" as const),
+            tone: index === effortIndex() ? ("success" as const) : undefined,
+            detail:
+              index === effortIndex()
+                ? "active"
+                : option.paid
+                  ? "paid"
+                  : option.model,
+            run: () => setEffortIndex(index),
+          })),
         };
       },
     });
