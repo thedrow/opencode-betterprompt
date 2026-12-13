@@ -120,6 +120,30 @@ function parseEffortLevels(value: unknown): EffortLevel[] {
   return levels.length > 0 ? levels : DEFAULT_EFFORT;
 }
 
+/**
+ * Why the first suggestion is the recommended one, if the effort level earns
+ * a recommendation. A local heuristic only: no model call.
+ */
+export function recommendationReason(
+  effortName: string,
+  suggestionCount: number,
+  text: string,
+): string | undefined {
+  const name = effortName.trim().toLowerCase();
+  if (name === "medium") {
+    const base = "Recommended: balanced speed and quality";
+    return suggestionCount > 1
+      ? `${base} across ${suggestionCount} suggestions`
+      : base;
+  }
+  if (name === "high") {
+    return text.trim().length > 140
+      ? "Recommended: strongest suggestions for this long, complex prompt"
+      : "Recommended: strongest suggestions for complex prompts";
+  }
+  return undefined;
+}
+
 const INITIAL: PanelState = {
   open: false,
   mode: "word",
@@ -134,35 +158,36 @@ const CSS = `
 .writeassist-panel {
   width: min(960px, calc(100% - 24px));
   margin: 0 auto 8px;
-  padding: 12px 14px;
+  padding: 7px 9px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  font-size: 12px;
-  line-height: 1.4;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 1.35;
   color: CanvasText;
   background: color-mix(in srgb, Canvas 92%, transparent);
   border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
-  border-radius: 12px;
+  border-radius: 10px;
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
   backdrop-filter: blur(12px);
-  max-height: var(--writeassist-panel-height, 15vh);
-  overflow-y: auto;
+  /* Fixed height: the panel never resizes between completions. */
+  height: var(--writeassist-panel-height, 15vh);
+  overflow: hidden;
 }
-.writeassist-head { display: flex; align-items: center; gap: 10px; min-height: 20px; }
+.writeassist-head { display: flex; align-items: center; gap: 6px; min-height: 16px; flex: none; }
 .writeassist-logo {
   display: inline-flex;
   flex: none;
-  width: 1.2em;
-  height: 1.2em;
+  width: 1em;
+  height: 1em;
   opacity: 0.85;
 }
 .writeassist-logo svg { width: 100%; height: 100%; }
 .writeassist-badge {
-  padding: 1px 7px;
+  padding: 0 6px;
   border-radius: 999px;
   font-weight: 600;
-  font-size: 11px;
+  font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   background: color-mix(in srgb, CanvasText 10%, transparent);
@@ -172,31 +197,43 @@ const CSS = `
 .writeassist-actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
+  gap: 0;
+  border-radius: 6px;
   background: color-mix(in srgb, CanvasText 5%, transparent);
 }
 .writeassist-hint {
   display: flex;
   align-items: center;
-  gap: 4px 14px;
+  gap: 2px 10px;
   flex-wrap: wrap;
   white-space: nowrap;
+  font-size: 10px;
+  line-height: 1.4;
+  flex: none;
 }
-.writeassist-hint > span { display: inline-flex; align-items: center; gap: 3px; }
+.writeassist-key-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+.writeassist-key-group + .writeassist-key-group {
+  padding-left: 10px;
+  border-left: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
+}
+.writeassist-key { display: inline-flex; align-items: center; gap: 2px; }
 .writeassist-hint kbd {
   font: inherit;
-  font-size: 10px;
-  line-height: 1.6;
-  padding: 0 4px;
-  border-radius: 4px;
+  font-size: 9px;
+  line-height: 1.5;
+  padding: 0 3px;
+  border-radius: 3px;
   border: 1px solid color-mix(in srgb, CanvasText 22%, transparent);
   background: color-mix(in srgb, CanvasText 6%, transparent);
 }
 .writeassist-spinner {
-  width: 11px;
-  height: 11px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   border: 2px solid color-mix(in srgb, CanvasText 20%, transparent);
   border-top-color: CanvasText;
@@ -209,24 +246,24 @@ const CSS = `
 .writeassist-button {
   all: unset;
   cursor: pointer;
-  padding: 4px 8px;
-  border-radius: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
   opacity: 0.75;
-  font-size: 13px;
+  font-size: 12px;
 }
 .writeassist-button:hover { background: color-mix(in srgb, CanvasText 10%, transparent); opacity: 1; }
-.writeassist-cards { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 2px; }
+.writeassist-cards { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 0; flex: none; }
 .writeassist-card {
   all: unset;
   cursor: pointer;
   display: flex;
-  gap: 8px;
+  gap: 6px;
   align-items: flex-start;
-  min-width: 200px;
-  max-width: 320px;
+  min-width: 170px;
+  max-width: 300px;
   flex: 1 0 auto;
-  padding: 8px 12px;
-  border-radius: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
   border: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
   background: color-mix(in srgb, CanvasText 3%, transparent);
 }
@@ -235,30 +272,59 @@ const CSS = `
   border-color: color-mix(in srgb, #4c8dff 70%, CanvasText 10%);
   background: color-mix(in srgb, #4c8dff 12%, transparent);
 }
+.writeassist-card-recommended {
+  border-color: color-mix(in srgb, #2fbf71 65%, CanvasText 10%);
+  background: color-mix(in srgb, #2fbf71 10%, transparent);
+}
+.writeassist-card-recommended:hover {
+  border-color: color-mix(in srgb, #2fbf71 85%, CanvasText 10%);
+}
+.writeassist-recommended {
+  flex: none;
+  align-self: flex-start;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, #2fbf71 80%, CanvasText);
+  background: color-mix(in srgb, #2fbf71 16%, transparent);
+}
+.writeassist-reason {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  flex: none;
+  color: color-mix(in srgb, #2fbf71 70%, CanvasText);
+}
 .writeassist-index {
   flex: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
   display: grid;
   place-items: center;
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 700;
   background: color-mix(in srgb, CanvasText 10%, transparent);
 }
 .writeassist-text {
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   white-space: pre-wrap;
   word-break: break-word;
 }
 .writeassist-preview {
-  max-height: 84px;
+  /* Fills whatever height the fixed-size panel has left, then scrolls. */
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
-  padding: 6px 8px;
-  border-radius: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
   white-space: pre-wrap;
   word-break: break-word;
   background: color-mix(in srgb, CanvasText 4%, transparent);
@@ -1127,6 +1193,14 @@ export default Plugin.define({
           </>
         );
       };
+      const recommendedReason = () =>
+        panel().suggestions.length > 0
+          ? recommendationReason(
+              effort().name,
+              panel().suggestions.length,
+              panel().base,
+            )
+          : undefined;
 
       const [tick, setTick] = createSignal(0);
       createEffect(
@@ -1278,6 +1352,8 @@ export default Plugin.define({
                     class="writeassist-card"
                     classList={{
                       "writeassist-card-active": index() === panel().index,
+                      "writeassist-card-recommended":
+                        index() === 0 && recommendedReason() !== undefined,
                     }}
                     onClick={() => accept(index())}
                     onMouseEnter={() => select(index())}
@@ -1285,26 +1361,60 @@ export default Plugin.define({
                   >
                     <span class="writeassist-index">{index() + 1}</span>
                     <span class="writeassist-text">{display(suggestion)}</span>
+                    <Show when={index() === 0 && recommendedReason()}>
+                      <span class="writeassist-recommended">Recommended</span>
+                    </Show>
                   </button>
                 )}
               </For>
             </div>
+            <Show when={recommendedReason()}>
+              {(reason) => (
+                <div class="writeassist-reason" title={reason()}>
+                  {reason()}
+                </div>
+              )}
+            </Show>
             <Show when={current()}>
               <div class="writeassist-preview">{preview()}</div>
             </Show>
-            <Show when={panel().suggestions.length > 0}>
-              <span class="writeassist-hint writeassist-muted">
-                <span>
-                  <kbd>Tab</kbd> next
+            <span class="writeassist-hint writeassist-muted">
+              <span class="writeassist-key-group">
+                <span class="writeassist-key">
+                  <kbd>Ctrl+Space</kbd> word
                 </span>
-                <span>
+                <span class="writeassist-key">
+                  <kbd>Ctrl+Shift+Space</kbd> paragraph
+                </span>
+                <span class="writeassist-key">
+                  <kbd>Ctrl+Alt+Space</kbd> prompt
+                </span>
+              </span>
+              <span class="writeassist-key-group">
+                <span class="writeassist-key">
+                  <kbd>Tab</kbd>
+                  <kbd>Shift+Tab</kbd> next
+                </span>
+                <span class="writeassist-key">
                   <kbd>Enter</kbd> accept
                 </span>
-                <span>
+                <span class="writeassist-key">
                   <kbd>Esc</kbd> close
                 </span>
               </span>
-            </Show>
+              <span class="writeassist-key-group">
+                <span class="writeassist-key">
+                  <kbd>Ctrl+.</kbd> retry
+                </span>
+                <span class="writeassist-key">
+                  <kbd>Alt+.</kbd>
+                  <kbd>Alt+,</kbd> effort
+                </span>
+                <span class="writeassist-key">
+                  <kbd>Alt+T</kbd> terse
+                </span>
+              </span>
+            </span>
           </div>
         </Show>
       );
@@ -1552,7 +1662,7 @@ export default Plugin.define({
             <ui.SettingsRow
               id="panel-height"
               title="Completion panel height"
-              description="Maximum height of the completion panel: 15vh is 15% of the screen. Accepts any CSS length. Set panelHeight in opencode.json to persist."
+              description="Fixed height of the completion panel: 15vh is 15% of the screen, and the preview scrolls inside it. Accepts any CSS length. Set panelHeight in opencode.json to persist."
             >
               <ui.TextInput
                 label="Panel height"
@@ -1707,10 +1817,19 @@ export default Plugin.define({
           : hasLocal
             ? "local models first"
             : "your preferred models first (no local model configured)";
+        const text = composer()?.text() ?? "";
+        const reason = recommendationReason(
+          level.name,
+          panel().suggestions.length,
+          text,
+        );
+        const label = `${level.name}${mode ? ` · ${mode}` : ""}${terse() ? " · terse" : ""}`;
+        const title = `WriteAssist ${level.name}: ${order}${terse() ? ", terse output" : ""}. Prompt completion always uses paid models first`;
         return {
           icon,
-          label: `${level.name}${mode ? ` · ${mode}` : ""}${terse() ? " · terse" : ""}`,
-          title: `WriteAssist ${level.name}: ${order}${terse() ? ", terse output" : ""}. Prompt completion always uses paid models first.`,
+          // The host truncates the capsule, so the full reason stays in title.
+          label: reason && text ? `${label} · ${reason}` : label,
+          title: reason ? `${title}. ${reason}` : `${title}.`,
           run: () => ctx.layout.settings(ctx.id),
         };
       },

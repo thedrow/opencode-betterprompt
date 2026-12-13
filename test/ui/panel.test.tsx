@@ -193,6 +193,138 @@ describe("WriteAssist UI", () => {
     ).toContain("second suggestion");
   });
 
+  it("marks the first suggestion as recommended at medium effort", async () => {
+    behavior = createBehavior();
+    behavior.complete.mockResolvedValue({
+      suggestions: ["first suggestion", "second suggestion"],
+      model: { providerID: "subq", modelID: "savant" },
+    });
+    behavior.run("increase-effort");
+    behavior.setText("We fixed the login bug");
+
+    behavior.run("complete-word");
+    await flush();
+
+    const cards = behavior.container.querySelectorAll(".writeassist-card");
+    expect(cards[0]?.classList.contains("writeassist-card-recommended")).toBe(
+      true,
+    );
+    expect(cards[0]?.textContent).toContain("Recommended");
+    expect(cards[1]?.classList.contains("writeassist-card-recommended")).toBe(
+      false,
+    );
+    expect(text(behavior.container, ".writeassist-reason")).toContain(
+      "Recommended: balanced speed and quality",
+    );
+  });
+
+  it("marks the first suggestion as recommended at high effort", async () => {
+    behavior = createBehavior();
+    behavior.complete.mockResolvedValue({
+      suggestions: ["first suggestion", "second suggestion"],
+      model: { providerID: "subq", modelID: "savant" },
+    });
+    behavior.run("increase-effort");
+    behavior.run("increase-effort");
+    behavior.setText("We fixed the login bug");
+
+    behavior.run("complete-word");
+    await flush();
+
+    expect(
+      behavior.container.querySelector(".writeassist-card-recommended"),
+    ).not.toBeNull();
+    expect(text(behavior.container, ".writeassist-reason")).toContain(
+      "strongest suggestions",
+    );
+  });
+
+  it("does not mark a recommendation at low effort", async () => {
+    behavior = createBehavior();
+    behavior.complete.mockResolvedValue({
+      suggestions: ["first suggestion", "second suggestion"],
+      model: { providerID: "subq", modelID: "savant" },
+    });
+    behavior.setText("We fixed the login bug");
+
+    behavior.run("complete-word");
+    await flush();
+
+    expect(
+      behavior.container.querySelector(".writeassist-card-recommended"),
+    ).toBeNull();
+    expect(behavior.container.querySelector(".writeassist-reason")).toBeNull();
+  });
+
+  it("shows the full hotkey legend in the panel", async () => {
+    behavior = createBehavior();
+    behavior.setText("We fixed the login bug");
+
+    behavior.run("complete-word");
+    await flush();
+
+    const legend = behavior.container.querySelector(".writeassist-hint");
+    expect(legend).not.toBeNull();
+    expect(
+      [...(legend?.querySelectorAll("kbd") ?? [])].map(
+        (key) => key.textContent,
+      ),
+    ).toEqual([
+      "Ctrl+Space",
+      "Ctrl+Shift+Space",
+      "Ctrl+Alt+Space",
+      "Tab",
+      "Shift+Tab",
+      "Enter",
+      "Esc",
+      "Ctrl+.",
+      "Alt+.",
+      "Alt+,",
+      "Alt+T",
+    ]);
+    for (const label of [
+      "word",
+      "paragraph",
+      "prompt",
+      "next",
+      "accept",
+      "close",
+      "retry",
+      "effort",
+      "terse",
+    ])
+      expect(legend?.textContent).toContain(label);
+  });
+
+  it("gives the panel a fixed height from the panelHeight option", async () => {
+    behavior = createBehavior({ panelHeight: "40vh" });
+    behavior.setText("We fixed the login bug");
+
+    behavior.run("complete-word");
+    await flush();
+
+    const panel = behavior.container.querySelector(".writeassist-panel");
+    expect(panel?.getAttribute("style")).toContain(
+      "--writeassist-panel-height: 40vh",
+    );
+    // The preview lives inside the fixed panel and fills the leftover space.
+    expect(panel?.querySelector(".writeassist-preview")).not.toBeNull();
+  });
+
+  it("defaults the fixed panel height to 15vh", async () => {
+    behavior = createBehavior();
+    behavior.setText("We fixed the login bug");
+
+    behavior.run("complete-word");
+    await flush();
+
+    expect(
+      behavior.container
+        .querySelector(".writeassist-panel")
+        ?.getAttribute("style"),
+    ).toContain("--writeassist-panel-height: 15vh");
+  });
+
   it("closes the panel with the close button", async () => {
     behavior = createBehavior();
     behavior.setText("We fixed the login bug");
@@ -245,5 +377,36 @@ describe("WriteAssist UI", () => {
 
     expect(pill(behavior).label).toBe("high · paid");
     expect(pill(behavior).icon).toBe("bolt");
+  });
+
+  it("keeps the recommendation out of the pill at low effort", () => {
+    behavior = createBehavior();
+    behavior.setText("We fixed the login bug");
+
+    expect(pill(behavior).label).not.toContain("Recommended");
+    expect(pill(behavior).title).not.toContain("Recommended");
+  });
+
+  it("shows the recommendation reason in the pill at medium effort", () => {
+    behavior = createBehavior();
+    behavior.setText("We fixed the login bug");
+    behavior.run("increase-effort");
+
+    expect(pill(behavior).label).toContain(
+      "Recommended: balanced speed and quality",
+    );
+    expect(pill(behavior).title).toContain(
+      "Recommended: balanced speed and quality",
+    );
+  });
+
+  it("shows the recommendation reason in the pill at high effort", () => {
+    behavior = createBehavior();
+    behavior.setText("We fixed the login bug");
+    behavior.run("increase-effort");
+    behavior.run("increase-effort");
+
+    expect(pill(behavior).label).toContain("strongest suggestions");
+    expect(pill(behavior).title).toContain("strongest suggestions");
   });
 });

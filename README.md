@@ -111,9 +111,9 @@ correction are built into the plugin and are always active in the composer.
   you edit (default `700`).
 - `count` - how many alternatives to request (default 2). Each effort level can
   set its own `count`.
-- `panelHeight` - maximum height of the completion panel (default `15vh`, i.e.
-  15% of the screen). A number means percent of the viewport height; a string
-  is any CSS length.
+- `panelHeight` - fixed height of the completion panel (default `15vh`, i.e.
+  15% of the screen); the preview scrolls inside it. A number means percent of
+  the viewport height; a string is any CSS length.
 - `quickModel` - model for word and paragraph completion, as
   `provider/model`. Defaults to the model selected in the composer.
 - `smartModel` - model for full-prompt completion. Defaults to the model
