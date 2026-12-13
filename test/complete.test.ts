@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   buildCompletionPrompt,
+  completedWord,
   completionDelta,
   DEFAULT_COMPLETION_SKILL,
   detectTone,
@@ -79,6 +80,22 @@ test("mentions the earlier suggestion when refining", () => {
 test("computes the new part of a word completion", () => {
   assert.equal(completionDelta("I rec", "I receive"), "eive");
   assert.equal(completionDelta("same", "same"), "");
+});
+
+test("shows the whole completed word, not only the missing part", () => {
+  // The card label carries the entire word being completed.
+  assert.equal(completedWord("I rec", "I receive"), "receive");
+  // A single-word suggestion is already the whole word.
+  assert.equal(completedWord("I rec", "receive"), "receive");
+  // A word that starts after a separator does not absorb the previous word.
+  assert.equal(completedWord("Hello ", "Hello world"), "world");
+  // A longer answer still names the word being completed.
+  assert.equal(completedWord("I rec", "I received the message"), "received");
+  // Suggestions that do not extend the typed text stay untouched.
+  assert.equal(
+    completedWord("I rec", "done: something else"),
+    "done: something else",
+  );
 });
 
 test("keeps word completions to a single word", () => {

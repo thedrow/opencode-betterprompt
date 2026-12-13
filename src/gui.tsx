@@ -23,7 +23,7 @@ import {
   wordKey,
   type WordChange,
 } from "./autocorrect";
-import { combineSuggestions, completionDelta } from "./complete";
+import { combineSuggestions, completedWord } from "./complete";
 import {
   appendFeedbackEvent,
   createFeedbackEvent,
@@ -2432,7 +2432,7 @@ export default Plugin.define({
       };
       const display = (suggestion: string) => {
         if (panel().mode !== "word") return suggestion;
-        return completionDelta(panel().base, suggestion) || suggestion;
+        return completedWord(panel().base, suggestion);
       };
       // The local merge of the marked suggestions, shown before accepting.
       const combined = () => {

@@ -223,6 +223,25 @@ export function completionDelta(base: string, suggestion: string): string {
 }
 
 /**
+ * The whole word a word-mode suggestion completes, for the card label.
+ *
+ * Word completions are the typed text plus one word, so showing only the
+ * delta ("eive" for "I rec" -> "I receive") hides the word being completed.
+ * Show the entire word instead. Suggestions that do not extend the typed
+ * text are returned unchanged.
+ */
+export function completedWord(base: string, suggestion: string): string {
+  if (!base || !suggestion.startsWith(base)) return suggestion;
+  const raw = suggestion.slice(base.length);
+  const delta = raw.trimStart();
+  const added = delta.match(/^[\p{L}\p{M}'’-]+/u)?.[0];
+  if (!added) return suggestion;
+  // A separator means a new word starts; otherwise the delta completes the
+  // word that is already being typed.
+  return raw === delta ? trailingWord(base) + added : added;
+}
+
+/**
  * Merge several suggestions into one text: the base, then the distinct new
  * parts of each suggestion in the given order. This is the local fallback for
  * the multi-select accept when the model combine request cannot answer.

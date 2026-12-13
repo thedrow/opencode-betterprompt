@@ -245,6 +245,52 @@ describe("BetterPrompt UI", () => {
     expect(behavior.container.querySelector(".betterprompt-panel")).toBeNull();
   });
 
+  it("shows the whole completed word on a word card, not only the missing part", async () => {
+    behavior = createBehavior();
+    behavior.complete.mockResolvedValue({
+      suggestions: ["I receive"],
+      model: { providerID: "subq", modelID: "savant" },
+    });
+    behavior.setText("I rec");
+
+    behavior.run("complete-word");
+    await flush();
+
+    expect(text(behavior.container, ".betterprompt-text")).toBe("receive");
+  });
+
+  it("shows a single-word suggestion on the card as it is", async () => {
+    behavior = createBehavior();
+    behavior.complete.mockResolvedValue({
+      suggestions: ["receive"],
+      model: { providerID: "subq", modelID: "savant" },
+    });
+    behavior.setText("I rec");
+
+    behavior.run("complete-word");
+    await flush();
+
+    expect(text(behavior.container, ".betterprompt-text")).toBe("receive");
+  });
+
+  it("accepts the whole word even though the card shows only the completed word", async () => {
+    behavior = createBehavior();
+    behavior.complete.mockResolvedValue({
+      suggestions: ["I receive"],
+      model: { providerID: "subq", modelID: "savant" },
+    });
+    behavior.setText("I rec");
+
+    behavior.run("complete-word");
+    await flush();
+
+    behavior.container
+      .querySelector<HTMLButtonElement>(".betterprompt-card")
+      ?.click();
+
+    expect(behavior.setText).toHaveBeenCalledWith("I receive");
+  });
+
   it("cycles suggestions with the next button", async () => {
     behavior = createBehavior();
     behavior.complete.mockResolvedValue({

@@ -583,7 +583,7 @@ describe("BetterPrompt features", () => {
   });
 
   describe("completions", () => {
-    it("shows a word completion's delta on the card and the full text in the preview", async () => {
+    it("shows the whole next word on the card and the full text in the preview", async () => {
       behavior = createBehavior();
       behavior.setText("We fixed the login bug");
 
@@ -596,9 +596,8 @@ describe("BetterPrompt features", () => {
       expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
         "Word · low",
       );
-      expect(textOf(behavior.container, ".betterprompt-text")).toBe(
-        "by retrying the request.",
-      );
+      // The card names the whole word being added, not just the missing part.
+      expect(textOf(behavior.container, ".betterprompt-text")).toBe("by");
       expect(textOf(behavior.container, ".betterprompt-preview")).toBe(
         "We fixed the login bug by retrying the request.",
       );
