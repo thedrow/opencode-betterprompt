@@ -448,6 +448,138 @@ describe("BetterPrompt features", () => {
 
       expect(behavior.setText).not.toHaveBeenCalledWith("zebra repaired");
     });
+
+    it("shows the autocorrect state in the pill and the panel chip", async () => {
+      behavior = createBehavior();
+      expect(behavior.pill().label).toBe("low");
+      expect(behavior.pill().title).toContain("Autocorrect on");
+
+      behavior.run("toggle-autocorrect");
+      expect(behavior.pill().label).toBe("low · autocorrect off");
+      expect(behavior.pill().title).toContain("Autocorrect off");
+      expect(textOf(behavior.container, ".betterprompt-notice")).toContain(
+        "Autocorrect off",
+      );
+
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+
+      const chip = behavior.container.querySelector(
+        ".betterprompt-autocorrect",
+      );
+      expect(chip?.textContent).toContain("Autocorrect off");
+      expect(chip?.classList.contains("betterprompt-autocorrect-off")).toBe(
+        true,
+      );
+    });
+
+    it("reads autocorrect: false from the plugin options", () => {
+      behavior = createBehavior({ autocorrect: false });
+      expect(behavior.pill().label).toContain("autocorrect off");
+
+      behavior.setText(TYPO_THE);
+      behavior.setText.mockClear();
+      behavior.press(" ");
+
+      expect(behavior.setText).not.toHaveBeenCalled();
+    });
+
+    it("turns autocorrect off and on with the Alt+A command", () => {
+      behavior = createBehavior();
+      expect(behavior.command("toggle-autocorrect").bind).toBe("alt+a");
+
+      behavior.run("toggle-autocorrect");
+      behavior.setText(TYPO_THE);
+      behavior.setText.mockClear();
+      behavior.press(" ");
+      expect(behavior.setText).not.toHaveBeenCalled();
+
+      behavior.run("toggle-autocorrect");
+      behavior.press(" ");
+      expect(behavior.setText).toHaveBeenCalledWith("the ");
+    });
+
+    it("restores what was typed on Backspace right after a correction", () => {
+      behavior = createBehavior();
+      behavior.setText(TYPO_THE);
+      behavior.press(" ");
+      expect(behavior.setText).toHaveBeenLastCalledWith("the ");
+
+      const event = behavior.press("Backspace");
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(behavior.setText).toHaveBeenLastCalledWith(TYPO_THE);
+    });
+
+    it("restores what was typed on Ctrl+Z right after a correction", () => {
+      behavior = createBehavior();
+      behavior.setText(TYPO_RECEIVE);
+      behavior.press(".");
+      expect(behavior.setText).toHaveBeenLastCalledWith("receive.");
+
+      const event = behavior.press("z", { ctrlKey: true });
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(behavior.setText).toHaveBeenLastCalledWith(TYPO_RECEIVE);
+    });
+
+    it("leaves an undone word alone but still corrects other words", () => {
+      behavior = createBehavior();
+      behavior.setText(TYPO_THE);
+      behavior.press(" ");
+      behavior.press("Backspace");
+      behavior.setText.mockClear();
+
+      // The same word is suppressed for the session.
+      behavior.press(" ");
+      expect(behavior.setText).not.toHaveBeenCalled();
+
+      // Other words are still corrected.
+      behavior.setText("I saw " + TYPO_RECEIVE);
+      behavior.press(".");
+      expect(behavior.setText).toHaveBeenLastCalledWith("I saw receive.");
+    });
+
+    it("shows the original and corrected word in red after a fix", () => {
+      behavior = createBehavior();
+      behavior.setText(TYPO_THE);
+      behavior.press(" ");
+
+      expect(textOf(behavior.container, ".betterprompt-fix-label")).toBe(
+        "Autocorrected",
+      );
+      expect(
+        behavior.container.querySelector(".betterprompt-fix-from")?.textContent,
+      ).toBe(TYPO_THE);
+      expect(
+        behavior.container.querySelector(".betterprompt-fix-arrow")
+          ?.textContent,
+      ).toBe("→");
+      expect(
+        behavior.container.querySelector(".betterprompt-fix-to")?.textContent,
+      ).toBe("the");
+
+      // The next edit hides the notice.
+      behavior.setText("the next word");
+      expect(behavior.container.querySelector(".betterprompt-fix")).toBeNull();
+    });
+
+    it("marks the state chip red right after a correction", async () => {
+      behavior = createBehavior();
+      behavior.setText(TYPO_THE);
+      behavior.press(" ");
+
+      behavior.run("complete-word");
+      await flush();
+
+      const chip = behavior.container.querySelector(
+        ".betterprompt-autocorrect",
+      );
+      expect(chip?.classList.contains("betterprompt-autocorrect-fixed")).toBe(
+        true,
+      );
+    });
   });
 
   describe("completions", () => {
@@ -1945,6 +2077,7 @@ describe("BetterPrompt features", () => {
         settings: undefined,
         "toggle-terse": "alt+t",
         "toggle-continuous": "alt+c",
+        "toggle-autocorrect": "alt+a",
       };
       for (const [id, bind] of Object.entries(binds)) {
         expect(behavior.command(id).bind, id).toBe(bind);
@@ -2396,6 +2529,7 @@ describe("BetterPrompt features", () => {
         "continuous",
         "continuous-delay",
         "hotkeys",
+        "autocorrect",
         "vale",
         "vale-config",
         "vale-style",
@@ -2451,6 +2585,22 @@ describe("BetterPrompt features", () => {
       expect(textOf(behavior.container, ".betterprompt-notice")).toContain(
         "Continuous mode on",
       );
+    });
+
+    it("toggles autocorrect from the settings switch", async () => {
+      behavior = createBehavior();
+      const settings = behavior.renderSettings();
+      await flush();
+
+      const toggle = settings.querySelector<HTMLInputElement>(
+        '[data-id="autocorrect"] input[type="checkbox"]',
+      );
+      expect(toggle?.checked).toBe(true);
+      if (!toggle) throw new Error("the autocorrect switch did not render");
+      toggle.checked = false;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+
+      expect(behavior.pill().label).toContain("autocorrect off");
     });
 
     it("lists the configured models", async () => {

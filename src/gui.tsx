@@ -16,7 +16,13 @@ import {
   onCleanup,
   untrack,
 } from "solid-js";
-import { autocorrectText } from "./autocorrect";
+import {
+  autocorrectText,
+  changedWords,
+  wordChanges,
+  wordKey,
+  type WordChange,
+} from "./autocorrect";
 import { combineSuggestions, completionDelta } from "./complete";
 import {
   appendFeedbackEvent,
@@ -396,6 +402,39 @@ const CSS = `
   color: color-mix(in srgb, #e5a50d 85%, CanvasText);
   background: color-mix(in srgb, #e5a50d 16%, transparent);
 }
+.betterprompt-autocorrect {
+  color: color-mix(in srgb, #2fbf71 80%, CanvasText);
+  background: color-mix(in srgb, #2fbf71 16%, transparent);
+}
+.betterprompt-autocorrect-off {
+  color: color-mix(in srgb, #e5484d 85%, CanvasText);
+  background: color-mix(in srgb, #e5484d 14%, transparent);
+}
+.betterprompt-autocorrect-fixed {
+  color: color-mix(in srgb, #e5484d 85%, CanvasText);
+  background: color-mix(in srgb, #e5484d 18%, transparent);
+}
+.betterprompt-fix {
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 72ch;
+}
+.betterprompt-fix-label { opacity: 0.75; }
+.betterprompt-fix-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+/* The original word is the one that was wrong: red and struck through. */
+.betterprompt-fix-from {
+  color: #e5484d;
+  font-weight: 600;
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, #e5484d 60%, transparent);
+}
+.betterprompt-fix-arrow { opacity: 0.7; }
+.betterprompt-fix-to { font-weight: 600; }
 .betterprompt-card-recommended {
   border-color: color-mix(in srgb, #2fbf71 65%, CanvasText 10%);
   background: color-mix(in srgb, #2fbf71 10%, transparent);
@@ -650,6 +689,14 @@ export default Plugin.define({
 
     const [terse, setTerse] = createSignal(terseOption);
     const [continuous, setContinuous] = createSignal(continuousOption);
+    // Autocorrect is on by default; `autocorrect: false` in opencode.json or
+    // Alt+A turns it off for this session.
+    const [autocorrectEnabled, setAutocorrectEnabled] = createSignal(
+      option("autocorrect") !== false,
+    );
+    // The last automatic correction, shown briefly in red so the user sees
+    // what changed even though the host composer cannot be decorated.
+    const [lastFix, setLastFix] = createSignal<WordChange[] | undefined>();
     // Paid models for the combine request only; the session effort stays put.
     const [combinePaid, setCombinePaid] = createSignal(
       option("combinePaid") === true,
@@ -702,6 +749,14 @@ export default Plugin.define({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
     let suppressText: string | undefined;
+    /** Words the user undid a correction for; never corrected again this session. */
+    const suppressedWords = new Set<string>();
+    /** The last automatic correction, kept so Backspace or Ctrl+Z can undo it. */
+    let pendingCorrection:
+      { before: string; after: string; words: string[] } | undefined;
+    /** The text the red fix notice was shown for; the next edit hides it. */
+    let fixShownFor: string | undefined;
+    let fixTimer: ReturnType<typeof setTimeout> | undefined;
     /** The in-flight completion, aborted when a newer request starts. */
     let inFlight: AbortController | undefined;
     /** The user dismissed the panel; continuous mode stays quiet until reopened. */
@@ -718,6 +773,30 @@ export default Plugin.define({
       setNotice({ text: message, settings });
       if (noticeTimer) clearTimeout(noticeTimer);
       noticeTimer = setTimeout(() => setNotice(undefined), duration);
+    }
+
+    /** Show the words a correction changed, in red, for a few seconds. */
+    function showFix(changes: WordChange[], text: string) {
+      if (changes.length === 0) return;
+      setLastFix(changes);
+      fixShownFor = text;
+      if (fixTimer) clearTimeout(fixTimer);
+      fixTimer = setTimeout(() => setLastFix(undefined), 4000);
+    }
+
+    function clearFix() {
+      setLastFix(undefined);
+      fixShownFor = undefined;
+      if (fixTimer) {
+        clearTimeout(fixTimer);
+        fixTimer = undefined;
+      }
+    }
+
+    function toggleAutocorrect() {
+      setAutocorrectEnabled((value) => !value);
+      pendingCorrection = undefined;
+      flash(`Autocorrect ${autocorrectEnabled() ? "on" : "off"}`);
     }
 
     function schedule(task: () => void, delay: number) {
@@ -791,6 +870,8 @@ export default Plugin.define({
     function resetChat() {
       dismissed = false;
       suppressText = undefined;
+      pendingCorrection = undefined;
+      clearFix();
       clearCache();
       if (timer) {
         clearTimeout(timer);
@@ -1732,20 +1813,35 @@ export default Plugin.define({
      * if the text has not changed in the meantime.
      */
     function applyCorrection(key: string, event?: KeyboardEvent) {
+      if (!autocorrectEnabled()) return;
       const found = correctionTarget();
       if (!found) return;
       const { target, text } = found;
-      const corrected = autocorrectText(text, { allow, lang, mapOnly });
+      const wordStart = text.search(WORD_END);
+      const word = wordStart >= 0 ? text.slice(wordStart) : "";
+      // A word the user undid stays as typed for the rest of the session.
+      if (word && suppressedWords.has(wordKey(word))) return;
+      const corrected = autocorrectText(text, {
+        allow,
+        lang,
+        mapOnly,
+        skip: suppressedWords,
+      });
       if (corrected !== text) {
         event?.preventDefault();
         event?.stopPropagation();
-        suppressText = corrected + key;
-        target.setText(corrected + key);
+        const after = corrected + key;
+        suppressText = after;
+        pendingCorrection = {
+          before: text,
+          after,
+          words: changedWords(text, corrected),
+        };
+        showFix(wordChanges(text, corrected), after);
+        target.setText(after);
         closePanel();
         return;
       }
-      const wordStart = text.search(WORD_END);
-      const word = wordStart >= 0 ? text.slice(wordStart) : "";
       if (!word) return;
       const applyWord = (fixedWord: string | undefined) => {
         if (!fixedWord || fixedWord === word) return;
@@ -1758,6 +1854,12 @@ export default Plugin.define({
           fixedWord +
           now.slice(wordStart + word.length);
         suppressText = next;
+        pendingCorrection = {
+          before: text,
+          after: next,
+          words: [wordKey(word)],
+        };
+        showFix([{ from: word, to: fixedWord }], next);
         current.setText(next);
       };
       if (corrections.has(word)) {
@@ -1770,6 +1872,28 @@ export default Plugin.define({
         cacheCorrection(word, fixedWord);
         applyWord(fixedWord);
       });
+    }
+
+    /**
+     * Backspace or Ctrl+Z right after an automatic correction puts back exactly
+     * what was typed, and remembers the changed words for the session.
+     */
+    function undoCorrection(event: KeyboardEvent): boolean {
+      const pending = pendingCorrection;
+      if (!pending) return false;
+      const target = composer();
+      if (!target || !composerIsActive(target)) return false;
+      if (target.text() !== pending.after || !cursorAtEnd()) {
+        pendingCorrection = undefined;
+        return false;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      for (const word of pending.words) suppressedWords.add(word);
+      pendingCorrection = undefined;
+      suppressText = pending.before;
+      target.setText(pending.before);
+      return true;
     }
 
     /**
@@ -1835,6 +1959,15 @@ export default Plugin.define({
           }
         }
       }
+      // Undo an automatic correction right after it happened. Backspace is the
+      // habit on phones; Ctrl+Z (Cmd+Z) is the habit on a keyboard.
+      const undo =
+        key === "Backspace" ||
+        ((event.ctrlKey || event.metaKey) &&
+          !event.shiftKey &&
+          !event.altKey &&
+          key.toLowerCase() === "z");
+      if (undo && undoCorrection(event)) return;
       // The host owns Alt+., so the effort chord also accepts the shifted
       // variants (Alt+Shift+. / Alt+Shift+,) which arrive as > and <.
       if (
@@ -2130,6 +2263,17 @@ export default Plugin.define({
       run: () => toggleContinuous(),
     }));
 
+    command(() => ({
+      id: "toggle-autocorrect",
+      title: autocorrectEnabled()
+        ? "Turn off autocorrect"
+        : "Turn on autocorrect",
+      keywords: "autocorrect typo spelling correction override undo",
+      bind: "alt+a",
+      editable: true,
+      run: () => toggleAutocorrect(),
+    }));
+
     function Driver() {
       // The screen stays mounted while the route moves between chats, so the
       // routed session key is what tells the driver it has another composer.
@@ -2146,6 +2290,9 @@ export default Plugin.define({
               routed = route;
               resetChat();
             }
+            // Any edit after a fix hides its notice; the correction itself
+            // arrives here as the text it produced.
+            if (fixShownFor !== undefined && text !== fixShownFor) clearFix();
             if (suppressText !== undefined && text === suppressText) {
               suppressText = undefined;
               return;
@@ -2225,6 +2372,7 @@ export default Plugin.define({
       onCleanup(() => {
         if (timer) clearTimeout(timer);
         if (noticeTimer) clearTimeout(noticeTimer);
+        if (fixTimer) clearTimeout(fixTimer);
       });
 
       return (
@@ -2242,6 +2390,28 @@ export default Plugin.define({
                 </button>
               </Show>
             </div>
+          </Show>
+          <Show when={lastFix()}>
+            {(changes) => (
+              <div
+                class="betterprompt-notice betterprompt-fix"
+                role="status"
+                aria-live="polite"
+              >
+                <span class="betterprompt-fix-label">Autocorrected</span>
+                <For each={changes()}>
+                  {(change) => (
+                    <span class="betterprompt-fix-pair">
+                      <span class="betterprompt-fix-from">{change.from}</span>
+                      <span class="betterprompt-fix-arrow" aria-hidden="true">
+                        →
+                      </span>
+                      <span class="betterprompt-fix-to">{change.to}</span>
+                    </span>
+                  )}
+                </For>
+              </div>
+            )}
           </Show>
           <Panel />
         </>
@@ -2357,6 +2527,20 @@ export default Plugin.define({
               <span class="betterprompt-badge">
                 {label()} · {effort().name}
                 {panel().auto ? " · auto" : ""}
+              </span>
+              <span
+                class="betterprompt-badge betterprompt-autocorrect"
+                classList={{
+                  "betterprompt-autocorrect-off": !autocorrectEnabled(),
+                  "betterprompt-autocorrect-fixed": lastFix() !== undefined,
+                }}
+                title={
+                  autocorrectEnabled()
+                    ? "Autocorrect is on. Alt+A turns it off."
+                    : "Autocorrect is off. Alt+A turns it on."
+                }
+              >
+                Autocorrect {autocorrectEnabled() ? "on" : "off"}
               </span>
               <Show when={panel().loading}>
                 <span class="betterprompt-spinner" />
@@ -2492,6 +2676,9 @@ export default Plugin.define({
                 </span>
                 <span class="betterprompt-key">
                   <kbd>Alt+C</kbd> continuous
+                </span>
+                <span class="betterprompt-key">
+                  <kbd>Alt+A</kbd> autocorrect
                 </span>
                 <span class="betterprompt-key">
                   <kbd>Alt+P</kbd> paid combine
@@ -2976,10 +3163,28 @@ export default Plugin.define({
                 <div>
                   <kbd>Alt+C</kbd> continuous mode
                 </div>
+                <div>
+                  <kbd>Alt+A</kbd> autocorrect on / off
+                </div>
+                <div>
+                  <kbd>Backspace</kbd> / <kbd>Ctrl+Z</kbd> undo the last
+                  autocorrection and leave that word alone
+                </div>
               </div>
             </ui.SettingsRow>
           </ui.SettingsSection>
           <ui.SettingsSection title="Prose">
+            <ui.SettingsRow
+              id="autocorrect"
+              title="Autocorrect"
+              description="Fixes typos as you type. Alt+A toggles it, and Backspace or Ctrl+Z right after a fix restores what you typed and leaves that word alone. Set autocorrect in opencode.json to persist."
+            >
+              <ui.Switch
+                label="Enable autocorrect"
+                checked={autocorrectEnabled()}
+                onChange={(checked) => setAutocorrectEnabled(checked)}
+              />
+            </ui.SettingsRow>
             <ui.SettingsRow
               id="vale"
               title="Vale style check"
@@ -3087,6 +3292,11 @@ export default Plugin.define({
           keywords: "hotkeys keys bindings shortcuts",
         },
         {
+          id: "autocorrect",
+          title: "Autocorrect",
+          keywords: "autocorrect typo spelling correction override undo",
+        },
+        {
           id: "vale",
           title: "Vale style check",
           keywords: "vale prose lint style",
@@ -3137,8 +3347,8 @@ export default Plugin.define({
           panel().suggestions.length,
           text,
         );
-        const label = `${level.name}${mode ? ` · ${mode}` : ""}${terse() ? " · terse" : ""}`;
-        const title = `BetterPrompt ${level.name}: ${order}${terse() ? ", terse output" : ""}. Prompt completion always uses paid models first`;
+        const label = `${level.name}${mode ? ` · ${mode}` : ""}${terse() ? " · terse" : ""}${autocorrectEnabled() ? "" : " · autocorrect off"}`;
+        const title = `BetterPrompt ${level.name}: ${order}${terse() ? ", terse output" : ""}. Autocorrect ${autocorrectEnabled() ? "on" : "off"}. Prompt completion always uses paid models first`;
         return {
           icon,
           // The host owns the capsule and draws no border we can style, so a

@@ -123,11 +123,70 @@ export type AutocorrectOptions = {
   lang?: string;
   /** Extra lowercase words to leave alone. */
   allow?: Iterable<string>;
+  /**
+   * Words the user already rejected, lowercased. They are left exactly as
+   * typed, even when the curated typo map knows them.
+   */
+  skip?: Iterable<string>;
   /** Disable dictionary suggestions and only apply the curated typo map. */
   mapOnly?: boolean;
   /** Dictionary suggestions for a line, keyed by word offset. */
   suggest?: SpellSuggestions;
 };
+
+/** Normalize a word for comparisons: lowercase and straight apostrophes. */
+export function wordKey(word: string): string {
+  return word.toLowerCase().replace(/’/g, "'");
+}
+
+/** One word a correction replaced: the original text and its fix. */
+export type WordChange = { from: string; to: string };
+
+/**
+ * The word pairs a correction changed. Words are paired by position when the
+ * line keeps its word count; otherwise the leftover words are paired in order
+ * ("alot" -> "a lot").
+ */
+export function wordChanges(original: string, corrected: string): WordChange[] {
+  const changes: WordChange[] = [];
+  const before = original.split("\n");
+  const after = corrected.split("\n");
+  const lines = Math.max(before.length, after.length);
+  for (let line = 0; line < lines; line++) {
+    const from = before[line] ?? "";
+    const to = after[line] ?? "";
+    if (from === to) continue;
+    const fromWords = from.match(WORD) ?? [];
+    const toWords = to.match(WORD) ?? [];
+    if (fromWords.length === toWords.length) {
+      for (let i = 0; i < fromWords.length; i++) {
+        if (wordKey(fromWords[i]) !== wordKey(toWords[i]))
+          changes.push({ from: fromWords[i], to: toWords[i] });
+      }
+      continue;
+    }
+    const known = new Set(toWords.map(wordKey));
+    const leftoverFrom = fromWords.filter((word) => !known.has(wordKey(word)));
+    const fromKeys = new Set(fromWords.map(wordKey));
+    const leftoverTo = toWords.filter((word) => !fromKeys.has(wordKey(word)));
+    for (let i = 0; i < leftoverFrom.length; i++) {
+      // "alot" -> "a lot": one original word became several.
+      const to =
+        leftoverFrom.length === 1
+          ? leftoverTo.join(" ")
+          : (leftoverTo[i] ?? "");
+      if (to) changes.push({ from: leftoverFrom[i], to });
+    }
+  }
+  return changes;
+}
+
+/** The words a correction changed, keyed for session suppression. */
+export function changedWords(original: string, corrected: string): string[] {
+  return [
+    ...new Set(wordChanges(original, corrected).map((c) => wordKey(c.from))),
+  ];
+}
 
 /** Ranges of a line that must not be touched (code, URLs, paths, identifiers...). */
 function protectedRanges(line: string): Array<[number, number]> {
@@ -230,6 +289,9 @@ function correctLine(line: string, options: AutocorrectOptions): string {
   const allow = options.allow
     ? new Set([...ALLOW, ...[...options.allow].map((w) => w.toLowerCase())])
     : ALLOW;
+  const skip = options.skip
+    ? new Set([...options.skip].map((w) => w.toLowerCase()))
+    : undefined;
   const canSpell =
     !options.mapOnly &&
     options.suggest &&
@@ -247,6 +309,8 @@ function correctLine(line: string, options: AutocorrectOptions): string {
     if (isProtected(start, end, ranges)) continue;
 
     const lower = word.toLowerCase().replace(/’/g, "'");
+    // A word the user undid a correction for stays exactly as typed.
+    if (skip?.has(lower)) continue;
     const mapped = TYPOS[lower];
     if (mapped) {
       edits.push({ start, end, text: matchCase(word, mapped) });

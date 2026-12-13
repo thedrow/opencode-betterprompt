@@ -106,6 +106,9 @@ export default Plugin.define({
     const lang =
       typeof ctx.options?.lang === "string" ? ctx.options.lang : undefined;
     const mapOnly = ctx.options?.mapOnly === true;
+    // `autocorrect: false` turns off both the composer corrections and the
+    // on-send pass; the GUI's Alt+A toggle only affects the composer.
+    const autocorrectEnabled = ctx.options?.autocorrect !== false;
     const suggest = mapOnly ? undefined : aspellSuggester(lang);
     const ollamaUrl =
       typeof ctx.options?.ollamaUrl === "string"
@@ -135,6 +138,7 @@ export default Plugin.define({
     });
 
     const promptHook = await ctx.session.hook("prompt", (event) => {
+      if (!autocorrectEnabled) return;
       const prompt = event.prompt;
       if (
         prompt.files?.length ||

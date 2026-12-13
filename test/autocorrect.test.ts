@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { autocorrectText, type SpellSuggestions } from "../src/autocorrect.ts";
+import {
+  autocorrectText,
+  changedWords,
+  wordChanges,
+  wordKey,
+  type SpellSuggestions,
+} from "../src/autocorrect.ts";
 
 /** A tiny stand-in for aspell: only knows how to fix "speling". */
 const suggest: SpellSuggestions = (line) => {
@@ -148,6 +154,35 @@ test("leaves technical vocabulary from the compiled dictionary alone", () => {
     autocorrectText("run kubectl now", { suggest: guessing }),
     "run kubectl now",
   );
+});
+
+test("skips words the user already rejected, even curated typos", () => {
+  assert.equal(
+    autocorrectText("teh speling", { suggest, skip: ["teh"] }),
+    "teh spelling",
+  );
+  assert.equal(autocorrectText("teh", { skip: ["TEH"] }), "teh");
+});
+
+test("wordKey normalizes case and curly apostrophes", () => {
+  assert.equal(wordKey("Teh"), "teh");
+  assert.equal(wordKey("Don’t"), "don't");
+});
+
+test("changedWords names the words a correction replaced", () => {
+  assert.deepEqual(changedWords("I saw teh", "I saw the"), ["teh"]);
+  assert.deepEqual(changedWords("alot", "a lot"), ["alot"]);
+  assert.deepEqual(changedWords("same words", "same words"), []);
+});
+
+test("wordChanges keeps the original and fixed spelling", () => {
+  assert.deepEqual(wordChanges("I saw Teh", "I saw The"), [
+    { from: "Teh", to: "The" },
+  ]);
+  assert.deepEqual(wordChanges("alot", "a lot"), [
+    { from: "alot", to: "a lot" },
+  ]);
+  assert.deepEqual(wordChanges("no change", "no change"), []);
 });
 
 test("skips very long text", () => {

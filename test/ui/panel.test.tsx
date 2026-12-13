@@ -484,6 +484,7 @@ describe("BetterPrompt UI", () => {
       "Alt+Shift+,",
       "Alt+T",
       "Alt+C",
+      "Alt+A",
       "Alt+P",
     ]);
     for (const label of [

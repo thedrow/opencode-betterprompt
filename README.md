@@ -52,6 +52,8 @@ autocorrect-on-send behavior is a server plugin and works everywhere.
 | `Alt+Shift+.` / `Alt+Shift+,` | Increase / decrease completion effort |
 | `Alt+T`               | Toggle terse ("caveman") mode             |
 | `Alt+C`               | Toggle continuous mode                   |
+| `Alt+A`               | Toggle autocorrect                       |
+| `Backspace` / `Ctrl+Z` right after a correction | Undo it and leave that word alone for the session |
 | `Esc`                 | Dismiss                                   |
 
 The completion keys are ordinary OpenCode commands, so you can rebind them in
@@ -69,6 +71,7 @@ correction are built into the plugin and are always active in the composer.
         "lang": "en_US",
         "allow": ["kubernetes", "my-project"],
         "mapOnly": false,
+        "autocorrect": true,
         "autocorrectTouch": false,
         "terse": false,
         "autoWord": true,
@@ -108,6 +111,10 @@ correction are built into the plugin and are always active in the composer.
 - `lang` - aspell dictionary language (default `en_US`).
 - `allow` - extra words to never change or complete over.
 - `mapOnly` - set to `true` to skip aspell and only apply the built-in typo map.
+- `autocorrect` - set to `false` to turn autocorrection off (default `true`).
+  `Alt+A` toggles it at runtime, and the panel header and composer pill show
+  its state. Right after a correction, `Backspace` or `Ctrl+Z` restores what
+  you typed and leaves that word alone for the rest of the session.
 - `autocorrectTouch` - set to `true` to autocorrect on phones and tablets.
   Off by default, because mobile keyboards already autocorrect and the plugin
   UI is not shown there.
