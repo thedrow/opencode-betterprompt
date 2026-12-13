@@ -51,3 +51,21 @@ export function aspellSuggester(lang = "en_US"): SpellSuggestions | undefined {
   if (!hasAspell()) return undefined;
   return (line) => aspellSuggestions(line, lang);
 }
+
+/**
+ * Whether aspell knows the word, so an already complete word is not completed
+ * again. Undefined when aspell is unavailable or the check fails.
+ */
+export function aspellKnows(word: string, lang = "en_US"): boolean | undefined {
+  if (!hasAspell()) return undefined;
+  try {
+    const result = spawnSync("aspell", ["list", `--lang=${lang}`], {
+      input: `${word}\n`,
+      encoding: "utf8",
+    });
+    if (result.error || result.status !== 0) return undefined;
+    return result.stdout.trim() === "";
+  } catch {
+    return undefined;
+  }
+}

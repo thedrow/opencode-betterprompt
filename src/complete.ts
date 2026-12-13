@@ -209,6 +209,11 @@ export function parseSuggestions(
   return suggestions;
 }
 
+/** The word being typed at the end of the text, or an empty string. */
+export function trailingWord(text: string): string {
+  return text.match(/[\p{L}\p{M}'’-]+$/u)?.[0] ?? "";
+}
+
 /** The part of a suggestion that is new, for a compact word-mode display. */
 export function completionDelta(base: string, suggestion: string): string {
   let index = 0;

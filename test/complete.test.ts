@@ -8,6 +8,7 @@ import {
   detectTone,
   normalizeWordSuggestion,
   parseSuggestions,
+  trailingWord,
 } from "../src/complete.ts";
 
 test("parses a bare JSON array", () => {
@@ -97,6 +98,13 @@ test("keeps word completions to a single word", () => {
   assert.equal(normalizeWordSuggestion("same", "same"), "same");
   // A completed word at the end of a sentence stays intact.
   assert.equal(normalizeWordSuggestion("Hello ", "Hello world"), "Hello world");
+});
+
+test("finds the word being typed at the end of the text", () => {
+  assert.equal(trailingWord("I received the mes"), "mes");
+  assert.equal(trailingWord("Hello "), "");
+  assert.equal(trailingWord("don't"), "don't");
+  assert.equal(trailingWord(""), "");
 });
 
 test("ships the tuned skill as the default", () => {

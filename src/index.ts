@@ -2,13 +2,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Plugin } from "@opencode/plugin";
-import { aspellSuggester } from "./aspell";
+import { aspellKnows, aspellSuggester } from "./aspell";
 import { autocorrectText } from "./autocorrect";
 import {
   buildCompletionPrompt,
   DEFAULT_COMPLETION_SKILL,
   normalizeWordSuggestion,
   parseSuggestions,
+  trailingWord,
 } from "./complete";
 import { buildHarperRepairPrompt, harperPass, lintHarper } from "./harper";
 import { uniqueModels } from "./models";
@@ -148,6 +149,13 @@ export default Plugin.define({
           return { suggestions: [] };
         }
         const count = typeof request.count === "number" ? request.count : 2;
+        // Completing a word that is already complete only wastes a model call.
+        if (request.mode === "word") {
+          const word = trailingWord(request.text);
+          if (word && aspellKnows(word, lang) === true) {
+            return { suggestions: [] };
+          }
+        }
         const prompt = buildCompletionPrompt({
           mode: request.mode,
           text: request.text,
