@@ -6,6 +6,7 @@ import { aspellSuggester } from "./aspell";
 import { autocorrectText } from "./autocorrect";
 import {
   buildCompletionPrompt,
+  DEFAULT_COMPLETION_SKILL,
   normalizeWordSuggestion,
   parseSuggestions,
 } from "./complete";
@@ -108,11 +109,12 @@ export default Plugin.define({
       typeof ctx.options?.ollamaUrl === "string"
         ? ctx.options.ollamaUrl.replace(/\/+$/, "")
         : "http://127.0.0.1:11434";
-    // Style guide tuned by `npm run optimize` (see evals/).
+    // Style guide tuned by `npm run optimize` (see evals/). The shipped guide
+    // is the default so the skill is live on install; override with the option.
     const completionSkill =
       typeof ctx.options?.completionSkill === "string"
         ? ctx.options.completionSkill
-        : undefined;
+        : DEFAULT_COMPLETION_SKILL;
     // Prose lint pass over full-prompt suggestions; opt out with proselint: false.
     const proselintEnabled = ctx.options?.proselint !== false;
     // Grammar pass over full-prompt suggestions; opt out with harper: false.

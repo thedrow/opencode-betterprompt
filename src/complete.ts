@@ -66,6 +66,17 @@ function clampCount(count: number | undefined): number {
   return Math.max(1, Math.min(6, Math.trunc(count as number)));
 }
 
+/**
+ * The style guide shipped with the plugin. It is used when no
+ * `completionSkill` option is configured, so the tuned skill is live on
+ * install. Keep it in sync with evals/skill.md (guarded by a test).
+ */
+export const DEFAULT_COMPLETION_SKILL = `# Completion style guide
+
+- Prefer concrete, runnable wording over vague advice.
+- Keep every path, name and constraint the author already wrote.
+- Never explain the suggestion; return only the resulting text.`;
+
 export function buildCompletionPrompt(request: CompletionRequest): string {
   const count = clampCount(request.count);
   const text =

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   buildCompletionPrompt,
   completionDelta,
+  DEFAULT_COMPLETION_SKILL,
   detectTone,
   normalizeWordSuggestion,
   parseSuggestions,
@@ -95,6 +97,25 @@ test("keeps word completions to a single word", () => {
   assert.equal(normalizeWordSuggestion("same", "same"), "same");
   // A completed word at the end of a sentence stays intact.
   assert.equal(normalizeWordSuggestion("Hello ", "Hello world"), "Hello world");
+});
+
+test("ships the tuned skill as the default", () => {
+  const file = readFileSync(
+    new URL("../evals/skill.md", import.meta.url),
+    "utf8",
+  );
+  assert.equal(DEFAULT_COMPLETION_SKILL, file.trimEnd());
+});
+
+test("includes the default skill in the prompt", () => {
+  const prompt = buildCompletionPrompt({
+    mode: "word",
+    text: "hello wor",
+    count: 1,
+    skill: DEFAULT_COMPLETION_SKILL,
+  });
+  assert.match(prompt, /STYLE GUIDE/);
+  assert.match(prompt, /Never explain the suggestion/);
 });
 
 test("detects the author's tone", () => {
