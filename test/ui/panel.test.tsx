@@ -1,4 +1,4 @@
-import { Command, ComposerPill, Slot } from "@opencode/plugin/gui";
+import { Command, ComposerPill, Slot, Style } from "@opencode/plugin/gui";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -107,6 +107,21 @@ function text(container: HTMLElement, selector: string): string {
   return container.querySelector(selector)?.textContent ?? "";
 }
 
+/** The stylesheet the plugin hands the host, applied so layout can be read. */
+function applyStyles(behavior: Behavior): HTMLStyleElement {
+  const entry = behavior.added.find((item) => item.component === Style);
+  if (!entry) throw new Error("the plugin did not register its stylesheet");
+  const style = document.createElement("style");
+  style.textContent = entry.props as string;
+  document.head.appendChild(style);
+  return style;
+}
+
+/** A CSS pixel length as a number, so sizes can be compared. */
+function px(value: string): number {
+  return Number.parseFloat(value);
+}
+
 function pill(behavior: Behavior) {
   const entry = behavior.added.find((item) => item.component === ComposerPill);
   if (!entry) throw new Error("the plugin did not register the effort pill");
@@ -164,6 +179,52 @@ describe("BetterPrompt UI", () => {
     const logo = behavior.container.querySelector(".betterprompt-logo svg");
     expect(logo).not.toBeNull();
     expect(logo?.querySelector("title")?.textContent).toBe("BetterPrompt");
+    // Labelled, and not hidden from assistive tech: the mark is the only
+    // thing naming the panel.
+    expect(logo?.getAttribute("role")).toBe("img");
+    expect(logo?.getAttribute("aria-label")).toBe("BetterPrompt");
+    expect(
+      behavior.container
+        .querySelector(".betterprompt-logo")
+        ?.getAttribute("aria-hidden"),
+    ).toBeNull();
+  });
+
+  it("gives the logo a visible size and its own paint", async () => {
+    behavior = createBehavior();
+    const style = applyStyles(behavior);
+    try {
+      behavior.setText("We fixed the login bug");
+      await advance(900);
+
+      const mark = behavior.container.querySelector(".betterprompt-logo");
+      const svg = mark?.querySelector("svg");
+      if (!mark || !svg) throw new Error("the panel has no logo");
+
+      // The panel's font-size is 11px, so an em-sized mark rendered at 14px
+      // of hairline stroke and was invisible in the app. Pin it in px.
+      const box = getComputedStyle(mark);
+      expect(px(box.width)).toBeGreaterThanOrEqual(20);
+      expect(px(box.height)).toBeGreaterThanOrEqual(20);
+      expect(box.opacity).toBe("1");
+
+      const art = getComputedStyle(svg);
+      expect(px(art.width)).toBeGreaterThanOrEqual(16);
+      expect(px(art.height)).toBeGreaterThanOrEqual(16);
+      // Paint comes from the plugin's own rules, so a host rule such as
+      // `svg { fill: currentColor }` cannot flood or erase the drawing.
+      expect(art.stroke).toBe("currentColor");
+      expect(art.fill).toBe("none");
+      expect(px(art.strokeWidth)).toBeGreaterThanOrEqual(2);
+      expect(svg.getAttribute("fill")).toBeNull();
+      expect(svg.getAttribute("stroke")).toBeNull();
+
+      const spark = svg.querySelector(".betterprompt-logo-spark");
+      expect(spark).not.toBeNull();
+      expect(getComputedStyle(spark as Element).fill).toBe("currentColor");
+    } finally {
+      style.remove();
+    }
   });
 
   it("accepts a suggestion into the composer from the card", async () => {

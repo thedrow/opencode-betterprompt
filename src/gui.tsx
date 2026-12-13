@@ -179,15 +179,35 @@ const CSS = `
   height: var(--betterprompt-panel-height, 25vh);
   overflow: hidden;
 }
-.betterprompt-head { display: flex; align-items: center; gap: 6px; min-height: 16px; flex: none; }
+.betterprompt-head { display: flex; align-items: center; gap: 6px; min-height: 22px; flex: none; }
 .betterprompt-logo {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  width: 1.3em;
-  height: 1.3em;
-  opacity: 0.85;
+  /* Sized in px, not em: the panel's font-size is 11px, so an em-sized mark
+     came out at 14px of hairline stroke and read as a smudge. */
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  opacity: 1;
+  color: AccentColor;
+  background: color-mix(in srgb, AccentColor 16%, transparent);
+  border: 1px solid color-mix(in srgb, AccentColor 55%, transparent);
 }
-.betterprompt-logo svg { width: 100%; height: 100%; }
+.betterprompt-logo svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  /* Paint from CSS rather than presentation attributes: any host rule on the
+     svg element outranks an attribute and would flood or erase the drawing. */
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.betterprompt-logo .betterprompt-logo-spark { fill: currentColor; stroke: none; }
 .betterprompt-badge {
   padding: 0 6px;
   border-radius: 999px;
@@ -1598,22 +1618,14 @@ export default Plugin.define({
             style={`--betterprompt-panel-height: ${panelHeight()};`}
           >
             <div class="betterprompt-head">
-              <span class="betterprompt-logo" aria-hidden="true">
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
+              <span class="betterprompt-logo" title="BetterPrompt">
+                <svg viewBox="0 0 24 24" role="img" aria-label="BetterPrompt">
                   <title>BetterPrompt</title>
                   <path d="M4.5 19.5l3.6-.9 10-10a1.9 1.9 0 0 0-2.7-2.7l-10 10-.9 3.6z" />
                   <path d="M13.6 7.4l3 3" />
                   <path
+                    class="betterprompt-logo-spark"
                     d="M19.5 2.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"
-                    fill="currentColor"
-                    stroke="none"
                   />
                 </svg>
               </span>
