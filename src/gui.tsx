@@ -274,8 +274,8 @@ export default Plugin.define({
 
     /** The last model that answered, per mode, so an exhausted model is skipped next time. */
     const preferred: Partial<Record<CompletionMode, { model: CompletionModel; at: number }>> = {}
-    /** Smoothed request duration per mode, used for the ETA. */
-    const durations: Partial<Record<CompletionMode, number>> = {}
+    /** Recent request durations per mode, used for the ETA. */
+    const durations: Partial<Record<CompletionMode, number[]>> = {}
     /** Backoff state shared by automatic requests. */
     let failure: { message: string; attempt: number; until: number } | undefined
     /** Timestamp of the last effort key handled by the DOM listener. */
@@ -369,11 +369,18 @@ export default Plugin.define({
       return Math.min(60_000, 2_000 * 2 ** Math.max(0, attempt - 1))
     }
 
+    /** Drop a failure once its backoff window has passed, so the next one is a new episode. */
+    function expireFailure() {
+      if (failure !== undefined && Date.now() >= failure.until) failure = undefined
+    }
+
     function inBackoff(): boolean {
-      return failure !== undefined && Date.now() < failure.until
+      expireFailure()
+      return failure !== undefined
     }
 
     function recordFailure(message: string, auto: boolean) {
+      expireFailure()
       const attempt = (failure?.attempt ?? 0) + 1
       const until = Date.now() + backoffDelay(attempt)
       const first = failure === undefined
@@ -400,14 +407,20 @@ export default Plugin.define({
       return clean.length > 140 ? `${clean.slice(0, 137)}…` : clean
     }
 
-    /** Rough ETA from the smoothed duration of earlier requests in this mode. */
+    /** Rough ETA from the median of the last few requests in this mode. */
     function estimate(mode: CompletionMode): number {
-      return Math.round(durations[mode] ?? 1500)
+      const samples = durations[mode]
+      if (!samples || samples.length === 0) return 1500
+      const sorted = [...samples].sort((a, b) => a - b)
+      const middle = sorted.length >> 1
+      return Math.round(sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2)
     }
 
     function recordDuration(mode: CompletionMode, ms: number) {
-      const previous = durations[mode]
-      durations[mode] = previous ? previous * 0.7 + ms * 0.3 : ms
+      const samples = durations[mode] ?? []
+      samples.push(ms)
+      if (samples.length > 5) samples.shift()
+      durations[mode] = samples
     }
 
     async function request(mode: CompletionMode, options: { auto?: boolean } = {}) {
@@ -418,8 +431,12 @@ export default Plugin.define({
 
       const auto = options.auto === true
       if (auto && inBackoff()) return
-      const count = auto ? 1 : countFor(mode)
       const models = modelChain(mode)
+      if (models.length === 0) {
+        flash("No completion model configured. Set quickModel or smartModel.", true)
+        return
+      }
+      const count = auto ? 1 : countFor(mode)
       const id = ++sequence
       const startedAt = Date.now()
       setPanel({
@@ -528,6 +545,9 @@ export default Plugin.define({
 
     const PUNCTUATION = new Set([",", ".", ";", ":", "!", "?"])
 
+    /** The end of a word: letters and combining marks in any script, plus inner apostrophes. */
+    const WORD_END = /[\p{L}\p{M}'’-]+$/u
+
     function activeEditor(): HTMLElement | undefined {
       if (typeof document === "undefined") return undefined
       const active = document.activeElement
@@ -558,7 +578,7 @@ export default Plugin.define({
       if (!target || !composerIsActive(target)) return undefined
       const text = target.text()
       if (!text || /\s$/.test(text)) return undefined
-      if (!/[A-Za-z'’-]$/.test(text)) return undefined
+      if (!WORD_END.test(text)) return undefined
       if (!cursorAtEnd()) return undefined
       return { target, text }
     }
@@ -570,6 +590,17 @@ export default Plugin.define({
       } catch {
         return undefined
       }
+    }
+
+    /** Server word fixes, including misses, so each word is asked about once. */
+    const corrections = new Map<string, string | undefined>()
+
+    function cacheCorrection(word: string, fixed: string | undefined) {
+      if (!corrections.has(word) && corrections.size >= 200) {
+        const oldest = corrections.keys().next().value
+        if (oldest !== undefined) corrections.delete(oldest)
+      }
+      corrections.set(word, fixed)
     }
 
     /**
@@ -591,11 +622,10 @@ export default Plugin.define({
         closePanel()
         return
       }
-      const wordStart = text.search(/[A-Za-z'’-]+$/)
+      const wordStart = text.search(WORD_END)
       const word = wordStart >= 0 ? text.slice(wordStart) : ""
-      void correctOnServer(text).then((fixed) => {
-        if (!fixed || fixed === text || wordStart < 0 || !word) return
-        const fixedWord = /[A-Za-z'’-]+$/.exec(fixed)?.[0]
+      if (!word) return
+      const applyWord = (fixedWord: string | undefined) => {
         if (!fixedWord || fixedWord === word) return
         const current = composer()
         if (!current) return
@@ -604,6 +634,16 @@ export default Plugin.define({
         const next = now.slice(0, wordStart) + fixedWord + now.slice(wordStart + word.length)
         suppressText = next
         current.setText(next)
+      }
+      if (corrections.has(word)) {
+        applyWord(corrections.get(word))
+        return
+      }
+      void correctOnServer(text).then((fixed) => {
+        if (fixed === undefined) return
+        const fixedWord = WORD_END.exec(fixed)?.[0]
+        cacheCorrection(word, fixedWord)
+        applyWord(fixedWord)
       })
     }
 
@@ -615,6 +655,7 @@ export default Plugin.define({
         if (!target || !composerIsActive(target)) return
         event.preventDefault()
         event.stopPropagation()
+        if (event.repeat) return
         effortHandledAt = Date.now()
         changeEffort(key === "." ? 1 : -1)
         return
@@ -776,7 +817,7 @@ export default Plugin.define({
 
             if (!autoWordEnabled) return
             if (!target.focused()) return
-            if (text.length < 2 || !/[A-Za-z'’-]$/.test(text)) return
+            if (text.length < 2 || !WORD_END.test(text)) return
 
             schedule(() => {
               if (!untrack(panel).open) void request("word", { auto: true })
@@ -821,11 +862,16 @@ export default Plugin.define({
       }
 
       const [tick, setTick] = createSignal(0)
-      createEffect(() => {
-        if (!panel().loading) return
-        const interval = setInterval(() => setTick((value) => value + 1), 250)
-        onCleanup(() => clearInterval(interval))
-      })
+      createEffect(
+        on(
+          () => panel().loading,
+          (loading) => {
+            if (!loading) return
+            const interval = setInterval(() => setTick((value) => value + 1), 250)
+            onCleanup(() => clearInterval(interval))
+          },
+        ),
+      )
       const elapsed = () => {
         tick()
         const started = panel().startedAt
@@ -834,7 +880,10 @@ export default Plugin.define({
       const status = () => {
         const state = panel()
         if (state.loading) {
-          return `${(elapsed() / 1000).toFixed(1)}s / ~${((state.eta ?? 0) / 1000).toFixed(1)}s`
+          const elapsedMs = elapsed()
+          const eta = state.eta ?? 0
+          if (eta > 0 && elapsedMs > eta) return `${(elapsedMs / 1000).toFixed(1)}s · slower than usual`
+          return `${(elapsedMs / 1000).toFixed(1)}s / ~${(Math.max(eta, elapsedMs) / 1000).toFixed(1)}s`
         }
         if (state.error !== undefined || state.duration === undefined) return ""
         const count = state.suggestions.length
