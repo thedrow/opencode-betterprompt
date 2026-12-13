@@ -1,3 +1,17 @@
 node_modules/
 *.log
 .DS_Store
+.devenv
+.devenv*
+.direnv
+result
+result-*
+.env
+.pre-commit-config.yaml
+.debtmap.toml
+mise.toml
+/junit/
+/act_run.log
+.lycheecache
+__pycache__/
+*.py[cod]

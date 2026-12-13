@@ -163,3 +163,19 @@ computed locally from measured durations; it does not spend an extra model call.
 `npm test` runs the unit tests plus a headless end-to-end test that starts a real
 OpenCode server (`opencode serve`) with an isolated HOME, loads the local plugin,
 and calls its RPC. It skips when `opencode` or `aspell` is not installed.
+
+## Development environment
+
+Scaffolded with Copier from `devenv-stdlib/devenv-stdlib-template`, so this
+repository is a devenv-stdlib project: framework presets, tools, linters and
+policies come from the `devenv-stdlib` input pinned in `devenv.yaml`, composed
+in `devenv.nix` and `presets/`. `devenv.local.nix` enables JavaScript/TypeScript.
+
+```bash
+devenv shell
+npm test
+```
+
+`aspell` is provided by the shell for the server-side dictionary. Copier
+metadata lives in `.copier-answers.yml`; refresh the scaffold with
+`copier update`.

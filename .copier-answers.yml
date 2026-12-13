@@ -1,0 +1,20 @@
+# Changes here will be overwritten by Copier; NEVER edit manually.
+# `copier update` reads these answers to re-render the template and 3-way
+# merge the result into your project.
+_commit: f4df0e1
+_src_path: gh:devenv-stdlib/devenv-stdlib-template
+devenv_version: 2.4.0
+enable_agent_docs: true
+enable_ci: true
+enable_devcontainer: false
+enable_go: false
+enable_javascript: true
+enable_python: false
+enable_rust: false
+enable_starter_presets: true
+nodejs_min: '26'
+project_description: 'OpenCode Desktop typing assistant: autocorrect, completions
+    and effort controls.'
+project_name: WriteAssist
+project_slug: opencode-writeassist
+stdlib_ref: main
