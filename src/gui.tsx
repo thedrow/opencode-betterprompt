@@ -1252,54 +1252,59 @@ export default Plugin.define({
         <div class="writeassist-settings-list">
           <Show when={info()}>
             {(current) => (
-              <Show
-                when={current().available}
-                fallback={
-                  <>
-                    <div>Install Ollama, then pull a tiny model:</div>
-                    <code>ollama pull {tiny}</code>
+              <>
+                <Show
+                  when={current().available}
+                  fallback={
+                    <>
+                      <div>
+                        Ollama is not running. Install it, then pull a tiny
+                        model:
+                      </div>
+                      <code>ollama pull {tiny}</code>
+                    </>
+                  }
+                >
+                  <div>
+                    Ollama is running
+                    {current().models.length > 0
+                      ? ` (${current().models.length} models installed)`
+                      : ""}
+                    .
+                  </div>
+                  <Show when={pull().state === "pulling"}>
                     <div>
-                      Then set <code>localModels</code> to{" "}
+                      Downloading {tiny}: {pull().status ?? "starting"}
+                      {percent() !== undefined ? ` · ${percent()}%` : ""}
+                    </div>
+                    <div class="writeassist-progress">
+                      <span style={{ width: `${percent() ?? 5}%` }} />
+                    </div>
+                  </Show>
+                  <Show when={pull().state === "done"}>
+                    <div>
+                      Downloaded {tiny}. Set <code>localModels</code> to{" "}
                       <code>["ollama/{tiny}"]</code>.
                     </div>
-                  </>
-                }
-              >
-                <div>
-                  Ollama is running
-                  {current().models.length > 0
-                    ? ` (${current().models.length} models installed)`
-                    : ""}
-                  .
-                </div>
-                <Show when={pull().state === "pulling"}>
-                  <div>
-                    Downloading {tiny}: {pull().status ?? "starting"}
-                    {percent() !== undefined ? ` · ${percent()}%` : ""}
-                  </div>
-                  <div class="writeassist-progress">
-                    <span style={{ width: `${percent() ?? 5}%` }} />
-                  </div>
-                </Show>
-                <Show when={pull().state === "done"}>
-                  <div>
-                    Downloaded {tiny}. Set <code>localModels</code> to{" "}
-                    <code>["ollama/{tiny}"]</code>.
-                  </div>
-                </Show>
-                <Show when={pull().state === "error"}>
-                  <div>Download failed: {pull().error}</div>
+                  </Show>
+                  <Show when={pull().state === "error"}>
+                    <div>Download failed: {pull().error}</div>
+                  </Show>
                 </Show>
                 <div class="writeassist-settings-actions">
                   <button
                     type="button"
                     class="writeassist-button"
-                    disabled={pull().state === "pulling"}
+                    disabled={
+                      !current().available || pull().state === "pulling"
+                    }
                     onClick={() => void start()}
                   >
                     {pull().state === "pulling"
                       ? "Downloading…"
-                      : `Download ${tiny}`}
+                      : current().available
+                        ? `Download ${tiny}`
+                        : `Download ${tiny} (Ollama not running)`}
                   </button>
                   <button
                     type="button"
@@ -1309,7 +1314,7 @@ export default Plugin.define({
                     Refresh
                   </button>
                 </div>
-              </Show>
+              </>
             )}
           </Show>
           <div class="writeassist-settings-actions">
