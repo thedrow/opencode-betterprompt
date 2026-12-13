@@ -307,7 +307,8 @@ export default Plugin.define({
         byIndex < effortLevels.length
       )
         return byIndex;
-      return Math.min(1, effortLevels.length - 1);
+      // Start at the lowest effort: responsiveness first, escalate on demand.
+      return 0;
     })();
 
     type Notice = { text: string; settings?: boolean };
