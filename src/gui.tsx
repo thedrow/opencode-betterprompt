@@ -271,6 +271,11 @@ export default Plugin.define({
     const rawLang = option("lang");
     const lang = typeof rawLang === "string" ? rawLang : undefined;
     const mapOnly = option("mapOnly") === true;
+    // Phones and tablets already have keyboard autocorrect, and the plugin's
+    // UI is not shown there, so only correct on touch devices when asked.
+    const coarsePointer =
+      typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+    const autocorrectTouch = option("autocorrectTouch") === true;
     const rawQuick = option("quickModel");
     const rawSmart = option("smartModel");
     const quickModel = typeof rawQuick === "string" ? rawQuick : undefined;
@@ -795,6 +800,7 @@ export default Plugin.define({
       }
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (key !== " " && !PUNCTUATION.has(key)) return;
+      if (coarsePointer && !autocorrectTouch) return;
       applyCorrection(key, event);
     }
 

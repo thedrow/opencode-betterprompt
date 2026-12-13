@@ -63,6 +63,7 @@ correction are built into the plugin and are always active in the composer.
         "lang": "en_US",
         "allow": ["kubernetes", "my-project"],
         "mapOnly": false,
+        "autocorrectTouch": false,
         "autoWord": true,
         "autoWordDelay": 900,
         "refreshDelay": 700,
@@ -87,6 +88,9 @@ correction are built into the plugin and are always active in the composer.
 - `lang` - aspell dictionary language (default `en_US`).
 - `allow` - extra words to never change or complete over.
 - `mapOnly` - set to `true` to skip aspell and only apply the built-in typo map.
+- `autocorrectTouch` - set to `true` to autocorrect on phones and tablets.
+  Off by default, because mobile keyboards already autocorrect and the plugin
+  UI is not shown there.
 - `autoWord` - show a word completion while typing (default `true`).
 - `autoWordDelay` - milliseconds to wait before the automatic word hint
   (default `900`).
