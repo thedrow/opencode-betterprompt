@@ -1,0 +1,249 @@
+import { Command, ComposerPill, Slot } from "@opencode/plugin/gui";
+import { createSignal } from "solid-js";
+import { render } from "solid-js/web";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import plugin from "../../src/gui.tsx";
+
+type Added = { component: unknown; props: unknown };
+
+type Behavior = {
+  container: HTMLElement;
+  added: Added[];
+  setText: (text: string) => void;
+  complete: ReturnType<typeof vi.fn>;
+  settings: ReturnType<typeof vi.fn>;
+  run: (id: string) => void;
+  dispose: () => void;
+};
+
+function createBehavior(options: Record<string, unknown> = {}): Behavior {
+  const [text, setText] = createSignal("");
+  const setTextMock = vi.fn((value: string) => setText(value));
+  const settings = vi.fn();
+  const complete = vi.fn(async () => ({
+    suggestions: ["We fixed the login bug by retrying the request."],
+    model: { providerID: "subq", modelID: "savant" },
+  }));
+  const added: Added[] = [];
+  const composer = {
+    text,
+    focused: () => true,
+    setText: setTextMock,
+
+    focus: vi.fn(),
+    model: () => ({
+      providerID: "subq",
+      modelID: "subq-savant-1.4",
+      variant: "max",
+    }),
+  };
+  const base: Record<string, unknown> = {
+    id: "writeassist",
+    options,
+    add: (component: unknown, props: unknown) =>
+      added.push({ component, props }),
+    screen: { current: () => ({ composer }) },
+    client: {
+      rpc: () => ({
+        complete,
+        correct: vi.fn(async () => undefined),
+        ollama: vi.fn(async () => ({ available: false, models: [] })),
+        pull: vi.fn(async () => ({ state: "idle" })),
+      }),
+    },
+    layout: { settings },
+    system: { openExternal: vi.fn() },
+  };
+  // Any other host API the setup touches becomes a harmless stub.
+  const ctx = new Proxy(base, {
+    get(target, prop) {
+      if (prop in target) return target[prop as string];
+      return () => undefined;
+    },
+  }) as unknown as Parameters<NonNullable<typeof plugin.setup>>[0];
+  plugin.setup?.(ctx);
+
+  const slot = added.find((entry) => entry.component === Slot);
+  if (!slot) throw new Error("the plugin did not register a slot");
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const dispose = render(
+    () => (slot.props as { render: () => unknown }).render() as never,
+    container,
+  );
+
+  const run = (id: string) => {
+    const entry = added.find(
+      (item) =>
+        item.component === Command &&
+        (item.props as () => { id: string })().id === id,
+    );
+    if (!entry) throw new Error(`command ${id} is not registered`);
+    (entry.props as () => { run: () => void })().run();
+  };
+
+  return {
+    container,
+    added,
+    setText: setTextMock,
+    complete,
+    settings,
+    run,
+    dispose,
+  };
+}
+
+const flush = async () => {
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+};
+
+async function advance(ms: number) {
+  await vi.advanceTimersByTimeAsync(ms);
+  await flush();
+}
+
+function text(container: HTMLElement, selector: string): string {
+  return container.querySelector(selector)?.textContent ?? "";
+}
+
+function pill(behavior: Behavior) {
+  const entry = behavior.added.find((item) => item.component === ComposerPill);
+  if (!entry) throw new Error("the plugin did not register the effort pill");
+  return (
+    entry.props as {
+      show: () => { label: string; title: string; icon: string };
+    }
+  ).show();
+}
+
+describe("WriteAssist UI", () => {
+  let behavior: Behavior | undefined;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    document.body.innerHTML = "";
+  });
+
+  afterEach(() => {
+    behavior?.dispose();
+    behavior = undefined;
+    vi.useRealTimers();
+  });
+
+  it("shows an automatic word suggestion in the panel after the delay", async () => {
+    behavior = createBehavior();
+    behavior.setText("We fixed the login bug");
+
+    expect(behavior.container.querySelector(".writeassist-panel")).toBeNull();
+    await advance(900);
+
+    expect(behavior.complete).toHaveBeenCalledTimes(1);
+    expect((behavior.complete.mock.calls[0] as unknown[])[0]).toMatchObject({
+      mode: "word",
+      count: 1,
+    });
+    expect(text(behavior.container, ".writeassist-badge")).toContain(
+      "Word · low · auto",
+    );
+    expect(text(behavior.container, ".writeassist-preview")).toContain(
+      "We fixed the login bug by retrying",
+    );
+  });
+
+  it("accepts a suggestion into the composer from the card", async () => {
+    behavior = createBehavior();
+    behavior.setText("We fixed the login bug");
+
+    behavior.run("complete-word");
+    await flush();
+
+    const card =
+      behavior.container.querySelector<HTMLButtonElement>(".writeassist-card");
+    expect(card).not.toBeNull();
+    card?.click();
+
+    expect(behavior.setText).toHaveBeenCalledWith(
+      "We fixed the login bug by retrying the request.",
+    );
+    expect(behavior.container.querySelector(".writeassist-panel")).toBeNull();
+  });
+
+  it("cycles suggestions with the next button", async () => {
+    behavior = createBehavior();
+    behavior.complete.mockResolvedValue({
+      suggestions: ["first suggestion", "second suggestion"],
+      model: { providerID: "subq", modelID: "savant" },
+    });
+    behavior.setText("We fixed the login bug");
+
+    behavior.run("complete-word");
+    await flush();
+
+    expect(
+      [...behavior.container.querySelectorAll(".writeassist-muted")].some(
+        (element) => element.textContent?.includes("1/2"),
+      ),
+    ).toBe(true);
+    const next = behavior.container.querySelector<HTMLButtonElement>(
+      'button[title="Next suggestion (Tab)"]',
+    );
+    next?.click();
+    expect(
+      behavior.container.querySelector(".writeassist-card-active")?.textContent,
+    ).toContain("second suggestion");
+  });
+
+  it("closes the panel with the close button", async () => {
+    behavior = createBehavior();
+    behavior.setText("We fixed the login bug");
+
+    behavior.run("complete-word");
+    await flush();
+    expect(
+      behavior.container.querySelector(".writeassist-panel"),
+    ).not.toBeNull();
+
+    behavior.container
+      .querySelector<HTMLButtonElement>('button[title="Close (Esc)"]')
+      ?.click();
+    expect(behavior.container.querySelector(".writeassist-panel")).toBeNull();
+  });
+
+  it("renders the added part of a paragraph suggestion as ghost text", async () => {
+    behavior = createBehavior();
+    behavior.setText("We fixed the login bug by");
+    behavior.complete.mockResolvedValue({
+      suggestions: ["We fixed the login bug by retrying the request."],
+      model: { providerID: "subq", modelID: "savant" },
+    });
+
+    behavior.run("complete-paragraph");
+    await flush();
+
+    expect(text(behavior.container, ".writeassist-ghost")).toBe(
+      " retrying the request.",
+    );
+  });
+
+  it("labels the effort pill local only when a local model is configured", () => {
+    behavior = createBehavior();
+
+    expect(pill(behavior).label).toBe("low");
+    expect(pill(behavior).title).toContain("no local model configured");
+    behavior.dispose();
+    behavior = undefined;
+
+    behavior = createBehavior({ localModels: ["ollama/qwen2.5:0.5b"] });
+    expect(pill(behavior).label).toBe("low · local");
+    expect(pill(behavior).title).toContain("local models first");
+  });
+
+  it("shows paid mode for the paid effort level", () => {
+    behavior = createBehavior();
+    behavior.run("increase-effort");
+    behavior.run("increase-effort");
+
+    expect(pill(behavior).label).toBe("high · paid");
+    expect(pill(behavior).icon).toBe("bolt");
+  });
+});

@@ -187,6 +187,14 @@ computed locally from measured durations; it does not spend an extra model call.
 OpenCode server (`opencode serve`) with an isolated HOME, loads the local plugin,
 and calls its RPC. It skips when `opencode` or `aspell` is not installed.
 
+`npm run test:e2e` runs the optimizer end to end against the running OpenCode
+server with a real model (live model calls, so it is opt-in via
+`WRITEASSIST_E2E=1`). `WRITEASSIST_E2E_MODEL` overrides the model.
+
+`npm run test:ui` renders the plugin's GUI in happy-dom with Vitest: the panel,
+ghost text, suggestion cycling, and the effort pill are exercised through the
+same host APIs the desktop app provides.
+
 `npm run optimize` tunes the completion style guide with a local
 SkillOpt-style loop: it scores completions against the rubric in
 `evals/completion-cases.json`, asks the model for one bounded guide edit, and
