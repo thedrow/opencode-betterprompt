@@ -90,6 +90,7 @@ correction are built into the plugin and are always active in the composer.
         "valeConfig": "/home/you/.vale.ini",
         "valeStyle": "Microsoft",
         "harper": true,
+        "feedback": true,
         "effort": "medium",
         "combineEffort": "medium",
         "combinePaid": false,
@@ -166,6 +167,10 @@ correction are built into the plugin and are always active in the composer.
 - `harper` - check full-prompt completions with
   [Harper](https://writewithharper.com), a local grammar checker (default
   `true`). See [Grammar checks](#grammar-checks).
+- `feedback` - record what you do with each suggestion (accept, combine, skip,
+  regenerate) in `$XDG_STATE_HOME/betterprompt/feedback.jsonl` so
+  `npm run optimize` can learn from it (default `true`). See
+  [Feedback](#feedback).
 - `effort` - initial effort level, by name or index (default `medium`).
 - `combineEffort` - effort level used for the one request that merges a
   multi-selection (default `medium`). It selects the model, variant and reasoning
@@ -303,6 +308,39 @@ While a completion runs, the suggestion bar shows a spinner, the elapsed time,
 and an ETA estimated from earlier requests in the same mode. The estimate is
 computed locally from measured durations; it does not spend an extra model call.
 
+## Feedback
+
+Every accept, combine, skip and regenerate of a suggestion is appended as one
+JSON object per line to
+`$XDG_STATE_HOME/betterprompt/feedback.jsonl`
+(`~/.local/state/betterprompt/feedback.jsonl` when `XDG_STATE_HOME` is unset).
+Set `feedback: false` to disable it. Writing is best effort: a missing or
+read-only directory never affects a completion and never shows an error.
+
+Each line is one event:
+
+```json
+{"at":1765990000000,"action":"skip","mode":"paragraph","effort":"medium","index":0,"count":3,"recommended":true,"text":"We fixed the login bug by","suggestion":"We fixed the login bug by retrying the request.","weight":3}
+```
+
+- `action` - `accept`, `combine` (a multi-selection merged into one text),
+  `skip` or `regenerate`.
+- `mode` / `effort` - the completion mode and effort level that produced the
+  suggestion.
+- `index` / `count` - the suggestion's position and the batch size.
+- `recommended` - the suggestion was the first, recommended card (`index` 0).
+- `text` - the composer text the suggestion was requested for.
+- `suggestion` - the text the user accepted, skipped or regenerated.
+- `weight` - preference strength: a skip of the recommended suggestion weighs
+  3, every other event weighs 1.
+
+The log keeps the newest 5000 events; older ones are dropped when it rotates.
+`npm run optimize` reads the log by default and merges the derived cases with
+the static rubric: an accepted suggestion becomes a positive case expecting
+that text, a skipped one becomes a negative case, and a recommended skip is
+duplicated by its weight. Pass `--feedback <path>` to read another file, or
+`--feedback ""` to ignore feedback.
+
 ## Development
 
 `npm test` runs the unit tests plus a headless end-to-end test that starts a real
@@ -323,7 +361,9 @@ SkillOpt-style loop: it scores completions against the rubric in
 keeps the edit only when the validation split improves. Model calls go through
 the local OpenCode server and default to the free `subq/subq-savant-1.4` model
 at the `max` reasoning variant. Pass `--dry-run` to score without editing, or
-`--epochs N --count N` to change the budget. A failed model call is reported
+`--epochs N --count N` to change the budget. `--feedback <path>` selects the
+feedback log (default `$XDG_STATE_HOME/betterprompt/feedback.jsonl`); an empty
+string ignores feedback. A failed model call is reported
 once; the loop then keeps the best guide so far.
 
 ## Development environment

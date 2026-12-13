@@ -9,6 +9,7 @@
  * Usage:
  *   npm run optimize -- [--epochs 3] [--cases evals/completion-cases.json]
  *     [--skill evals/skill.md] [--out evals/best_skill.md]
+ *     [--feedback ~/.local/state/betterprompt/feedback.jsonl]
  *     [--model subq/subq-savant-1.4] [--variant max] [--count 2]
  *     [--validation-every 3] [--dry-run]
  */
@@ -17,6 +18,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { buildCompletionPrompt, parseSuggestions } from "../src/complete.ts";
+import {
+  defaultFeedbackPath,
+  feedbackCasesFromFile,
+  mergeOptimizerCases,
+} from "../src/feedback.ts";
 import {
   applyEdit,
   buildReflectionPrompt,
@@ -36,6 +42,7 @@ const { values } = parseArgs({
     model: { type: "string", default: "subq/subq-savant-1.4" },
     variant: { type: "string", default: "max" },
     count: { type: "string", default: "2" },
+    feedback: { type: "string", default: defaultFeedbackPath() },
     "validation-every": { type: "string", default: "3" },
     "dry-run": { type: "boolean", default: false },
   },
@@ -50,7 +57,15 @@ if (!providerID || !modelID) {
 }
 const model = { providerID, id: modelID, variant: values.variant };
 
-const cases = JSON.parse(readFileSync(values.cases, "utf8")) as OptimizeCase[];
+const staticCases = JSON.parse(
+  readFileSync(values.cases, "utf8"),
+) as OptimizeCase[];
+const feedbackPath = values.feedback.trim();
+const feedbackCases = feedbackPath ? feedbackCasesFromFile(feedbackPath) : [];
+const cases = mergeOptimizerCases(staticCases, feedbackCases);
+if (feedbackCases.length > 0) {
+  console.log(`${feedbackCases.length} feedback cases from ${feedbackPath}`);
+}
 const skillPath = values.skill;
 let skill = existsSync(skillPath) ? readFileSync(skillPath, "utf8") : "";
 

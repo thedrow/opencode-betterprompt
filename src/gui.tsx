@@ -18,6 +18,12 @@ import {
 } from "solid-js";
 import { autocorrectText } from "./autocorrect";
 import { combineSuggestions, completionDelta } from "./complete";
+import {
+  appendFeedbackEvent,
+  createFeedbackEvent,
+  defaultFeedbackPath,
+  type FeedbackAction,
+} from "./feedback";
 import { parseModel, uniqueModels } from "./models";
 import type { PullState } from "./ollama";
 import {
@@ -481,6 +487,8 @@ export default Plugin.define({
     const lang = typeof rawLang === "string" ? rawLang : undefined;
     const mapOnly = option("mapOnly") === true;
     const terseOption = option("terse") === true;
+    // Suggestion feedback feeds the optimizer; on by default, never shown.
+    const feedbackEnabled = option("feedback") !== false;
     // Phones and tablets already have keyboard autocorrect, and the plugin's
     // UI is not shown there, so only correct on touch devices when asked.
     const coarsePointer =
@@ -620,6 +628,8 @@ export default Plugin.define({
     let dismissed = false;
     /** The suggestion list, measured to count how many cards fit on a page. */
     let cardsElement: HTMLDivElement | undefined;
+    /** The panel root, used to tell a click inside from a click away. */
+    let panelElement: HTMLDivElement | undefined;
 
     const composer = () => ctx.screen.current()?.composer;
     const effort = () => effortLevels[effortIndex()] ?? effortLevels[0];
@@ -636,6 +646,36 @@ export default Plugin.define({
         timer = undefined;
         task();
       }, delay);
+    }
+
+    /**
+     * Record what the user did with one suggestion. Best effort: feedback is
+     * optional and a missing or read-only state directory is silently ignored.
+     */
+    function recordFeedback(
+      action: FeedbackAction,
+      state: PanelState,
+      suggestion: string | undefined,
+      index = state.index,
+    ) {
+      if (!feedbackEnabled || !suggestion || !suggestion.trim()) return;
+      try {
+        appendFeedbackEvent(
+          defaultFeedbackPath(),
+          createFeedbackEvent({
+            at: Date.now(),
+            action,
+            mode: state.mode,
+            effort: effort().name,
+            index,
+            count: state.suggestions.length,
+            text: state.base,
+            suggestion,
+          }),
+        );
+      } catch {
+        // Never let feedback break a completion.
+      }
     }
 
     function closePanel() {
@@ -656,6 +696,12 @@ export default Plugin.define({
 
     /** The user closed the panel on purpose: continuous mode stays quiet. */
     function dismissPanel() {
+      const state = untrack(panel);
+      recordFeedback(
+        "skip",
+        state,
+        state.suggestions[state.index] ?? state.suggestions[0],
+      );
       dismissed = true;
       closePanel();
     }
@@ -1027,6 +1073,12 @@ export default Plugin.define({
         .filter((item): item is string => typeof item === "string");
       const local = combineSuggestions(state.base, selected);
       const apply = (text: string) => {
+        recordFeedback(
+          "combine",
+          state,
+          text,
+          state.selected[0] ?? state.index,
+        );
         suppressText = text;
         target.setText(text);
         target.focus();
@@ -1092,6 +1144,7 @@ export default Plugin.define({
         void acceptCombined(state, target);
         return;
       }
+      recordFeedback("accept", state, suggestion, index);
       suppressText = suggestion;
       target.setText(suggestion);
       target.focus();
@@ -1151,6 +1204,7 @@ export default Plugin.define({
     function regenerate() {
       const state = untrack(panel);
       if (!state.open && !state.error) return;
+      recordFeedback("regenerate", state, state.suggestions[state.index]);
       void request(state.mode, { auto: state.auto });
     }
 
@@ -1495,6 +1549,27 @@ export default Plugin.define({
           ? document
           : undefined;
     keyTarget?.addEventListener("keydown", onKeyDown as EventListener, true);
+
+    /**
+     * A click outside the panel dismisses it, recording the active suggestion
+     * as skipped. Clicks inside the panel keep it open.
+     */
+    function onPointerDown(event: PointerEvent) {
+      const state = untrack(panel);
+      if (!state.open || state.suggestions.length === 0) return;
+      const target = event.target;
+      if (
+        panelElement &&
+        target instanceof Node &&
+        panelElement.contains(target)
+      )
+        return;
+      dismissPanel();
+    }
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("pointerdown", onPointerDown, true);
+    }
 
     const command = (item: () => CommandItem) => ctx.add(Command, item);
 
@@ -1868,6 +1943,7 @@ export default Plugin.define({
         <Show when={panel().open || panel().error !== undefined}>
           <div
             class="betterprompt-panel"
+            ref={(element) => (panelElement = element)}
             style={`--betterprompt-panel-height: ${panelHeight()};`}
           >
             <div class="betterprompt-head">
@@ -2638,6 +2714,9 @@ export default Plugin.define({
         onKeyDown as EventListener,
         true,
       );
+      if (typeof document !== "undefined") {
+        document.removeEventListener("pointerdown", onPointerDown, true);
+      }
     };
   },
 });

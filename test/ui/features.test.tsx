@@ -4,6 +4,9 @@ import {
   SettingsPage,
   Slot,
 } from "@opencode/plugin/gui";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -2498,6 +2501,172 @@ describe("BetterPrompt features", () => {
       });
 
       expect(await polishSuggestion("bad text", lint, repair)).toBe("bad text");
+    });
+  });
+
+  describe("feedback", () => {
+    let stateDir: string;
+    const previousState = process.env.XDG_STATE_HOME;
+
+    beforeEach(() => {
+      stateDir = mkdtempSync(join(tmpdir(), "betterprompt-ui-feedback-"));
+      process.env.XDG_STATE_HOME = stateDir;
+    });
+
+    afterEach(() => {
+      if (previousState === undefined) delete process.env.XDG_STATE_HOME;
+      else process.env.XDG_STATE_HOME = previousState;
+      rmSync(stateDir, { recursive: true, force: true });
+    });
+
+    const events = (): Array<Record<string, unknown>> => {
+      try {
+        return readFileSync(
+          join(stateDir, "betterprompt", "feedback.jsonl"),
+          "utf8",
+        )
+          .split("\n")
+          .filter((line) => line.trim().length > 0)
+          .map((line) => JSON.parse(line) as Record<string, unknown>);
+      } catch {
+        return [];
+      }
+    };
+
+    async function open(
+      suggestions = ["first suggestion", "second suggestion"],
+      options: Record<string, unknown> = {},
+    ) {
+      behavior = createBehavior(options);
+      behavior.complete.mockResolvedValue({
+        suggestions,
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+      return behavior;
+    }
+
+    const cards = (current: Behavior) => [
+      ...current.container.querySelectorAll<HTMLButtonElement>(
+        ".betterprompt-card",
+      ),
+    ];
+
+    it("records an accepted suggestion as a positive event", async () => {
+      const current = await open();
+
+      current.run("accept-suggestion");
+
+      expect(events()).toHaveLength(1);
+      expect(events()[0]).toMatchObject({
+        action: "accept",
+        mode: "word",
+        effort: "low",
+        index: 0,
+        count: 2,
+        recommended: true,
+        text: "We fixed the login bug",
+        suggestion: "first suggestion",
+        weight: 1,
+      });
+    });
+
+    it("records a combined suggestion as a positive event", async () => {
+      const current = await open();
+      cards(current)[0].dispatchEvent(
+        new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+      );
+      cards(current)[1].dispatchEvent(
+        new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+      );
+      current.complete.mockResolvedValueOnce({
+        suggestions: ["combined result"],
+        model: { providerID: "subq", modelID: "savant" },
+      });
+
+      current.run("accept-suggestion");
+      await flush();
+
+      expect(events()).toHaveLength(1);
+      expect(events()[0]).toMatchObject({
+        action: "combine",
+        suggestion: "combined result",
+        weight: 1,
+      });
+    });
+
+    it("records Esc on the recommended suggestion as a heavier skip", async () => {
+      const current = await open();
+
+      current.run("dismiss-suggestion");
+
+      expect(events()).toHaveLength(1);
+      expect(events()[0]).toMatchObject({
+        action: "skip",
+        index: 0,
+        recommended: true,
+        suggestion: "first suggestion",
+        weight: 3,
+      });
+    });
+
+    it("records a skip of another suggestion with the ordinary weight", async () => {
+      const current = await open();
+      current.run("next-suggestion");
+
+      current.run("dismiss-suggestion");
+
+      expect(events()).toHaveLength(1);
+      expect(events()[0]).toMatchObject({
+        action: "skip",
+        index: 1,
+        recommended: false,
+        suggestion: "second suggestion",
+        weight: 1,
+      });
+    });
+
+    it("records regenerate for the previous suggestion", async () => {
+      const current = await open();
+
+      current.run("regenerate-suggestion");
+      await flush();
+
+      expect(events()).toHaveLength(1);
+      expect(events()[0]).toMatchObject({
+        action: "regenerate",
+        suggestion: "first suggestion",
+      });
+    });
+
+    it("records a click away as a skip and keeps clicks inside the panel", async () => {
+      const current = await open();
+
+      cards(current)[0].dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true }),
+      );
+      expect(events()).toHaveLength(0);
+      expect(
+        current.container.querySelector(".betterprompt-panel"),
+      ).not.toBeNull();
+
+      document.body.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true }),
+      );
+
+      expect(events()).toHaveLength(1);
+      expect(events()[0]).toMatchObject({ action: "skip", weight: 3 });
+      expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
+    });
+
+    it("records nothing when feedback is disabled", async () => {
+      const current = await open(undefined, { feedback: false });
+
+      current.run("accept-suggestion");
+
+      expect(events()).toEqual([]);
     });
   });
 });
