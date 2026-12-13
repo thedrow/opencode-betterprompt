@@ -496,6 +496,9 @@ describe("BetterPrompt features", () => {
 
       behavior.run("complete-prompt");
       await flush();
+      // A prompt completion asks before it spends: confirm paid models.
+      behavior.run("accept-suggestion");
+      await flush();
 
       expect(behavior.complete.mock.calls[0][0]).toMatchObject({
         mode: "prompt",
@@ -776,6 +779,107 @@ describe("BetterPrompt features", () => {
       expect(
         behavior.container.querySelector(".betterprompt-confirm"),
       ).toBeNull();
+    });
+
+    it("offers paid models for an unpaid prompt completion with a count control", async () => {
+      behavior = createBehavior({
+        quickModel: "subq/quick",
+        localModels: ["ollama/tiny"],
+      });
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-prompt");
+      await flush();
+
+      expect(behavior.complete).not.toHaveBeenCalled();
+      const row = () => textOf(behavior!.container, ".betterprompt-confirm");
+      expect(row()).toContain("Use paid models for this prompt?");
+      expect(row()).toContain("Enter");
+      expect(row()).toContain("Esc");
+      // The low effort asks for two suggestions by default.
+      expect(row()).toContain("2 suggestions");
+
+      behavior.press("+");
+      expect(row()).toContain("3 suggestions");
+      behavior.press("-");
+      expect(row()).toContain("2 suggestions");
+      // The buttons do the same as the keys.
+      button(behavior.container, "+")?.click();
+      expect(row()).toContain("3 suggestions");
+
+      // Word and paragraph completions never ask.
+      behavior.press("-");
+      behavior.run("complete-word");
+      await flush();
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+    });
+
+    it("runs a prompt completion with paid models and the chosen count on enter", async () => {
+      behavior = createBehavior({
+        quickModel: "subq/quick",
+        localModels: ["ollama/tiny"],
+      });
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-prompt");
+      await flush();
+
+      behavior.press("+");
+      behavior.press("+");
+      behavior.run("accept-suggestion");
+      await flush();
+
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+      const input = behavior.complete.mock.calls[0][0];
+      expect(input.count).toBe(4);
+      const order = keys(input.models);
+      expect(order.indexOf("subq/quick")).toBeLessThan(
+        order.indexOf("ollama/tiny"),
+      );
+      // Confirm or keep current: the session effort never moves.
+      expect(behavior.pill().label).toBe("low · local");
+    });
+
+    it("keeps the current chain on escape but passes the chosen count", async () => {
+      behavior = createBehavior({
+        quickModel: "subq/quick",
+        localModels: ["ollama/tiny"],
+      });
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-prompt");
+      await flush();
+
+      behavior.press("+");
+      behavior.run("dismiss-suggestion");
+      await flush();
+
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+      const input = behavior.complete.mock.calls[0][0];
+      expect(input.count).toBe(3);
+      const order = keys(input.models);
+      expect(order.indexOf("ollama/tiny")).toBeLessThan(
+        order.indexOf("subq/quick"),
+      );
+      expect(behavior.pill().label).toBe("low · local");
+    });
+
+    it("resets the prompt count to the configured default after the request", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-prompt");
+      await flush();
+      behavior.press("+");
+      expect(textOf(behavior.container, ".betterprompt-confirm")).toContain(
+        "3 suggestions",
+      );
+
+      behavior.run("accept-suggestion");
+      await flush();
+
+      behavior.run("complete-prompt");
+      await flush();
+      expect(textOf(behavior.container, ".betterprompt-confirm")).toContain(
+        "2 suggestions",
+      );
     });
   });
 
@@ -1341,6 +1445,8 @@ describe("BetterPrompt features", () => {
       behavior.setText("We fixed the login bug");
 
       const event = await chord({ ctrlKey: true, altKey: true });
+      behavior.run("accept-suggestion");
+      await flush();
 
       expect(mode()).toBe("prompt");
       expect(event.defaultPrevented).toBe(true);
@@ -1357,6 +1463,8 @@ describe("BetterPrompt features", () => {
         altKey: true,
         code: "Space",
       });
+      await flush();
+      behavior.run("accept-suggestion");
       await flush();
 
       expect(mode()).toBe("prompt");
@@ -1405,6 +1513,8 @@ describe("BetterPrompt features", () => {
       behavior.setActiveElement(host);
 
       const event = await chord({ ctrlKey: true, altKey: true });
+      behavior.run("accept-suggestion");
+      await flush();
 
       expect(mode()).toBe("prompt");
       expect(event.defaultPrevented).toBe(true);
@@ -1434,6 +1544,9 @@ describe("BetterPrompt features", () => {
       expect(behavior.complete).not.toHaveBeenCalled();
 
       behavior.run("complete-word");
+      await flush();
+      // The chord asked for a prompt completion: confirm it before it runs.
+      behavior.run("accept-suggestion");
       await flush();
 
       expect(mode()).toBe("prompt");
@@ -1480,6 +1593,9 @@ describe("BetterPrompt features", () => {
       await chord({ ctrlKey: true });
       await chord({ ctrlKey: true, shiftKey: true });
       await chord({ ctrlKey: true, altKey: true });
+      // The prompt chord asks first; confirm to let the batch run.
+      behavior.run("accept-suggestion");
+      await flush();
 
       expect(modes()).toEqual(["word", "paragraph", "prompt"]);
       expect(behavior.complete).toHaveBeenCalledTimes(3);
@@ -1537,6 +1653,8 @@ describe("BetterPrompt features", () => {
       behavior.press("\u00a0", { ctrlKey: true, shiftKey: true });
       behavior.press("\u00a0", { ctrlKey: true, altKey: true, code: "Space" });
       await flush();
+      behavior.run("accept-suggestion");
+      await flush();
 
       expect(modes()).toEqual(["word", "paragraph", "prompt"]);
     });
@@ -1571,6 +1689,8 @@ describe("BetterPrompt features", () => {
       expect(behavior.complete).not.toHaveBeenCalled();
 
       behavior.run("complete-word");
+      await flush();
+      behavior.run("accept-suggestion");
       await flush();
       expect(modes()).toEqual(["prompt"]);
 
@@ -1858,6 +1978,8 @@ describe("BetterPrompt features", () => {
 
       behavior.run("complete-prompt");
       await flush();
+      behavior.run("accept-suggestion");
+      await flush();
 
       expect(behavior.complete.mock.calls[0][0]).toMatchObject({
         mode: "prompt",
@@ -1882,6 +2004,8 @@ describe("BetterPrompt features", () => {
 
       behavior.press(" ", { ctrlKey: true, altKey: true });
       await flush();
+      behavior.run("accept-suggestion");
+      await flush();
 
       expect(behavior.complete.mock.calls[0][0]).toMatchObject({
         mode: "prompt",
@@ -1899,6 +2023,11 @@ describe("BetterPrompt features", () => {
 
         behavior.run(command);
         await flush();
+        // The prompt command asks first; the badge is there either way.
+        if (command === "complete-prompt") {
+          behavior.run("accept-suggestion");
+          await flush();
+        }
 
         expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
           badge,
@@ -2166,6 +2295,8 @@ describe("BetterPrompt features", () => {
 
       behavior.run("complete-prompt");
       await flush();
+      behavior.run("accept-suggestion");
+      await flush();
 
       expect(keys(behavior.complete.mock.calls[0][0].models)).toEqual([
         "subq/quick",
@@ -2374,6 +2505,8 @@ describe("BetterPrompt features", () => {
       behavior.setText("We fixed the login bug");
       behavior.run("complete-prompt");
       await flush();
+      behavior.run("accept-suggestion");
+      await flush();
 
       expect(behavior.complete.mock.calls[0][0].vale).toEqual({
         enabled: false,
@@ -2397,6 +2530,8 @@ describe("BetterPrompt features", () => {
 
       behavior.setText("We fixed the login bug");
       behavior.run("complete-prompt");
+      await flush();
+      behavior.run("accept-suggestion");
       await flush();
 
       expect(behavior.complete.mock.calls[0][0].harper).toEqual({

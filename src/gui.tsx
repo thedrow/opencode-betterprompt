@@ -67,8 +67,12 @@ type PanelState = {
   duration?: number;
   /** Answered from the suggestion cache: no model call, no spinner. */
   cached?: boolean;
-  /** A paid prompt completion is waiting for Enter (confirm) or Esc (cancel). */
+  /** A prompt completion is waiting for Enter (confirm) or Esc (cancel). */
   confirm?: boolean;
+  /** The confirm asks whether to use paid models for this prompt. */
+  confirmPaid?: boolean;
+  /** Suggestions the confirm row asks for; reset to the default after the request. */
+  confirmCount?: number;
 };
 
 type EffortLevel = {
@@ -259,6 +263,18 @@ const CSS = `
   border-radius: 4px;
   border: 1px solid color-mix(in srgb, CanvasText 30%, transparent);
   background: color-mix(in srgb, CanvasText 8%, transparent);
+}
+.betterprompt-confirm-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+}
+.betterprompt-confirm-count .betterprompt-button {
+  font-size: 13px;
+  font-weight: 700;
+  padding: 0 6px;
+  opacity: 1;
 }
 .betterprompt-actions {
   display: inline-flex;
@@ -893,6 +909,7 @@ export default Plugin.define({
         loading: false,
         suggestions: entry.suggestions,
         index: 0,
+        selected: [],
         base: current,
         model: entry.model,
         startedAt: undefined,
@@ -1025,8 +1042,14 @@ export default Plugin.define({
      * private) come first unless the effort level is marked paid. Prompt
      * completion is always the paid mode for complex prompts: the stronger
      * external models go first, and local models become the last resort.
+     * `paid` overrides that order for one request, when the prompt
+     * confirmation asks for paid models (or declines them) without touching
+     * the session effort.
      */
-    function modelChain(mode: CompletionMode): CompletionModel[] {
+    function modelChain(
+      mode: CompletionMode,
+      paid?: boolean,
+    ): CompletionModel[] {
       const levelModel = effortModel(mode);
       const quick = parseModel(quickModel);
       const smart = parseModel(smartModel);
@@ -1037,7 +1060,8 @@ export default Plugin.define({
         quick,
         ...fallbackModels.map((value) => parseModel(value)),
       ];
-      const paidFirst = mode === "prompt" || effort().paid === true;
+      const paidFirst =
+        paid !== undefined ? paid : mode === "prompt" || effort().paid === true;
       return uniqueModels(
         paidFirst
           ? [...external, freshPreferred(mode), ...local, composerModel()]
@@ -1141,7 +1165,15 @@ export default Plugin.define({
 
     async function request(
       mode: CompletionMode,
-      options: { auto?: boolean; confirmed?: boolean; force?: boolean } = {},
+      options: {
+        auto?: boolean;
+        confirmed?: boolean;
+        force?: boolean;
+        /** Override the model order for this request only. */
+        paid?: boolean;
+        /** Override how many suggestions this request asks for. */
+        count?: number;
+      } = {},
     ) {
       const target = composer();
       if (!target) return;
@@ -1152,7 +1184,7 @@ export default Plugin.define({
       if (auto && inBackoff()) return;
       // A new batch supersedes a combine request still in flight.
       combineToken++;
-      const models = modelChain(mode);
+      const models = modelChain(mode, options.paid);
       if (models.length === 0) {
         flash(
           "No completion model configured. Set quickModel or smartModel.",
@@ -1170,7 +1202,14 @@ export default Plugin.define({
         }
       }
 
-      const { count, hint } = cacheContext(mode, auto);
+      const count = auto ? 1 : (options.count ?? countFor());
+      // Continuous mode evolves an existing suggestion: give the model the
+      // suggestions the user is already looking at as extra context.
+      const previous = untrack(panel).suggestions.slice(0, 3);
+      const hint =
+        auto && continuous() && previous.length > 0
+          ? previous.join("\n---\n")
+          : undefined;
       const settings = cacheSettings(mode, count, hint);
       const key = cacheKey(text, settings);
 
@@ -1197,14 +1236,15 @@ export default Plugin.define({
         }
       }
 
-      // Paid prompt completion rewrites the whole prompt, so ask first.
+      // A manual prompt completion rewrites the whole prompt, so ask first:
+      // a paid level confirms the spend, a free level offers paid models for
+      // this one request and lets the user pick the batch size.
       // Automatic refreshes never prompt: they are not new user actions.
-      if (
-        mode === "prompt" &&
-        effort().paid === true &&
-        !auto &&
-        options.confirmed !== true
-      ) {
+      if (mode === "prompt" && !auto && options.confirmed !== true) {
+        // The request above already aborted anything in flight.
+        // A result from the interrupted request must not replace the prompt.
+        sequence++;
+        const paid = effort().paid === true;
         setPanel({
           open: true,
           mode,
@@ -1215,13 +1255,15 @@ export default Plugin.define({
           selected: [],
           base: text,
           confirm: true,
+          confirmPaid: !paid,
+          confirmCount: paid ? undefined : countFor(),
         });
         return;
       }
 
       const controller = new AbortController();
       inFlight = controller;
-      const id = ticket;
+      const id = ++sequence;
       const startedAt = Date.now();
       setPanel({
         open: true,
@@ -1399,10 +1441,41 @@ export default Plugin.define({
       }
     }
 
+    /**
+     * Change how many suggestions the pending prompt confirmation asks for.
+     * Clamped to the contract's 1..6, and a no-op for other confirmations.
+     */
+    function adjustConfirmCount(delta: number) {
+      setPanel((state) => {
+        if (!state.confirm || !state.confirmPaid) return state;
+        const current = state.confirmCount ?? countFor();
+        const next = Math.max(1, Math.min(6, current + delta));
+        return next === current ? state : { ...state, confirmCount: next };
+      });
+    }
+
+    /** Run the prompt completion the confirmation is waiting on. */
+    function confirmRequest(paid?: boolean) {
+      const state = untrack(panel);
+      if (!state.confirm) return;
+      if (state.confirmPaid) {
+        // Enter takes paid models, Esc keeps the current chain; neither
+        // changes the session effort, and both honour the chosen count.
+        void request(state.mode, {
+          auto: state.auto,
+          confirmed: true,
+          paid,
+          count: state.confirmCount ?? countFor(),
+        });
+        return;
+      }
+      void request(state.mode, { auto: state.auto, confirmed: true });
+    }
+
     function accept(index = untrack(panel).index) {
       const state = untrack(panel);
       if (state.confirm) {
-        void request(state.mode, { auto: state.auto, confirmed: true });
+        confirmRequest(state.confirmPaid ? true : undefined);
         return;
       }
       const suggestion = state.suggestions[index];
@@ -1739,6 +1812,31 @@ export default Plugin.define({
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229)
         return;
       const key = event.key;
+      // While the prompt confirmation asks for a batch size, + and - change
+      // it without touching the composer text.
+      {
+        const state = untrack(panel);
+        if (
+          state.confirm &&
+          state.confirmPaid &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey
+        ) {
+          if (key === "+" || key === "=") {
+            event.preventDefault();
+            event.stopPropagation();
+            adjustConfirmCount(1);
+            return;
+          }
+          if (key === "-" || key === "_") {
+            event.preventDefault();
+            event.stopPropagation();
+            adjustConfirmCount(-1);
+            return;
+          }
+        }
+      }
       // The host owns Alt+., so the effort chord also accepts the shifted
       // variants (Alt+Shift+. / Alt+Shift+,) which arrive as > and <.
       if (
@@ -1939,7 +2037,16 @@ export default Plugin.define({
       editable: true,
       hidden: true,
       enabled: panel().open,
-      run: () => dismissPanel(),
+      run: () => {
+        const state = untrack(panel);
+        // Esc keeps the current chain for the pending prompt completion but
+        // still runs it with the chosen count; other confirmations cancel.
+        if (state.confirm && state.confirmPaid) {
+          confirmRequest(false);
+          return;
+        }
+        dismissPanel();
+      },
     }));
 
     command(() => ({
@@ -2395,8 +2502,48 @@ export default Plugin.define({
             </span>
             <Show when={panel().confirm}>
               <div class="betterprompt-confirm">
-                Complete the entire prompt? <kbd>Enter</kbd> to confirm ·{" "}
-                <kbd>Esc</kbd> to cancel
+                <Show
+                  when={panel().confirmPaid}
+                  fallback={
+                    <>
+                      Complete the entire prompt? <kbd>Enter</kbd> to confirm ·{" "}
+                      <kbd>Esc</kbd> to cancel
+                    </>
+                  }
+                >
+                  <span>Use paid models for this prompt?</span>
+                  <span>
+                    <kbd>Enter</kbd> to confirm · <kbd>Esc</kbd> to keep current
+                  </span>
+                  <span class="betterprompt-confirm-count">
+                    <button
+                      type="button"
+                      class="betterprompt-button"
+                      tabIndex={-1}
+                      aria-label="Fewer suggestions"
+                      title="Fewer suggestions (-)"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => adjustConfirmCount(-1)}
+                    >
+                      −
+                    </button>
+                    <span aria-live="polite">
+                      {panel().confirmCount ?? countFor()} suggestion
+                      {(panel().confirmCount ?? countFor()) === 1 ? "" : "s"}
+                    </span>
+                    <button
+                      type="button"
+                      class="betterprompt-button"
+                      tabIndex={-1}
+                      aria-label="More suggestions"
+                      title="More suggestions (+)"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => adjustConfirmCount(1)}
+                    >
+                      +
+                    </button>
+                  </span>
+                </Show>
               </div>
             </Show>
             <Show
