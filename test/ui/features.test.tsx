@@ -1704,6 +1704,9 @@ describe("BetterPrompt features", () => {
       behavior.setText("We fixed the login bug");
 
       for (let round = 0; round < 3; round++) {
+        // A distinct text per round keeps the suggestion cache from answering
+        // the repeat: this test counts model calls to detect duplicate listeners.
+        behavior.setText(`We fixed the login bug ${round}`);
         behavior.run("complete-word");
         await flush();
         expect(
