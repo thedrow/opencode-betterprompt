@@ -207,3 +207,190 @@ test("matches the author's tone and terse mode in the prompt", () => {
   });
   assert.match(terse, /Terse mode is on/);
 });
+
+test("clamps the requested count to 1..6 and defaults to 2", () => {
+  const requested = (count?: number) =>
+    /exactly (\d+) suggestion/.exec(
+      buildCompletionPrompt({ mode: "word", text: "x", count }),
+    )?.[1];
+  assert.equal(requested(0), "1");
+  assert.equal(requested(-5), "1");
+  assert.equal(requested(1), "1");
+  assert.equal(requested(2), "2");
+  assert.equal(requested(6), "6");
+  assert.equal(requested(99), "6");
+  assert.equal(requested(2.9), "2");
+  assert.equal(requested(Number.NaN), "2");
+  assert.equal(requested(Number.POSITIVE_INFINITY), "2");
+  assert.equal(requested(undefined), "2");
+});
+
+test("truncates the current text at the 12k boundary", () => {
+  const exact = "a".repeat(12_000);
+  assert.ok(
+    buildCompletionPrompt({ mode: "word", text: exact }).includes(exact),
+  );
+  const over = "b".repeat(12_001);
+  const prompt = buildCompletionPrompt({ mode: "word", text: over });
+  assert.ok(prompt.includes("b".repeat(12_000)));
+  assert.ok(!prompt.includes("b".repeat(12_001)));
+});
+
+test("never splits a surrogate pair when truncating", () => {
+  // One ASCII character shifts the emoji so the 12k cut falls inside one.
+  const text = `a${"🌍".repeat(6_000)}`;
+  const prompt = buildCompletionPrompt({ mode: "word", text });
+  assert.doesNotMatch(prompt, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u);
+  assert.doesNotMatch(prompt, /(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u);
+});
+
+test("keeps a hint under 12k and drops a longer or redundant one", () => {
+  const text = "Fix it";
+  const longHint = "h".repeat(12_001);
+  assert.ok(
+    !buildCompletionPrompt({ mode: "prompt", text, hint: longHint }).includes(
+      longHint,
+    ),
+  );
+  const maxHint = "h".repeat(12_000);
+  assert.ok(
+    buildCompletionPrompt({ mode: "prompt", text, hint: maxHint }).includes(
+      maxHint,
+    ),
+  );
+  assert.ok(
+    !buildCompletionPrompt({ mode: "prompt", text, hint: text }).includes(
+      "EARLIER SUGGESTION",
+    ),
+  );
+});
+
+test("embeds unicode text unchanged in the prompt", () => {
+  const text = "Fix the café ☕ parser in don’t.js";
+  assert.ok(buildCompletionPrompt({ mode: "prompt", text }).includes(text));
+});
+
+test("parses a JSON array embedded in prose", () => {
+  assert.deepEqual(
+    parseSuggestions('Here you go: ["one", "two"] hope it helps', 2),
+    ["one", "two"],
+  );
+});
+
+test("parses a fenced array without a language", () => {
+  assert.deepEqual(parseSuggestions('```\n["one", "two"]\n```', 2), [
+    "one",
+    "two",
+  ]);
+});
+
+test("skips non-string JSON entries", () => {
+  assert.deepEqual(parseSuggestions('[1, null, true, {"a": 1}, "ok"]', 6), [
+    "ok",
+  ]);
+});
+
+test("drops suggestions equal to the current text", () => {
+  assert.deepEqual(parseSuggestions('["same", "different"]', 2, "  same  "), [
+    "different",
+  ]);
+  assert.deepEqual(parseSuggestions('["same"]', 2, "same"), []);
+});
+
+test("dedupes after trimming and quote unwrapping", () => {
+  assert.deepEqual(parseSuggestions('["one", " one ", "\\"one\\""]', 6), [
+    "one",
+  ]);
+});
+
+test("keeps at most six suggestions and at least one", () => {
+  const many = JSON.stringify(
+    Array.from({ length: 10 }, (_, index) => `s${index}`),
+  );
+  assert.equal(parseSuggestions(many, 99).length, 6);
+  assert.equal(parseSuggestions(many, 0).length, 1);
+});
+
+test("returns nothing for an empty reply", () => {
+  assert.deepEqual(parseSuggestions("", 2), []);
+  assert.deepEqual(parseSuggestions("   \n\t ", 2), []);
+  assert.deepEqual(parseSuggestions("```\n```", 2), []);
+});
+
+test("parses a plain string reply as one suggestion", () => {
+  assert.deepEqual(parseSuggestions('"just text"', 2), ["just text"]);
+});
+
+test("unwraps a quote pair only when it covers the whole suggestion", () => {
+  assert.deepEqual(parseSuggestions(`["'single'"]`, 1), ["single"]);
+  assert.deepEqual(parseSuggestions(`["\\"a\\"b\\""]`, 1), ['"a"b"']);
+});
+
+test("strips list markers from plain lines", () => {
+  assert.deepEqual(
+    parseSuggestions("- first\n* second\n• third\n4) fourth\n5. fifth", 6),
+    ["first", "second", "third", "fourth", "fifth"],
+  );
+});
+
+test("anchors a word suggestion at the typed text", () => {
+  // Only the tail of the word was returned.
+  assert.equal(normalizeWordSuggestion("I rec", "eive"), "I receive");
+  // The model repeated the whole partial word.
+  assert.equal(normalizeWordSuggestion("I rec", "received"), "I received");
+  // A leading space before the tail still anchors.
+  assert.equal(normalizeWordSuggestion("I rec", " eive the rest"), "I receive");
+});
+
+test("keeps only the first word after the anchor", () => {
+  assert.equal(
+    normalizeWordSuggestion("Hello wor", "Hello world, and more"),
+    "Hello world",
+  );
+});
+
+test("returns the text when a suggestion adds no word", () => {
+  assert.equal(normalizeWordSuggestion("I rec", "I rec."), "I rec");
+  assert.equal(normalizeWordSuggestion("I rec", "I rec "), "I rec");
+  assert.equal(normalizeWordSuggestion("same", "same"), "same");
+});
+
+test("keeps unicode words and combining marks when normalizing", () => {
+  assert.equal(
+    normalizeWordSuggestion("café au la", "café au lait"),
+    "café au lait",
+  );
+  const decomposed = "cafe\u0301";
+  assert.equal(
+    normalizeWordSuggestion("cafe", `${decomposed}s`),
+    `${decomposed}s`,
+  );
+});
+
+test("starts a new word after a separator", () => {
+  assert.equal(normalizeWordSuggestion("Hello ", "Hello world"), "Hello world");
+  assert.equal(normalizeWordSuggestion("", "hello"), "hello");
+  assert.equal(normalizeWordSuggestion("...", "...done"), "...done");
+});
+
+test("keeps hyphens and apostrophes inside the completed word", () => {
+  assert.equal(normalizeWordSuggestion("well-kn", "well-known"), "well-known");
+  assert.equal(normalizeWordSuggestion("don'", "don't"), "don't");
+});
+
+test("extracts the trailing word across unicode and punctuation", () => {
+  assert.equal(trailingWord("héllo"), "héllo");
+  assert.equal(trailingWord("cafe\u0301"), "cafe\u0301");
+  assert.equal(trailingWord("don’t"), "don’t");
+  assert.equal(trailingWord("well-known"), "well-known");
+  assert.equal(trailingWord("hello."), "");
+  assert.equal(trailingWord("hello, "), "");
+  assert.equal(trailingWord("abc123"), "");
+  assert.equal(trailingWord("hello 🎉"), "");
+  assert.equal(trailingWord("  hello  "), "");
+});
+
+test("shows the whole unicode word being completed", () => {
+  assert.equal(completedWord("café au la", "café au lait"), "lait");
+  assert.equal(completedWord("cafe", "cafe\u0301"), "cafe\u0301");
+});

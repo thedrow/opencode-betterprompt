@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 // Built at runtime so the repository's spell checker leaves the fixtures alone.
@@ -32,6 +32,8 @@ const PLUGIN_FILES = [
   "technical-words.ts",
   "vale.ts",
 ];
+// Opaque to the server: any stable string is a valid settings key.
+const SETTINGS = '["word",2,null,false,"low",null,null,null]';
 
 function hasBinary(name: string): boolean {
   return spawnSync("which", [name], { stdio: "ignore" }).status === 0;
@@ -65,255 +67,685 @@ async function fetchWithTimeout(
   return fetch(url, { ...init, signal: AbortSignal.timeout(5_000) });
 }
 
-test(
-  "the plugin corrects text through a real headless OpenCode server",
-  { timeout: 90_000 },
-  async (t) => {
-    if (!hasBinary("opencode")) return t.skip("opencode is not installed");
-    if (!hasBinary("aspell")) return t.skip("aspell is not installed");
+type RpcResult = {
+  output?: Record<string, unknown>;
+  type?: string;
+  message?: string;
+};
 
-    const dir = await mkdtemp(join(tmpdir(), "betterprompt-"));
-    let child: ChildProcess | undefined;
-    t.after(async () => {
-      if (child) await stop(child);
-      await rm(dir, { recursive: true, force: true });
-    });
+type RawResult = { status: number; body: string; json: RpcResult };
 
-    const pluginDir = join(
-      dir,
-      ".config",
-      "opencode",
-      "plugins",
-      "betterprompt",
-    );
-    await mkdir(pluginDir, { recursive: true });
-    for (const file of PLUGIN_FILES) {
-      await cp(join(ROOT, "src", file), join(pluginDir, file));
-    }
+type Harness = {
+  /** The raw HTTP answer, for asserting validation and error cases. */
+  raw: (method: string, input: Record<string, unknown>) => Promise<RawResult>;
+  /** The parsed output of a successful call; throws on an RPC error. */
+  call: (method: string, input: Record<string, unknown>) => Promise<RpcResult>;
+};
 
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      HOME: dir,
-      XDG_DATA_HOME: join(dir, "data"),
-      XDG_CACHE_HOME: join(dir, "cache"),
-      XDG_STATE_HOME: join(dir, "state"),
-    };
-    delete env.XDG_CONFIG_HOME;
+let harness: Harness | undefined;
+let skipReason: string | undefined;
+let child: ChildProcess | undefined;
+let home: string | undefined;
 
-    // Port 0 lets the server pick a free port, and the actual port is read from
-    // its output, so there is no race between probing a port and binding it.
-    const proc = spawn(
-      "opencode",
-      ["serve", "--hostname", "127.0.0.1", "--port", "0"],
-      {
-        cwd: dir,
-        env,
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    child = proc;
-    if (!proc.stdout || !proc.stderr) throw new Error("expected piped stdio");
-    let output = "";
-    proc.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
-    proc.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+function ready(): Harness {
+  assert.ok(harness, "the headless server harness is running");
+  return harness;
+}
 
-    const { password, port } = await (async () => {
-      for (let attempt = 0; attempt < 100; attempt++) {
-        const passwordMatch = /server password (\S+)/.exec(output);
-        const portMatch =
-          /server listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(output);
-        if (passwordMatch && portMatch) {
-          return { password: passwordMatch[1], port: Number(portMatch[1]) };
-        }
-        if (proc.exitCode !== null || proc.signalCode !== null) {
-          throw new Error(`opencode exited early:\n${output}`);
-        }
-        await sleep(100);
-      }
-      throw new Error(`opencode did not start:\n${output}`);
-    })();
+before(async () => {
+  if (!hasBinary("opencode")) {
+    skipReason = "opencode is not installed";
+    return;
+  }
+  if (!hasBinary("aspell")) {
+    skipReason = "aspell is not installed";
+    return;
+  }
 
-    const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`;
-    const base = `http://127.0.0.1:${port}`;
+  const dir = await mkdtemp(join(tmpdir(), "betterprompt-"));
+  home = dir;
+  const pluginDir = join(dir, ".config", "opencode", "plugins", "betterprompt");
+  await mkdir(pluginDir, { recursive: true });
+  for (const file of PLUGIN_FILES) {
+    await cp(join(ROOT, "src", file), join(pluginDir, file));
+  }
 
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: dir,
+    XDG_DATA_HOME: join(dir, "data"),
+    XDG_CACHE_HOME: join(dir, "cache"),
+    XDG_STATE_HOME: join(dir, "state"),
+  };
+  delete env.XDG_CONFIG_HOME;
+
+  // Port 0 lets the server pick a free port, and the actual port is read from
+  // its output, so there is no race between probing a port and binding it.
+  const proc = spawn(
+    "opencode",
+    ["serve", "--hostname", "127.0.0.1", "--port", "0"],
+    {
+      cwd: dir,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  child = proc;
+  if (!proc.stdout || !proc.stderr) throw new Error("expected piped stdio");
+  let output = "";
+  proc.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+  proc.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+
+  const { password, port } = await (async () => {
     for (let attempt = 0; attempt < 100; attempt++) {
-      let response: Response | undefined;
-      try {
-        response = await fetchWithTimeout(`${base}/api/info`, {
-          headers: { authorization },
-        });
-      } catch {
-        // The server is still starting.
-      }
-      if (response) {
-        if (response.status === 401) {
-          throw new Error(
-            `opencode rejected the password (HTTP 401): ${await response.text()}`,
-          );
-        }
-        if (response.ok) break;
-      }
-      if (attempt === 99)
-        throw new Error(`opencode did not answer:\n${output}`);
-      await sleep(200);
-    }
-
-    type RpcResult = {
-      output?: Record<string, unknown>;
-      type?: string;
-      message?: string;
-    };
-    const call = async (
-      method: string,
-      input: Record<string, unknown>,
-    ): Promise<RpcResult> => {
-      const response = await fetchWithTimeout(
-        `${base}/api/rpc/betterprompt.complete/${method}`,
-        {
-          method: "POST",
-          headers: { authorization, "content-type": "application/json" },
-          body: JSON.stringify({ input }),
-        },
+      const passwordMatch = /server password (\S+)/.exec(output);
+      const portMatch = /server listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(
+        output,
       );
-      const body = await response.text();
-      if (response.status === 401) {
-        throw new Error(`opencode rejected the password (HTTP 401): ${body}`);
+      if (passwordMatch && portMatch) {
+        return { password: passwordMatch[1], port: Number(portMatch[1]) };
       }
-      let result: RpcResult;
-      try {
-        result = JSON.parse(body) as RpcResult;
-      } catch {
-        throw new Error(
-          `${method} RPC returned non-JSON (HTTP ${response.status}): ${body}`,
-        );
+      if (proc.exitCode !== null || proc.signalCode !== null) {
+        throw new Error(`opencode exited early:\n${output}`);
       }
-      if (!response.ok && result.type !== "rpc.unavailable") {
-        throw new Error(
-          `${method} RPC failed (HTTP ${response.status}): ${body}`,
-        );
-      }
-      return result;
-    };
-    const correct = (text: string) => call("correct", { text });
-
-    // The first RPC to a plugin route loads the plugin, so retry until it is available.
-    let result: Awaited<ReturnType<typeof correct>> | undefined;
-    for (let attempt = 0; attempt < 20; attempt++) {
-      result = await correct("I received the message");
-      if (result.output?.text) break;
-      if (result.type !== "rpc.unavailable") break;
-      await sleep(250);
+      await sleep(100);
     }
+    throw new Error(`opencode did not start:\n${output}`);
+  })();
 
-    assert.equal(result?.output?.text, "I received the message");
+  const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`;
+  const base = `http://127.0.0.1:${port}`;
 
-    // The typo map corrects without a model or a dictionary.
-    assert.equal(
-      (await correct(`I ${TYPO_RECEIVED} ${TYPO_THE} message`)).output?.text,
-      "I received the message",
-    );
-    // A word rejected in the desktop window is durable: the server reads the
-    // same file, so the rejected word survives while another typo is fixed.
-    const rejectedDir = join(dir, "state", "betterprompt");
-    await mkdir(rejectedDir, { recursive: true });
-    await writeFile(join(rejectedDir, "rejected.txt"), `${TYPO_THE}\n`);
-    assert.equal(
-      (await correct(`I ${TYPO_THE} spelling`)).output?.text,
-      `I ${TYPO_THE} spelling`,
-    );
-    // A non-ASCII character elsewhere on the line does not disable the
-    // dictionary, and a non-ASCII word is never partially rewritten.
-    assert.equal(
-      (await correct("café spelling")).output?.text,
-      "café spelling",
-    );
-    assert.equal((await correct("👋 spelling")).output?.text, "👋 spelling");
-    // Code blocks, inline code and URLs are never rewritten.
-    const fenced = `\`\`\`\n${TYPO_THE}\n\`\`\``;
-    assert.equal((await correct(fenced)).output?.text, fenced);
-    const inline = `run \`${TYPO_THE}\` now`;
-    assert.equal((await correct(inline)).output?.text, inline);
-    const url = `see https://example.com/${TYPO_THE}`;
-    assert.equal((await correct(url)).output?.text, url);
-    // An empty prompt never reaches a model.
-    assert.deepEqual(
-      (await call("complete", { mode: "word", text: "   " })).output,
+  for (let attempt = 0; attempt < 100; attempt++) {
+    let response: Response | undefined;
+    try {
+      response = await fetchWithTimeout(`${base}/api/info`, {
+        headers: { authorization },
+      });
+    } catch {
+      // The server is still starting.
+    }
+    if (response) {
+      if (response.status === 401) {
+        throw new Error(
+          `opencode rejected the password (HTTP 401): ${await response.text()}`,
+        );
+      }
+      if (response.ok) break;
+    }
+    if (attempt === 99) throw new Error(`opencode did not answer:\n${output}`);
+    await sleep(200);
+  }
+
+  const raw = async (
+    method: string,
+    input: Record<string, unknown>,
+  ): Promise<RawResult> => {
+    const response = await fetchWithTimeout(
+      `${base}/api/rpc/betterprompt.complete/${method}`,
       {
-        suggestions: [],
+        method: "POST",
+        headers: { authorization, "content-type": "application/json" },
+        body: JSON.stringify({ input }),
       },
     );
-    // The instant dictionary hint: no word means no hint, a complete word is
-    // left alone, and a partial word gets whole-prompt extensions. "rec" is
-    // itself a dictionary word, so a longer prefix reaches aspell's answers.
-    assert.deepEqual((await call("hint", { text: "" })).output, {
-      suggestions: [],
-    });
-    assert.deepEqual((await call("hint", { text: "I received" })).output, {
-      suggestions: [],
-    });
-    const hinted = (await call("hint", { text: "I recei" })).output
-      ?.suggestions as string[] | undefined;
-    assert.ok(Array.isArray(hinted) && hinted.length > 0);
-    assert.ok(hinted.every((suggestion) => suggestion.startsWith("I recei")));
-    assert.ok(
-      hinted.some((suggestion) => suggestion.length > "I recei".length),
-    );
-    // Pulling without a model is rejected before any download starts.
-    assert.deepEqual((await call("pull", { model: "  " })).output, {
-      started: false,
-      error: "model is required",
-    });
-    assert.equal((await call("pullStatus", {})).output?.state, "idle");
-
-    // The suggestion cache is exposed over RPC: a stored batch shows in the
-    // stats, a clear drops it, and a ttl hides an old row without a clear.
-    const cachePrompt = "We fixed the login bug";
-    const cacheSettings = '["word",2]';
-    const cacheHit = async (ttl?: number): Promise<boolean | undefined> =>
-      (
-        await call("cacheGet", {
-          prompt: cachePrompt,
-          settings: cacheSettings,
-          ...(ttl === undefined ? {} : { ttl }),
-        })
-      ).output?.hit as boolean | undefined;
-    const stored = await call("cachePut", {
-      prompt: cachePrompt,
-      settings: cacheSettings,
-      suggestions: ["We fixed the login bug by retrying the request."],
-    });
-    if (stored.output?.stored === true) {
-      assert.deepEqual((await call("cacheStats", {})).output, { size: 1 });
-      assert.equal(await cacheHit(), true);
-      // The row was just used, so a tiny ttl misses after a short wait while
-      // a generous one still hits.
-      await sleep(30);
-      assert.equal(await cacheHit(5), false);
-      assert.equal(await cacheHit(60_000), true);
-      assert.deepEqual((await call("cacheClear", {})).output, {
-        cleared: true,
-      });
+    const body = await response.text();
+    if (response.status === 401) {
+      throw new Error(`opencode rejected the password (HTTP 401): ${body}`);
     }
-    // Without node:sqlite the store declines to open and nothing is cached.
-    assert.deepEqual((await call("cacheStats", {})).output, { size: 0 });
+    let json: RpcResult;
+    try {
+      json = JSON.parse(body) as RpcResult;
+    } catch {
+      throw new Error(
+        `${method} RPC returned non-JSON (HTTP ${response.status}): ${body}`,
+      );
+    }
+    return { status: response.status, body, json };
+  };
 
-    // In-app personalization: no feedback means a notice, not a model call.
-    const emptyPreview = await call("personalize", { action: "preview" });
-    assert.equal(emptyPreview.output?.cases, 0);
-    const emptyNotice = emptyPreview.output?.notice;
-    assert.ok(typeof emptyNotice === "string" && emptyNotice.length > 0);
-    // Applying without a preview is refused.
-    assert.equal(
-      (await call("personalize", { action: "apply" })).output?.applied,
-      false,
+  const call = async (
+    method: string,
+    input: Record<string, unknown>,
+  ): Promise<RpcResult> => {
+    const result = await raw(method, input);
+    if (result.status !== 200 && result.json.type !== "rpc.unavailable") {
+      throw new Error(
+        `${method} RPC failed (HTTP ${result.status}): ${result.body}`,
+      );
+    }
+    return result.json;
+  };
+
+  // The first RPC to a plugin route loads the plugin, so retry until it is
+  // available.
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const result = await raw("pullStatus", {});
+    if (result.status === 200) break;
+    if (result.json.type !== "rpc.unavailable") {
+      throw new Error(`BetterPrompt did not load: ${result.body}`);
+    }
+    if (attempt === 19) {
+      throw new Error(`BetterPrompt did not load:\n${output}`);
+    }
+    await sleep(250);
+  }
+
+  harness = { raw, call };
+});
+
+after(async () => {
+  if (child) await stop(child);
+  if (home) await rm(home, { recursive: true, force: true });
+});
+
+test("the plugin corrects text through a real headless OpenCode server", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const { call } = ready();
+
+  assert.equal(
+    (await call("correct", { text: "I received the message" })).output?.text,
+    "I received the message",
+  );
+  // The typo map corrects without a model or a dictionary.
+  assert.equal(
+    (await call("correct", { text: `I ${TYPO_RECEIVED} ${TYPO_THE} message` }))
+      .output?.text,
+    "I received the message",
+  );
+  // A word rejected in the desktop window is durable: the server reads the
+  // same file, so the rejected word survives while another typo is fixed.
+  const rejectedDir = join(home ?? "", "state", "betterprompt");
+  await mkdir(rejectedDir, { recursive: true });
+  await writeFile(join(rejectedDir, "rejected.txt"), `${TYPO_THE}\n`);
+  assert.equal(
+    (await call("correct", { text: `I ${TYPO_THE} spelling` })).output?.text,
+    `I ${TYPO_THE} spelling`,
+  );
+  // A non-ASCII character elsewhere on the line does not disable the
+  // dictionary, and a non-ASCII word is never partially rewritten.
+  assert.equal(
+    (await call("correct", { text: "café spelling" })).output?.text,
+    "café spelling",
+  );
+  assert.equal(
+    (await call("correct", { text: "👋 spelling" })).output?.text,
+    "👋 spelling",
+  );
+  // The instant dictionary hint: no word means no hint, a complete word is
+  // left alone, and a partial word gets whole-prompt extensions. "rec" is
+  // itself a dictionary word, so a longer prefix reaches aspell's answers.
+  assert.deepEqual((await call("hint", { text: "" })).output, {
+    suggestions: [],
+  });
+  assert.deepEqual((await call("hint", { text: "I received" })).output, {
+    suggestions: [],
+  });
+  const hinted = (await call("hint", { text: "I recei" })).output
+    ?.suggestions as string[] | undefined;
+  assert.ok(Array.isArray(hinted) && hinted.length > 0);
+  assert.ok(hinted.every((suggestion) => suggestion.startsWith("I recei")));
+  assert.ok(hinted.some((suggestion) => suggestion.length > "I recei".length));
+  // Code blocks, inline code and URLs are never rewritten.
+  const fenced = `\`\`\`\n${TYPO_THE}\n\`\`\``;
+  assert.equal((await call("correct", { text: fenced })).output?.text, fenced);
+  const inline = `run \`${TYPO_THE}\` now`;
+  assert.equal((await call("correct", { text: inline })).output?.text, inline);
+  const url = `see https://example.com/${TYPO_THE}`;
+  assert.equal((await call("correct", { text: url })).output?.text, url);
+  // Unicode text passes through byte-for-byte.
+  const unicode = "héllo wörld 🌍";
+  assert.equal(
+    (await call("correct", { text: unicode })).output?.text,
+    unicode,
+  );
+  // Empty text stays empty.
+  assert.equal((await call("correct", { text: "" })).output?.text, "");
+});
+
+test("a complete word is never sent to a model", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const { call } = ready();
+
+  // The isolated HOME has no model credentials, so any generation attempt
+  // would fail with an RPC error. An empty batch therefore proves the
+  // aspell-known word short-circuit ran before the model call.
+  for (const text of [
+    "hello",
+    "Hello",
+    "I received the message",
+    "don't",
+    "well-known",
+  ]) {
+    assert.deepEqual(
+      (await call("complete", { mode: "word", text })).output,
+      { suggestions: [] },
+      text,
     );
-    // Reset removes the personalized guide file and clears it.
-    const skillDir = join(dir, "state", "betterprompt");
-    await mkdir(skillDir, { recursive: true });
-    const skillFile = join(skillDir, "skill.md");
-    await writeFile(skillFile, "- Prefer short sentences.\n");
-    const reset = await call("personalize", { action: "reset" });
-    assert.equal(reset.output?.reset, true);
-    assert.equal(existsSync(skillFile), false);
+  }
+});
+
+test("an incomplete word is not treated as complete", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const { raw } = ready();
+
+  // No model is configured, so "attempted generation" is observable as an
+  // internal RPC error; a short-circuit would have answered with an empty
+  // batch instead. The word "messa" is not in the dictionary.
+  const word = await raw("complete", {
+    mode: "word",
+    text: "I received the messa",
+  });
+  assert.equal(word.status, 500);
+  assert.equal(word.json.type, "rpc.internal");
+
+  // The same holds for the other modes: only empty text skips the model.
+  const paragraph = await raw("complete", {
+    mode: "paragraph",
+    text: "hello",
+  });
+  assert.equal(paragraph.status, 500);
+  assert.equal(paragraph.json.type, "rpc.internal");
+});
+
+test("empty and whitespace-only text never reaches a model", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const { call } = ready();
+
+  for (const text of ["", "   ", "\n\t\r", "\u00a0"]) {
+    assert.deepEqual(
+      (await call("complete", { mode: "word", text })).output,
+      { suggestions: [] },
+      JSON.stringify(text),
+    );
+  }
+});
+
+test("the completion RPC validates mode, text and count", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const { raw } = ready();
+
+  const invalid: [Record<string, unknown>, RegExp][] = [
+    [{ mode: "word" }, /text/],
+    [{ mode: "bogus", text: "x" }, /mode/],
+    [{ mode: "word", text: 5 }, /text/],
+    [{ mode: "word", text: "x", count: 0 }, /greater than or equal to 1/],
+    [{ mode: "word", text: "x", count: 99 }, /less than or equal to 6/],
+    [{ mode: "word", text: "x", count: 2.5 }, /integer/],
+  ];
+  for (const [input, message] of invalid) {
+    const result = await raw("complete", input);
+    assert.equal(result.status, 400, JSON.stringify(input));
+    assert.equal(result.json.type, "rpc.invalid_input");
+    assert.match(result.json.message ?? "", message);
+  }
+
+  // 1 and 6 are inside the schema range, so they pass validation and only then
+  // fail on the missing model (the count itself is clamped in complete.ts,
+  // covered by the unit tests).
+  for (const count of [1, 6]) {
+    const result = await raw("complete", {
+      mode: "paragraph",
+      text: "hello",
+      count,
+    });
+    assert.equal(result.status, 500, `count ${count}`);
+    assert.equal(result.json.type, "rpc.internal");
+  }
+});
+
+test("long and unicode text are handled at the edge", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const { raw } = ready();
+
+  // Past the 12k prompt cap the text is still accepted and attempted; the
+  // truncation itself is unit-tested in complete.test.ts.
+  const long = await raw("complete", {
+    mode: "paragraph",
+    text: "y".repeat(12_001),
+  });
+  assert.equal(long.status, 500);
+  assert.equal(long.json.type, "rpc.internal");
+
+  // A unicode word that is not in the dictionary still reaches the model
+  // instead of breaking the trailing-word extraction.
+  const unicode = await raw("complete", {
+    mode: "word",
+    text: "café zzqx",
+  });
+  assert.equal(unicode.status, 500);
+  assert.equal(unicode.json.type, "rpc.internal");
+});
+
+test("the sqlite cache RPC roundtrips batches", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const { call } = ready();
+  await call("cacheClear", {});
+
+  // The suggestion cache is exposed over RPC: a stored batch shows in the
+  // stats, a clear drops it, and a ttl hides an old row without a clear.
+  const cachePrompt = "We fixed the login bug";
+  const cacheSettings = '["word",2]';
+  const cacheHit = async (ttl?: number): Promise<boolean | undefined> =>
+    (
+      await call("cacheGet", {
+        prompt: cachePrompt,
+        settings: cacheSettings,
+        ...(ttl === undefined ? {} : { ttl }),
+      })
+    ).output?.hit as boolean | undefined;
+  const stored = await call("cachePut", {
+    prompt: cachePrompt,
+    settings: cacheSettings,
+    suggestions: ["We fixed the login bug by retrying the request."],
+  });
+  if (stored.output?.stored === true) {
+    assert.deepEqual((await call("cacheStats", {})).output, { size: 1 });
+    assert.equal(await cacheHit(), true);
+    // The row was just used, so a tiny ttl misses after a short wait while
+    // a generous one still hits.
+    await sleep(30);
+    assert.equal(await cacheHit(5), false);
+    assert.equal(await cacheHit(60_000), true);
+    assert.deepEqual((await call("cacheClear", {})).output, { cleared: true });
+  }
+  // Without node:sqlite the store declines to open and nothing is cached.
+  assert.deepEqual((await call("cacheStats", {})).output, { size: 0 });
+
+  const prompt = "line one\r\nline two";
+  const suggestions = ["line one line two", "line one\nline two"];
+  const model = {
+    providerID: "subq",
+    modelID: "subq-savant-1.4",
+    variant: "max",
+  };
+  assert.deepEqual(
+    (
+      await call("cachePut", {
+        prompt,
+        settings: SETTINGS,
+        suggestions,
+        model,
+        notice: "style note",
+      })
+    ).output,
+    { stored: true },
+  );
+
+  // The stored prompt is normalized to LF, and a CRLF request finds it too.
+  const expected = {
+    hit: true,
+    prompt: "line one\nline two",
+    settings: SETTINGS,
+    suggestions,
+    model,
+    notice: "style note",
+  };
+  assert.deepEqual(
+    (
+      await call("cacheGet", {
+        prompt: "line one\nline two",
+        settings: SETTINGS,
+      })
+    ).output,
+    expected,
+  );
+  assert.deepEqual(
+    (
+      await call("cacheGet", {
+        prompt: "line one\r\nline two",
+        settings: SETTINGS,
+      })
+    ).output,
+    expected,
+  );
+
+  // A different prompt or any different setting is a miss.
+  for (const request of [
+    { prompt: "line one line two", settings: SETTINGS },
+    { prompt: "line one\nline two ", settings: SETTINGS },
+    { prompt: "line one\nline two", settings: `${SETTINGS} ` },
+  ]) {
+    assert.deepEqual(
+      (await call("cacheGet", request)).output,
+      { hit: false },
+      JSON.stringify(request),
+    );
+  }
+
+  // Fuzzy filtering narrows candidates but never answers a near match.
+  assert.deepEqual(
+    (
+      await call("cacheGet", {
+        prompt: "line one line",
+        settings: SETTINGS,
+        fuzzy: true,
+      })
+    ).output,
+    { hit: false },
+  );
+  // Short prompts take the LIKE fallback instead of trigrams.
+  assert.deepEqual(
+    (
+      await call("cacheGet", {
+        prompt: "line",
+        settings: SETTINGS,
+        fuzzy: true,
+      })
+    ).output,
+    { hit: false },
+  );
+  assert.equal(
+    (
+      await call("cacheGet", {
+        prompt: "line one\nline two",
+        settings: SETTINGS,
+        fuzzy: true,
+      })
+    ).output?.hit,
+    true,
+  );
+
+  // A batch without a model or notice roundtrips without those keys.
+  await call("cachePut", {
+    prompt: "no extras",
+    settings: SETTINGS,
+    suggestions: ["done"],
+  });
+  assert.deepEqual(
+    (await call("cacheGet", { prompt: "no extras", settings: SETTINGS }))
+      .output,
+    {
+      hit: true,
+      prompt: "no extras",
+      settings: SETTINGS,
+      suggestions: ["done"],
+    },
+  );
+
+  // The same prompt and settings overwrite the batch.
+  await call("cachePut", {
+    prompt: "upsert",
+    settings: SETTINGS,
+    suggestions: ["one"],
+  });
+  await call("cachePut", {
+    prompt: "upsert",
+    settings: SETTINGS,
+    suggestions: ["two"],
+  });
+  assert.deepEqual(
+    (await call("cacheGet", { prompt: "upsert", settings: SETTINGS })).output
+      ?.suggestions,
+    ["two"],
+  );
+
+  // An empty batch is still a stored hit.
+  await call("cachePut", {
+    prompt: "empty batch",
+    settings: SETTINGS,
+    suggestions: [],
+  });
+  assert.deepEqual(
+    (await call("cacheGet", { prompt: "empty batch", settings: SETTINGS }))
+      .output,
+    {
+      hit: true,
+      prompt: "empty batch",
+      settings: SETTINGS,
+      suggestions: [],
+    },
+  );
+
+  // Unicode prompts and settings survive the sqlite roundtrip.
+  const unicodePrompt = "héllo 🌍\nwörld";
+  await call("cachePut", {
+    prompt: unicodePrompt,
+    settings: "é",
+    suggestions: ["héllo 🌍"],
+  });
+  assert.deepEqual(
+    (await call("cacheGet", { prompt: unicodePrompt, settings: "é" })).output
+      ?.suggestions,
+    ["héllo 🌍"],
+  );
+
+  // A prompt past the 12k completion cap is cached in full, not truncated.
+  const longPrompt = "x".repeat(12_345);
+  await call("cachePut", {
+    prompt: longPrompt,
+    settings: SETTINGS,
+    suggestions: [longPrompt],
+  });
+  const longHit = await call("cacheGet", {
+    prompt: longPrompt,
+    settings: SETTINGS,
+  });
+  assert.equal(longHit.output?.prompt, longPrompt);
+  assert.deepEqual(longHit.output?.suggestions, [longPrompt]);
+
+  // Clearing empties every row, exact and fuzzy alike.
+  assert.deepEqual((await call("cacheClear", {})).output, { cleared: true });
+  for (const fuzzy of [false, true]) {
+    assert.deepEqual(
+      (await call("cacheGet", { prompt: "upsert", settings: SETTINGS, fuzzy }))
+        .output,
+      { hit: false },
+    );
+  }
+});
+
+test("the cache RPCs validate their input", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const { raw } = ready();
+
+  const invalid: [string, Record<string, unknown>, RegExp][] = [
+    ["cacheGet", { prompt: "x" }, /settings/],
+    ["cacheGet", { settings: SETTINGS }, /prompt/],
+    ["cacheGet", { prompt: 5, settings: SETTINGS }, /prompt/],
+    [
+      "cachePut",
+      { prompt: "x", settings: SETTINGS, suggestions: "nope" },
+      /suggestions/,
+    ],
+    [
+      "cachePut",
+      { prompt: "x", settings: SETTINGS, suggestions: ["ok", 5] },
+      /suggestions/,
+    ],
+    ["cachePut", { prompt: "x", suggestions: [] }, /settings/],
+  ];
+  for (const [method, input, message] of invalid) {
+    const result = await raw(method, input);
+    assert.equal(result.status, 400, `${method} ${JSON.stringify(input)}`);
+    assert.equal(result.json.type, "rpc.invalid_input");
+    assert.match(result.json.message ?? "", message);
+  }
+});
+
+test("in-app personalization previews, applies and resets", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const { call } = ready();
+
+  // No feedback means a notice, not a model call.
+  const emptyPreview = await call("personalize", { action: "preview" });
+  assert.equal(emptyPreview.output?.cases, 0);
+  const emptyNotice = emptyPreview.output?.notice;
+  assert.ok(typeof emptyNotice === "string" && emptyNotice.length > 0);
+  // Applying without a preview is refused.
+  assert.equal(
+    (await call("personalize", { action: "apply" })).output?.applied,
+    false,
+  );
+  // Reset removes the personalized guide file and clears it.
+  const skillDir = join(home ?? "", "state", "betterprompt");
+  await mkdir(skillDir, { recursive: true });
+  const skillFile = join(skillDir, "skill.md");
+  await writeFile(skillFile, "- Prefer short sentences.\n");
+  const reset = await call("personalize", { action: "reset" });
+  assert.equal(reset.output?.reset, true);
+  assert.equal(existsSync(skillFile), false);
+});
+
+test("pulling without a model is rejected before any download starts", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const { call } = ready();
+  assert.deepEqual((await call("pull", { model: "  " })).output, {
+    started: false,
+    error: "model is required",
+  });
+  assert.equal((await call("pullStatus", {})).output?.state, "idle");
+});
+
+test(
+  "an incomplete word completes through the real model",
+  { timeout: 120_000 },
+  async (t) => {
+    if (skipReason) return t.skip(skipReason);
+    if (process.env.BETTERPROMPT_E2E !== "1") {
+      return t.skip("set BETTERPROMPT_E2E=1 to run live model calls");
+    }
+    const { raw } = ready();
+
+    // The real SubQ Savant model at max effort. The exact words vary between
+    // runs, so only structural properties are asserted: every suggestion
+    // extends the typed text by exactly one word, and batches are distinct.
+    const result = await raw("complete", {
+      mode: "word",
+      text: "I received the messa",
+      count: 2,
+      models: [
+        { providerID: "subq", modelID: "subq-savant-1.4", variant: "max" },
+      ],
+    });
+    if (result.status !== 200) {
+      // The isolated HOME has no provider credentials unless the runner
+      // supplies them; skip instead of failing on an unavailable model.
+      return t.skip(
+        `no model answered: ${result.json.type ?? result.status} ${result.json.message ?? ""}`,
+      );
+    }
+    const suggestions = result.json.output?.suggestions as string[];
+    assert.ok(suggestions.length >= 1 && suggestions.length <= 2);
+    assert.equal(new Set(suggestions).size, suggestions.length);
+    for (const suggestion of suggestions) {
+      assert.match(suggestion, /^I received the messa[\p{L}\p{M}'’-]*$/u);
+    }
   },
+);
+
+test(
+  "the completion panel is GUI-only",
+  {
+    skip: "panel rendering, the confirmation row and the pill need the desktop app; they are covered by test/ui/panel.test.tsx, not by the headless server",
+  },
+  () => {},
+);
+
+test(
+  "suggestion parsing, count clamping and word anchoring through the server",
+  {
+    skip: "the headless server has no scriptable model, so a reply cannot be shaped without mocks; these are covered for real (no mocks) in test/complete.test.ts",
+  },
+  () => {},
 );

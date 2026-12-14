@@ -66,6 +66,17 @@ function clampCount(count: number | undefined): number {
   return Math.max(1, Math.min(6, Math.trunc(count as number)));
 }
 
+const MAX_PROMPT_TEXT = 12_000;
+
+/** Cut text to the prompt limit without leaving half a surrogate pair. */
+function truncateText(text: string, limit = MAX_PROMPT_TEXT): string {
+  if (text.length <= limit) return text;
+  let end = limit;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end--;
+  return text.slice(0, end);
+}
+
 /**
  * The style guide shipped with the plugin. It is used when no
  * `completionSkill` option is configured, so the tuned skill is live on
@@ -79,10 +90,11 @@ export const DEFAULT_COMPLETION_SKILL = `# Completion style guide
 
 export function buildCompletionPrompt(request: CompletionRequest): string {
   const count = clampCount(request.count);
-  const text =
-    request.text.length > 12_000 ? request.text.slice(0, 12_000) : request.text;
+  const text = truncateText(request.text);
   const hint =
-    request.hint && request.hint !== text && request.hint.length <= 12_000
+    request.hint &&
+    request.hint !== text &&
+    request.hint.length <= MAX_PROMPT_TEXT
       ? request.hint
       : undefined;
 
