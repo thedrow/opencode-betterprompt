@@ -253,15 +253,6 @@ test("the plugin corrects text through a real headless OpenCode server", async (
       .output?.text,
     "I received the message",
   );
-  // A word rejected in the desktop window is durable: the server reads the
-  // same file, so the rejected word survives while another typo is fixed.
-  const rejectedDir = join(home ?? "", "state", "betterprompt");
-  await mkdir(rejectedDir, { recursive: true });
-  await writeFile(join(rejectedDir, "rejected.txt"), `${TYPO_THE}\n`);
-  assert.equal(
-    (await call("correct", { text: `I ${TYPO_THE} spelling` })).output?.text,
-    `I ${TYPO_THE} spelling`,
-  );
   // A non-ASCII character elsewhere on the line does not disable the
   // dictionary, and a non-ASCII word is never partially rewritten.
   assert.equal(
@@ -359,11 +350,7 @@ test("the plugin corrects text through a real headless OpenCode server", async (
     ["whitespace only", "   \n  "],
   ];
   for (const [name, text] of unchanged) {
-    assert.equal(
-      (await call("correct", { text })).output?.text,
-      text,
-      name,
-    );
+    assert.equal((await call("correct", { text })).output?.text, text, name);
   }
 
   const changed: Array<[name: string, input: string, expected: string]> = [
@@ -479,7 +466,20 @@ test("the plugin corrects text through a real headless OpenCode server", async (
   );
   const overLimit = `${atLimit}a`;
   assert.equal(overLimit.length, 20_001);
-  assert.equal((await call("correct", { text: overLimit })).output?.text, overLimit);
+  assert.equal(
+    (await call("correct", { text: overLimit })).output?.text,
+    overLimit,
+  );
+
+  // A word rejected in the desktop window is durable: the server reads the
+  // same file, so the rejected word survives while another typo is fixed.
+  const rejectedDir = join(home ?? "", "state", "betterprompt");
+  await mkdir(rejectedDir, { recursive: true });
+  await writeFile(join(rejectedDir, "rejected.txt"), `${TYPO_THE}\n`);
+  assert.equal(
+    (await call("correct", { text: `I ${TYPO_THE} spelling` })).output?.text,
+    `I ${TYPO_THE} spelling`,
+  );
 
   // Unicode text passes through byte-for-byte.
   const unicode = "héllo wörld 🌍";
