@@ -1329,6 +1329,35 @@ export default Plugin.define({
         }
       }
 
+      // A manual prompt completion rewrites the whole prompt, so ask first:
+      // a paid level confirms the spend, a free level offers paid models for
+      // this one request and lets the user pick the batch size.
+      // This comes before the cache: a cached batch is only served once the
+      // request is confirmed, so a repeated completion still asks instead of
+      // silently replaying the last answer.
+      // Automatic refreshes never prompt: they are not new user actions.
+      if (mode === "prompt" && !auto && options.confirmed !== true) {
+        inFlight?.abort();
+        inFlight = undefined;
+        // A result from the interrupted request must not replace the prompt.
+        sequence++;
+        const paid = effort().paid === true;
+        setPanel({
+          open: true,
+          mode,
+          auto,
+          loading: false,
+          suggestions: [],
+          index: 0,
+          selected: [],
+          base: text,
+          confirm: true,
+          confirmPaid: !paid,
+          confirmCount: paid ? undefined : countFor(),
+        });
+        return;
+      }
+
       const count = auto ? 1 : (options.count ?? countFor());
       // Continuous mode evolves an existing suggestion: give the model the
       // suggestions the user is already looking at as extra context.
@@ -1361,31 +1390,6 @@ export default Plugin.define({
             return;
           }
         }
-      }
-
-      // A manual prompt completion rewrites the whole prompt, so ask first:
-      // a paid level confirms the spend, a free level offers paid models for
-      // this one request and lets the user pick the batch size.
-      // Automatic refreshes never prompt: they are not new user actions.
-      if (mode === "prompt" && !auto && options.confirmed !== true) {
-        // The request above already aborted anything in flight.
-        // A result from the interrupted request must not replace the prompt.
-        sequence++;
-        const paid = effort().paid === true;
-        setPanel({
-          open: true,
-          mode,
-          auto,
-          loading: false,
-          suggestions: [],
-          index: 0,
-          selected: [],
-          base: text,
-          confirm: true,
-          confirmPaid: !paid,
-          confirmCount: paid ? undefined : countFor(),
-        });
-        return;
       }
 
       const controller = new AbortController();

@@ -939,6 +939,16 @@ describe("BetterPrompt features", () => {
       expect(
         behavior.container.querySelector(".betterprompt-confirm"),
       ).toBeNull();
+      // The paid level's chain leads with its own smart model, and the
+      // answered batch is what the panel shows.
+      const order = keys(behavior.complete.mock.calls[0][0].models);
+      expect(order[0]).toBe("subq/subq-savant-1.4");
+      expect(textOf(behavior.container, ".betterprompt-text")).toContain(
+        "We fixed the login bug by retrying the request.",
+      );
+      expect(textOf(behavior.container, ".betterprompt-model")).toContain(
+        "subq/savant",
+      );
     });
 
     it("does not ask before word or paragraph completions in paid mode", async () => {
@@ -1012,6 +1022,19 @@ describe("BetterPrompt features", () => {
       );
       // Confirm or keep current: the session effort never moves.
       expect(behavior.pill().label).toBe("low · local");
+      // The panel shows the answered batch, not the question.
+      expect(
+        behavior.container.querySelector(".betterprompt-confirm"),
+      ).toBeNull();
+      expect(
+        behavior.container.querySelectorAll(".betterprompt-card").length,
+      ).toBeGreaterThan(0);
+      expect(textOf(behavior.container, ".betterprompt-text")).toContain(
+        "We fixed the login bug by retrying the request.",
+      );
+      expect(textOf(behavior.container, ".betterprompt-model")).toContain(
+        "subq/savant",
+      );
     });
 
     it("keeps the current chain on escape but passes the chosen count", async () => {
@@ -1035,6 +1058,13 @@ describe("BetterPrompt features", () => {
         order.indexOf("subq/quick"),
       );
       expect(behavior.pill().label).toBe("low · local");
+      // Declining still runs the request and shows its answer.
+      expect(
+        behavior.container.querySelector(".betterprompt-confirm"),
+      ).toBeNull();
+      expect(textOf(behavior.container, ".betterprompt-preview")).toContain(
+        "We fixed the login bug by retrying the request.",
+      );
     });
 
     it("resets the prompt count to the configured default after the request", async () => {
@@ -1055,6 +1085,163 @@ describe("BetterPrompt features", () => {
       expect(textOf(behavior.container, ".betterprompt-confirm")).toContain(
         "2 suggestions",
       );
+    });
+  });
+
+  describe("paid question end to end", () => {
+    // The prompt chord is Ctrl+Alt+Space; the host command is complete-prompt.
+    const chord = async () => {
+      const event = behavior!.press(" ", { ctrlKey: true, altKey: true });
+      await flush();
+      return event;
+    };
+    const row = () => textOf(behavior!.container, ".betterprompt-confirm");
+    const badge = () => textOf(behavior!.container, ".betterprompt-badge");
+    // A composer whose configured model differs from the local one, so the
+    // order of the outgoing chain tells paid-first from local-first.
+    const options = () => ({
+      quickModel: "subq/quick",
+      localModels: ["ollama/tiny"],
+    });
+
+    it("asks the paid question for a chord prompt completion", async () => {
+      behavior = createBehavior(options());
+      behavior.setText("We fixed the login bug");
+
+      const event = await chord();
+
+      // The chord is served, and the question shows instead of spending.
+      expect(event.defaultPrevented).toBe(true);
+      expect(behavior.complete).not.toHaveBeenCalled();
+      const panel = behavior.container.querySelector(".betterprompt-panel");
+      expect(panel).not.toBeNull();
+      expect(badge()).toContain("Prompt · low");
+      expect(row()).toContain("Use paid models for this prompt?");
+      expect(row()).toContain("Enter");
+      expect(row()).toContain("Esc");
+      // The count control is in the row, with the effort's default count.
+      const count = behavior.container.querySelector(
+        ".betterprompt-confirm-count",
+      );
+      expect(count?.textContent).toContain("2 suggestions");
+      expect(
+        count?.querySelector('[aria-label="Fewer suggestions"]'),
+      ).not.toBeNull();
+      expect(
+        count?.querySelector('[aria-label="More suggestions"]'),
+      ).not.toBeNull();
+    });
+
+    it("asks the paid question for a host command prompt completion", async () => {
+      behavior = createBehavior(options());
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-prompt");
+      await flush();
+
+      expect(behavior.complete).not.toHaveBeenCalled();
+      expect(row()).toContain("Use paid models for this prompt?");
+      expect(
+        behavior.container.querySelector(".betterprompt-confirm-count")
+          ?.textContent,
+      ).toContain("2 suggestions");
+    });
+
+    it("asks again for a repeated completion instead of replaying the cache", async () => {
+      behavior = createBehavior(options());
+      behavior.setText("We fixed the login bug");
+
+      await chord();
+      behavior.run("accept-suggestion");
+      await flush();
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+      expect(
+        behavior.container.querySelector(".betterprompt-confirm"),
+      ).toBeNull();
+
+      // Same text and settings: the cache has this batch. The user still
+      // asked for a new full-prompt completion, so the question must show
+      // again (the cached batch is only served once the request is confirmed).
+      await chord();
+
+      expect(row()).toContain("Use paid models for this prompt?");
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+    });
+
+    it("confirms a chord prompt with paid order and the chosen count", async () => {
+      behavior = createBehavior(options());
+      behavior.setText("We fixed the login bug");
+      await chord();
+
+      // Two steps up from the low level's two suggestions.
+      behavior.press("+");
+      behavior.press("+");
+      expect(row()).toContain("4 suggestions");
+
+      behavior.run("accept-suggestion");
+      await flush();
+
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+      const input = behavior.complete.mock.calls[0][0];
+      expect(input.mode).toBe("prompt");
+      expect(input.count).toBe(4);
+      const order = keys(input.models);
+      expect(order.indexOf("subq/quick")).toBeLessThan(
+        order.indexOf("ollama/tiny"),
+      );
+      // The panel now shows the answer, not the question.
+      expect(
+        behavior.container.querySelector(".betterprompt-confirm"),
+      ).toBeNull();
+      expect(
+        behavior.container.querySelectorAll(".betterprompt-card").length,
+      ).toBeGreaterThan(0);
+      expect(textOf(behavior.container, ".betterprompt-text")).toContain(
+        "We fixed the login bug by retrying the request.",
+      );
+      expect(textOf(behavior.container, ".betterprompt-model")).toContain(
+        "subq/savant",
+      );
+    });
+
+    it("declines a chord prompt with the current order and the chosen count", async () => {
+      behavior = createBehavior(options());
+      behavior.setText("We fixed the login bug");
+      await chord();
+
+      behavior.press("+");
+      expect(row()).toContain("3 suggestions");
+
+      behavior.run("dismiss-suggestion");
+      await flush();
+
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+      const input = behavior.complete.mock.calls[0][0];
+      expect(input.count).toBe(3);
+      const order = keys(input.models);
+      expect(order.indexOf("ollama/tiny")).toBeLessThan(
+        order.indexOf("subq/quick"),
+      );
+      // The effort pill never moved: declining is per request.
+      expect(behavior.pill().label).toBe("low · local");
+      // The answer renders in the panel after declining too.
+      expect(
+        behavior.container.querySelector(".betterprompt-confirm"),
+      ).toBeNull();
+      expect(textOf(behavior.container, ".betterprompt-preview")).toContain(
+        "We fixed the login bug by retrying the request.",
+      );
+    });
+
+    it("clamps the count control from the chord flow to 1..6", async () => {
+      behavior = createBehavior(options());
+      behavior.setText("We fixed the login bug");
+      await chord();
+
+      for (let i = 0; i < 8; i++) behavior.press("+");
+      expect(row()).toContain("6 suggestions");
+      for (let i = 0; i < 8; i++) behavior.press("-");
+      expect(row()).toContain("1 suggestion");
     });
   });
 

@@ -257,10 +257,15 @@ pick another provider.
 - Starting a completion while another one is still running interrupts the old
   one: the request is aborted when the transport supports it, and a late result
   is ignored by request id either way, so only the latest answer is shown.
-- Paid prompt completion asks first: at an effort level marked `paid`, a
-  full-prompt completion shows "Complete the entire prompt? Enter to confirm ·
-  Esc to cancel" and only sends the request after `Enter`. Word and paragraph
-  completions, non-paid levels and automatic refreshes never ask.
+- Full-prompt completion asks first, every time: at an effort level marked
+  `paid` it shows "Complete the entire prompt? Enter to confirm · Esc to
+  cancel". At a free level it shows "Use paid models for this prompt? Enter to
+  confirm · Esc to keep current" plus a suggestion-count control (`+`/`-` or
+  the buttons, 1..6): `Enter` puts paid models first for this one request,
+  `Esc` keeps the current order, and both run with the chosen count. Neither
+  choice changes the session effort. The question comes before the suggestion
+  cache, so repeating a completion asks again instead of replaying the last
+  answer. Word and paragraph completions and automatic refreshes never ask.
 - Continuous mode (`continuous`, toggled with `Alt+C`) keeps the suggestion in
   step with the prompt: text changes schedule a debounced (`refreshDelay`)
   completion, the newest request interrupts the previous one, and the panel
