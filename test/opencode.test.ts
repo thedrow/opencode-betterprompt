@@ -938,21 +938,7 @@ test(
   () => {},
 );
 
-// The composer behaviors below only exist in the desktop app: the headless
-// `correct` RPC has no UI state and no skip list, so they cannot be exercised
-// end to end here, and a mock would not test the real thing.
-test(
-  "desktop-only: Alt+A toggles autocorrect in the composer",
-  {
-    skip: "requires the desktop app: the toggle is GUI composer state, not part of the headless correct RPC",
-  },
-  () => {},
-);
+// The composer behaviors below only exist in the desktop app, so they live in
+// test/electron/composer.e2e.test.ts now: the headless `correct` RPC has no UI
+// state and no skip list, and a mock would not test the real thing.
 
-test(
-  "desktop-only: undoing one correction keeps that word as typed",
-  {
-    skip: "requires the desktop app: the skip list is fed by the GUI's undo action, and the correct RPC does not accept it",
-  },
-  () => {},
-);
