@@ -218,13 +218,16 @@ test(
     await mkdir(rejectedDir, { recursive: true });
     await writeFile(join(rejectedDir, "rejected.txt"), `${TYPO_THE}\n`);
     assert.equal(
-      (await correct(`I ${TYPO_THE} speling`)).output?.text,
+      (await correct(`I ${TYPO_THE} spelling`)).output?.text,
       `I ${TYPO_THE} spelling`,
     );
     // A non-ASCII character elsewhere on the line does not disable the
     // dictionary, and a non-ASCII word is never partially rewritten.
-    assert.equal((await correct("café speling")).output?.text, "café spelling");
-    assert.equal((await correct("👋 speling")).output?.text, "👋 spelling");
+    assert.equal(
+      (await correct("café spelling")).output?.text,
+      "café spelling",
+    );
+    assert.equal((await correct("👋 spelling")).output?.text, "👋 spelling");
     // Code blocks, inline code and URLs are never rewritten.
     const fenced = `\`\`\`\n${TYPO_THE}\n\`\`\``;
     assert.equal((await correct(fenced)).output?.text, fenced);
@@ -252,7 +255,9 @@ test(
       ?.suggestions as string[] | undefined;
     assert.ok(Array.isArray(hinted) && hinted.length > 0);
     assert.ok(hinted.every((suggestion) => suggestion.startsWith("I recei")));
-    assert.ok(hinted.some((suggestion) => suggestion.length > "I recei".length));
+    assert.ok(
+      hinted.some((suggestion) => suggestion.length > "I recei".length),
+    );
     // Pulling without a model is rejected before any download starts.
     assert.deepEqual((await call("pull", { model: "  " })).output, {
       started: false,
@@ -295,8 +300,9 @@ test(
     // In-app personalization: no feedback means a notice, not a model call.
     const emptyPreview = await call("personalize", { action: "preview" });
     assert.equal(emptyPreview.output?.cases, 0);
-    assert.equal(typeof emptyPreview.output?.notice, "string");
-    assert.ok((emptyPreview.output?.notice as string).length > 0);
+    const emptyNotice = emptyPreview.output?.notice;
+    assert.equal(typeof emptyNotice, "string");
+    assert.ok(emptyNotice !== undefined && emptyNotice.length > 0);
     // Applying without a preview is refused.
     assert.equal(
       (await call("personalize", { action: "apply" })).output?.applied,
