@@ -483,6 +483,17 @@ server with a real model (live model calls, so it is opt-in via
 ghost text, suggestion cycling, and the effort pill are exercised through the
 same host APIs the desktop app provides.
 
+`npm run test:electron` drives the real OpenCode desktop app (Electron) under a
+virtual display and checks the BetterPrompt composer pill and completion panel
+through Playwright's CDP connection. It is opt-in and skips when the app is not
+installed or no display is available. On Linux without a screen, run it under
+Xvfb (for example `nix shell nixpkgs#xvfb -c npm run test:electron`). The app is
+expected at `/opt/OpenCode`; set `OPENCODE_DESKTOP_HOME` to another install.
+Because the stable build disables Chromium remote debugging, the test launches
+a cached, byte-patched mirror of the install (only the debug gate is flipped)
+under `$TMPDIR/betterprompt-electron-e2e`; `OPENCODE_ELECTRON_CACHE` moves it
+and `XVFB_BIN` selects the Xvfb binary.
+
 `npm run optimize` tunes the completion style guide with a local
 SkillOpt-style loop: it scores completions against the rubric in
 `evals/completion-cases.json`, asks the model for one bounded guide edit, and
