@@ -568,6 +568,34 @@ describe("BetterPrompt UI", () => {
     ).toEqual(HOTKEYS.flatMap((hotkey) => hotkey.keys));
     for (const hotkey of HOTKEYS)
       expect(legend?.textContent).toContain(hotkey.legend);
+    // Every hotkey is its own item, with no group wrapper in between.
+    const items = [...(legend?.children ?? [])];
+    expect(items).toHaveLength(HOTKEYS.length);
+    expect(
+      items.every((item) => item.classList.contains("betterprompt-key")),
+    ).toBe(true);
+  });
+
+  it("lays the hotkey legend out as one grid of hotkey items", async () => {
+    behavior = createBehavior();
+    const style = applyStyles(behavior);
+    try {
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+
+      const legend = behavior.container.querySelector(".betterprompt-hint");
+      if (!legend) throw new Error("the panel has no hotkey legend");
+      const box = getComputedStyle(legend);
+      expect(box.display).toBe("grid");
+      expect(box.gridTemplateColumns).toContain("auto-fill");
+      // The old grouped markup added separators that could start a row with a
+      // stray "|"; the grid has no group wrappers at all.
+      expect(legend.querySelector(".betterprompt-key-group")).toBeNull();
+      expect(legend.children).toHaveLength(HOTKEYS.length);
+    } finally {
+      style.remove();
+    }
   });
 
   it("gives the panel a fixed height from the panelHeight option", async () => {

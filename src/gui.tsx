@@ -39,7 +39,7 @@ import {
   normalizePrompt,
   type CacheEntry,
 } from "./cache";
-import { HOTKEYS, HOTKEY_GROUPS } from "./hotkeys";
+import { HOTKEYS } from "./hotkeys";
 import { parseModel, uniqueModels } from "./models";
 import type { PullState } from "./ollama";
 import {
@@ -328,28 +328,23 @@ const CSS = `
   background: color-mix(in srgb, CanvasText 5%, transparent);
 }
 .betterprompt-hint {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 4px 14px;
   align-items: center;
-  gap: 8px 20px;
-  flex-wrap: wrap;
-  white-space: nowrap;
   font-size: 12px;
   line-height: 1.6;
   color: color-mix(in srgb, CanvasText 85%, transparent);
   flex: none;
   padding: 3px 0 5px;
 }
-.betterprompt-key-group {
+.betterprompt-key {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px 14px;
+  gap: 2px 5px;
+  min-width: 0;
 }
-.betterprompt-key-group + .betterprompt-key-group {
-  padding-left: 16px;
-  border-left: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
-}
-.betterprompt-key { display: inline-flex; align-items: center; gap: 5px; }
 .betterprompt-hint kbd {
   font: inherit;
   font-size: 11px;
@@ -583,6 +578,11 @@ const CSS = `
   white-space: nowrap;
 }
 .betterprompt-settings-list { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.betterprompt-hotkey-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 4px 18px;
+}
 .betterprompt-settings-list code {
   font-size: 11px;
   padding: 1px 4px;
@@ -2712,21 +2712,11 @@ export default Plugin.define({
               </span>
             </div>
             <span class="betterprompt-hint">
-              <For each={HOTKEY_GROUPS}>
-                {(group) => (
-                  <span class="betterprompt-key-group">
-                    <For
-                      each={HOTKEYS.filter((hotkey) => hotkey.group === group)}
-                    >
-                      {(hotkey) => (
-                        <span class="betterprompt-key">
-                          <For each={hotkey.keys}>
-                            {(key) => <kbd>{key}</kbd>}
-                          </For>{" "}
-                          {hotkey.legend}
-                        </span>
-                      )}
-                    </For>
+              <For each={HOTKEYS}>
+                {(hotkey) => (
+                  <span class="betterprompt-key">
+                    <For each={hotkey.keys}>{(key) => <kbd>{key}</kbd>}</For>{" "}
+                    {hotkey.legend}
                   </span>
                 )}
               </For>
@@ -3172,10 +3162,10 @@ export default Plugin.define({
               title="Keyboard shortcuts"
               description="Every BetterPrompt binding."
             >
-              <div class="betterprompt-settings-list">
+              <div class="betterprompt-settings-list betterprompt-hotkey-list">
                 <For each={HOTKEYS}>
                   {(hotkey) => (
-                    <div>
+                    <div class="betterprompt-hotkey-item">
                       <For each={hotkey.keys}>
                         {(key, index) => (
                           <>

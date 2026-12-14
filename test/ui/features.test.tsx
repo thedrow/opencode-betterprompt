@@ -2346,6 +2346,13 @@ describe("BetterPrompt features", () => {
       const settings = current.renderSettings();
       await flush();
       const settingsText = textOf(settings, '[data-id="hotkeys"]');
+      // Settings lists the same hotkeys as items of the same kind of grid.
+      const settingsItems = [
+        ...settings.querySelectorAll(
+          '[data-id="hotkeys"] .betterprompt-hotkey-list > .betterprompt-hotkey-item',
+        ),
+      ];
+      expect(settingsItems).toHaveLength(HOTKEYS.length);
       const readme = readFileSync(join(process.cwd(), "README.md"), "utf8");
 
       // Every bind the plugin registers is in the shared list, so a new
