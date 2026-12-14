@@ -11,7 +11,6 @@ import { HOTKEYS, legendHotkeys, type LegendState } from "../src/hotkeys.ts";
 /** Every panel state field, so a property covers the combinations. */
 const anyState: fc.Arbitrary<LegendState> = fc.record({
   confirm: fc.boolean(),
-  confirmPaid: fc.boolean(),
   selected: fc.nat({ max: 6 }),
   suggestions: fc.nat({ max: 6 }),
   loading: fc.boolean(),
@@ -44,13 +43,8 @@ test("lists combine and mark keys for a multi-selection", () => {
   ]);
 });
 
-test("lists the confirm keys, with the count only for a paid question", () => {
-  assert.deepEqual(labels({ confirm: true }), ["accept", "close"]);
-  assert.deepEqual(labels({ confirm: true, confirmPaid: true }), [
-    "accept",
-    "close",
-    "count",
-  ]);
+test("lists the confirm keys, including the count control", () => {
+  assert.deepEqual(labels({ confirm: true }), ["accept", "close", "count"]);
 });
 
 test("lists retry and close for a spinner or an error without suggestions", () => {

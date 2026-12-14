@@ -1353,6 +1353,55 @@ describe("BetterPrompt features", () => {
       for (let i = 0; i < 8; i++) behavior.press("-");
       expect(row()).toContain("1 suggestion");
     });
+
+    it("offers the count control on a paid effort confirmation", async () => {
+      behavior = createBehavior(options());
+      behavior.setText("We fixed the login bug");
+      behavior.run("increase-effort");
+      behavior.run("increase-effort");
+      behavior.run("complete-prompt");
+      await flush();
+
+      expect(row()).toContain("Complete the entire prompt?");
+      // The high level asks for five suggestions by default.
+      const count = () =>
+        textOf(behavior!.container, ".betterprompt-confirm-count");
+      expect(count()).toContain("5 suggestions");
+
+      // Keys and buttons both adjust it.
+      behavior.press("+");
+      behavior.press("+");
+      expect(count()).toContain("6 suggestions");
+      button(behavior.container, "−")?.click();
+      button(behavior.container, "−")?.click();
+      expect(count()).toContain("4 suggestions");
+
+      behavior.run("accept-suggestion");
+      await flush();
+
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+      expect(behavior.complete.mock.calls[0][0].count).toBe(4);
+      expect(
+        behavior.container.querySelector(".betterprompt-confirm"),
+      ).toBeNull();
+    });
+
+    it("clamps the paid confirmation count to 1..6", async () => {
+      behavior = createBehavior(options());
+      behavior.setText("We fixed the login bug");
+      behavior.run("increase-effort");
+      behavior.run("increase-effort");
+      behavior.run("complete-prompt");
+      await flush();
+
+      for (let i = 0; i < 8; i++) behavior.press("+");
+      expect(row()).toContain("6 suggestions");
+      for (let i = 0; i < 8; i++) behavior.press("-");
+      expect(row()).toContain("1 suggestion");
+      // At the floor another press changes nothing.
+      behavior.press("-");
+      expect(row()).toContain("1 suggestion");
+    });
   });
 
   describe("suggestion navigation", () => {
@@ -2528,8 +2577,7 @@ describe("BetterPrompt features", () => {
       const hint = () => behavior!.container.querySelector(".betterprompt-hint");
       const items = () => hint()?.querySelectorAll(".betterprompt-key").length;
 
-      // The free effort level asks whether to use paid models, so the count
-      // can be changed: Enter, Esc, and + / -.
+      // Every prompt confirmation offers the count: Enter, Esc, and + / -.
       expect(items()).toBe(3);
       expect(textOf(behavior.container, ".betterprompt-hint")).toContain(
         "count",
@@ -2538,14 +2586,14 @@ describe("BetterPrompt features", () => {
         "Ctrl+Space",
       );
 
-      // The paid effort level confirms the spend instead: there is no count.
+      // A paid effort level confirms the spend, and the count still applies.
       behavior.run("increase-effort");
       behavior.run("increase-effort");
       behavior.run("complete-prompt");
       await flush();
 
-      expect(items()).toBe(2);
-      expect(textOf(behavior.container, ".betterprompt-hint")).not.toContain(
+      expect(items()).toBe(3);
+      expect(textOf(behavior.container, ".betterprompt-hint")).toContain(
         "count",
       );
     });

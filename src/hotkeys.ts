@@ -32,8 +32,6 @@ export const HOTKEY_GROUPS: readonly HotkeyGroup[] = [
 export type LegendState = {
   /** A prompt completion is waiting for Enter (confirm) or Esc (cancel). */
   confirm?: boolean;
-  /** The confirm asks whether to use paid models, so it offers a count. */
-  confirmPaid?: boolean;
   /** How many suggestions are marked for multi-select. */
   selected?: number;
   /** How many suggestions are on screen. */
@@ -159,7 +157,7 @@ export const HOTKEYS: readonly HotkeyDoc[] = [
   {
     keys: ["+", "-"],
     legend: "count",
-    settings: "more / fewer suggestions while confirming a paid prompt",
+    settings: "more / fewer suggestions while confirming a prompt",
     group: "toggle",
   },
 ];
@@ -178,20 +176,15 @@ function legendEntries(...labels: string[]): readonly HotkeyDoc[] {
  * The hotkeys that do something in one panel state.
  *
  * The panel is small and the full list used to fill half of it, so each
- * state shows only its own keys: a confirm its Enter/Esc (plus + / - when
- * the count can change), a multi-selection its combine and mark chords,
+ * state shows only its own keys: a confirm its Enter/Esc and + / - count,
+ * a multi-selection its combine and mark chords,
  * open suggestions their navigation keys, a bare spinner retry and close,
  * and an idle panel the completion chords. `showAll` is the "?" toggle and
  * always wins.
  */
 export function legendHotkeys(state: LegendState = {}): readonly HotkeyDoc[] {
   if (state.showAll) return HOTKEYS;
-  if (state.confirm)
-    return legendEntries(
-      "accept",
-      "close",
-      ...(state.confirmPaid ? ["count"] : []),
-    );
+  if (state.confirm) return legendEntries("accept", "close", "count");
   if ((state.selected ?? 0) > 0) return legendEntries("accept", "multi-select");
   if ((state.suggestions ?? 0) > 0)
     return legendEntries(

@@ -56,7 +56,7 @@ autocorrect-on-send behavior is a server plugin and works everywhere.
 | `Alt+C`               | Toggle continuous mode                   |
 | `Alt+A`               | Toggle autocorrect                       |
 | `Backspace` / `Ctrl+Z` right after a correction | Undo it and leave that word alone from now on |
-| `+` / `-` while confirming a paid prompt | More / fewer suggestions |
+| `+` / `-` while confirming a prompt | More / fewer suggestions |
 | `Esc`                 | Dismiss                                   |
 
 The completion keys are ordinary OpenCode commands, so you can rebind them in
@@ -291,13 +291,14 @@ pick another provider.
 - Starting a completion while another one is still running interrupts the old
   one: the request is aborted when the transport supports it, and a late result
   is ignored by request id either way, so only the latest answer is shown.
-- Full-prompt completion asks first, every time: at an effort level marked
-  `paid` it shows "Complete the entire prompt? Enter to confirm · Esc to
-  cancel". At a free level it shows "Use paid models for this prompt? Enter to
-  confirm · Esc to keep current" plus a suggestion-count control (`+`/`-` or
-  the buttons, 1..6): `Enter` puts paid models first for this one request,
-  `Esc` keeps the current order, and both run with the chosen count. Neither
-  choice changes the session effort. The question comes before the suggestion
+- Full-prompt completion asks first, every time, with a suggestion-count
+  control (`+`/`-` or the buttons, 1..6, starting at the effort level's count).
+  At an effort level marked `paid` it shows "Complete the entire prompt? Enter
+  to confirm · Esc to cancel". At a free level it shows "Use paid models for
+  this prompt? Enter to confirm · Esc to keep current": `Enter` puts paid
+  models first for this one request, `Esc` keeps the current order, and both
+  run with the chosen count. Neither choice changes the session effort. The
+  question comes before the suggestion
   cache, so repeating a completion asks again instead of replaying the last
   answer. The cache key includes the effective ordered model chain and whether
   paid models go first, so a batch generated paid-first is never served to a

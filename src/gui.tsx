@@ -1528,7 +1528,7 @@ export default Plugin.define({
 
       // A manual prompt completion rewrites the whole prompt, so ask first:
       // a paid level confirms the spend, a free level offers paid models for
-      // this one request and lets the user pick the batch size.
+      // this one request. Both let the user pick the batch size.
       // This comes before the cache: a cached batch is only served once the
       // request is confirmed, so a repeated completion still asks instead of
       // silently replaying the last answer.
@@ -1550,7 +1550,7 @@ export default Plugin.define({
           base: text,
           confirm: true,
           confirmPaid: !paid,
-          confirmCount: paid ? undefined : countFor(),
+          confirmCount: countFor(),
         });
         return;
       }
@@ -1771,11 +1771,11 @@ export default Plugin.define({
 
     /**
      * Change how many suggestions the pending prompt confirmation asks for.
-     * Clamped to the contract's 1..6, and a no-op for other confirmations.
+     * Clamped to the contract's 1..6, and a no-op when no confirm is pending.
      */
     function adjustConfirmCount(delta: number) {
       setPanel((state) => {
-        if (!state.confirm || !state.confirmPaid) return state;
+        if (!state.confirm) return state;
         const current = state.confirmCount ?? countFor();
         const next = Math.max(1, Math.min(6, current + delta));
         return next === current ? state : { ...state, confirmCount: next };
@@ -1797,7 +1797,13 @@ export default Plugin.define({
         });
         return;
       }
-      void request(state.mode, { auto: state.auto, confirmed: true });
+      // Enter on a paid level keeps the paid-first order but still honours
+      // the chosen count.
+      void request(state.mode, {
+        auto: state.auto,
+        confirmed: true,
+        count: state.confirmCount ?? countFor(),
+      });
     }
 
     function accept(index = untrack(panel).index) {
@@ -2192,13 +2198,12 @@ export default Plugin.define({
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229)
         return;
       const key = event.key;
-      // While the prompt confirmation asks for a batch size, + and - change
+      // While a prompt confirmation asks for a batch size, + and - change
       // it without touching the composer text.
       {
         const state = untrack(panel);
         if (
           state.confirm &&
-          state.confirmPaid &&
           !event.ctrlKey &&
           !event.metaKey &&
           !event.altKey
@@ -2747,7 +2752,6 @@ export default Plugin.define({
       const legend = () =>
         legendHotkeys({
           confirm: panel().confirm === true,
-          confirmPaid: panel().confirmPaid === true,
           selected: panel().selected.length,
           suggestions: panel().suggestions.length,
           loading: panel().loading,
@@ -2943,35 +2947,35 @@ export default Plugin.define({
                   <span>
                     <kbd>Enter</kbd> to confirm · <kbd>Esc</kbd> to keep current
                   </span>
-                  <span class="betterprompt-confirm-count">
-                    <button
-                      type="button"
-                      class="betterprompt-button"
-                      tabIndex={-1}
-                      aria-label="Fewer suggestions"
-                      title="Fewer suggestions (-)"
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => adjustConfirmCount(-1)}
-                    >
-                      −
-                    </button>
-                    <span aria-live="polite">
-                      {panel().confirmCount ?? countFor()} suggestion
-                      {(panel().confirmCount ?? countFor()) === 1 ? "" : "s"}
-                    </span>
-                    <button
-                      type="button"
-                      class="betterprompt-button"
-                      tabIndex={-1}
-                      aria-label="More suggestions"
-                      title="More suggestions (+)"
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => adjustConfirmCount(1)}
-                    >
-                      +
-                    </button>
-                  </span>
                 </Show>
+                <span class="betterprompt-confirm-count">
+                  <button
+                    type="button"
+                    class="betterprompt-button"
+                    tabIndex={-1}
+                    aria-label="Fewer suggestions"
+                    title="Fewer suggestions (-)"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => adjustConfirmCount(-1)}
+                  >
+                    −
+                  </button>
+                  <span aria-live="polite">
+                    {panel().confirmCount ?? countFor()} suggestion
+                    {(panel().confirmCount ?? countFor()) === 1 ? "" : "s"}
+                  </span>
+                  <button
+                    type="button"
+                    class="betterprompt-button"
+                    tabIndex={-1}
+                    aria-label="More suggestions"
+                    title="More suggestions (+)"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => adjustConfirmCount(1)}
+                  >
+                    +
+                  </button>
+                </span>
               </div>
             </Show>
             <Show
