@@ -18,6 +18,7 @@ type Added = { component: unknown; props: unknown };
 
 type CommandItem = {
   id: string;
+  title?: string;
   bind?: string;
   enabled?: boolean;
   hidden?: boolean;
@@ -1860,6 +1861,106 @@ describe("BetterPrompt features", () => {
         "We fixed the login bug with a timeout. by retrying the request.",
       );
       expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
+    });
+
+    /** Open a fresh batch after a combine, to inspect the state it left behind. */
+    async function reopen(
+      current: Behavior,
+      suggestions = ["fresh first", "fresh second"],
+    ) {
+      current.complete.mockResolvedValueOnce({ suggestions });
+      current.run("complete-word");
+      await flush();
+    }
+
+    const activeCard = (current: Behavior) =>
+      cards(current).findIndex((card) =>
+        card.classList.contains("betterprompt-card-active"),
+      );
+
+    it("returns to the single state after combining", async () => {
+      const current = await openMulti([
+        "We fixed the login bug by retrying the request.",
+        "We fixed the login bug with a timeout.",
+      ]);
+      click(current, 0, { ctrlKey: true });
+      click(current, 1, { ctrlKey: true });
+      expect(marked(current)).toBe(2);
+
+      current.run("accept-suggestion");
+      await flush();
+
+      expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
+      await reopen(current);
+      expect(marked(current)).toBe(0);
+      expect(activeCard(current)).toBe(0);
+      expect(
+        current.container.querySelector(".betterprompt-badge-paid"),
+      ).toBeNull();
+    });
+
+    it("turns paid combining off after a paid combine", async () => {
+      const current = await openMulti(undefined, { combinePaid: true });
+      click(current, 0, { ctrlKey: true });
+      click(current, 1, { ctrlKey: true });
+      expect(textOf(current.container, ".betterprompt-badge-paid")).toContain(
+        "combine · paid",
+      );
+
+      current.run("accept-suggestion");
+      await flush();
+
+      expect(current.command("toggle-combine-paid").title).toBe(
+        "Turn on paid models for combining",
+      );
+      await reopen(current);
+      expect(
+        current.container.querySelector(".betterprompt-badge-paid"),
+      ).toBeNull();
+    });
+
+    it("keeps paid combining off after a combine that did not use it", async () => {
+      const current = await openMulti();
+      click(current, 0, { ctrlKey: true });
+      click(current, 1, { ctrlKey: true });
+
+      current.run("accept-suggestion");
+      await flush();
+
+      expect(current.command("toggle-combine-paid").title).toBe(
+        "Turn on paid models for combining",
+      );
+      await reopen(current);
+      expect(
+        current.container.querySelector(".betterprompt-badge-paid"),
+      ).toBeNull();
+      expect(marked(current)).toBe(0);
+    });
+
+    it("resets the same way when the combine falls back to the local merge", async () => {
+      const current = await openMulti(
+        [
+          "We fixed the login bug by retrying the request.",
+          "We fixed the login bug with a timeout.",
+        ],
+        { combinePaid: true },
+      );
+      click(current, 0, { ctrlKey: true });
+      click(current, 1, { ctrlKey: true });
+      current.complete.mockRejectedValueOnce(new Error("combine failed"));
+
+      current.run("accept-suggestion");
+      await flush();
+
+      expect(current.setText).toHaveBeenCalledWith(
+        "We fixed the login bug by retrying the request. with a timeout.",
+      );
+      expect(current.command("toggle-combine-paid").title).toBe(
+        "Turn on paid models for combining",
+      );
+      await reopen(current);
+      expect(marked(current)).toBe(0);
+      expect(activeCard(current)).toBe(0);
     });
 
     it("clears the selection when a new request starts", async () => {

@@ -1798,7 +1798,20 @@ export default Plugin.define({
         suppressText = text;
         target.setText(text);
         target.focus();
-        closePanel();
+        // Combining ends the multi-selection: no marks, the first card
+        // active, and the one-shot paid combine toggle back off.
+        setCombinePaid(false);
+        setPanel((now) => ({
+          ...now,
+          open: false,
+          loading: false,
+          error: undefined,
+          suggestions: [],
+          selected: [],
+          index: 0,
+          cached: false,
+          confirm: false,
+        }));
       };
       const models = combineModelChain(state.mode);
       if (models.length === 0) {
