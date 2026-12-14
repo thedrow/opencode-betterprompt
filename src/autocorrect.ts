@@ -349,6 +349,18 @@ function editDistance(a: string, b: string): number {
 }
 
 /**
+ * How strongly a word is capitalized: 0 lowercase, 1 Capitalized, 2 ALL-CAPS.
+ * A correction may never raise this: "mise" must not become the proper noun
+ * "Muse". Lower ranks are fine because matchCase restores the source's case
+ * ("teh" -> "The" for "Teh", "the" -> "THE" for "THE").
+ */
+function caseRank(word: string): number {
+  if (word.length > 1 && word === word.toUpperCase()) return 2;
+  if (word[0] === word[0]?.toUpperCase()) return 1;
+  return 0;
+}
+
+/**
  * Pick the closest suggestion instead of blindly trusting aspell's first one,
  * and reject fixes that are too far away to be confident.
  */
@@ -373,6 +385,10 @@ function bestSuggestion(
   let bestDistance = Number.POSITIVE_INFINITY;
   for (const candidate of suggestions) {
     if (!/^[A-Za-z']+$/.test(candidate)) continue;
+    // Never promote a word to a more capitalized form: a lowercase word may
+    // only take a lowercase fix, so "mise" is left alone rather than turned
+    // into "Muse" when no same-case candidate exists.
+    if (caseRank(candidate) > caseRank(word)) continue;
     const candidateLower = candidate.toLowerCase();
     // Dropping trailing letters is truncation, not a fix (rtk -> rt).
     if (
@@ -429,7 +445,7 @@ function correctLine(
     const lower = word.toLowerCase().replace(/’/g, "'");
     // A word the user undid a correction for stays exactly as typed.
     if (skip?.has(lower)) continue;
-    const mapped = TYPOS[lower];
+    const mapped = Object.hasOwn(TYPOS, lower) ? TYPOS[lower] : undefined;
     if (mapped) {
       edits.push({ start, end, text: matchCase(word, mapped) });
       continue;

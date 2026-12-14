@@ -78,6 +78,40 @@ test("does not correct a capitalized word mid-sentence from the dictionary", () 
   );
 });
 
+test("never turns a lowercase word into a capitalized proper noun", () => {
+  const capitalizedOnly: SpellSuggestions = (line) => {
+    const result = new Map<number, string[]>();
+    const index = line.toLowerCase().indexOf("mise");
+    if (index >= 0) result.set(index, ["Muse"]);
+    return result;
+  };
+  // aspell offered the proper noun "Muse" for "mise": leaving the word
+  // unchanged is better than silently capitalizing it.
+  assert.equal(
+    autocorrectText("mise en place", { suggest: capitalizedOnly }),
+    "mise en place",
+  );
+  // A same-case candidate is still applied.
+  const withLowercase: SpellSuggestions = (line) => {
+    const result = new Map<number, string[]>();
+    const index = line.toLowerCase().indexOf("mise");
+    if (index >= 0) result.set(index, ["Muse", "mice"]);
+    return result;
+  };
+  assert.equal(
+    autocorrectText("mise en place", { suggest: withLowercase }),
+    "mice en place",
+  );
+  // The legitimate directions still work: a capitalized source takes a
+  // capitalized fix at the start of a sentence...
+  assert.equal(
+    autocorrectText("Mise en place", { suggest: capitalizedOnly }),
+    "Muse en place",
+  );
+  // ...and the curated map still fixes the classic typo.
+  assert.equal(autocorrectText("Teh start"), "The start");
+});
+
 test("respects the allow list", () => {
   assert.equal(
     autocorrectText("speling", { suggest, allow: ["speling"] }),

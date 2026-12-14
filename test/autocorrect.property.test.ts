@@ -333,6 +333,40 @@ test("allow-listed and technical words are never changed", () => {
   );
 });
 
+/** Hostile dictionary: offers a capitalized near-miss for every word. */
+const capitalizeEverything: SpellSuggestions = (line) => {
+  const result = new Map<number, string[]>();
+  for (const match of line.matchAll(/[A-Za-z][A-Za-z'’-]*/g)) {
+    const word = match[0];
+    result.set(match.index ?? 0, [word[0].toUpperCase() + word.slice(1) + "s"]);
+  }
+  return result;
+};
+
+/** Lowercase prose words long enough and vowel-bearing enough to be fixed. */
+const lowercaseWordArb = fc
+  .stringMatching(/^[a-z]{3,12}$/)
+  .filter((word) => /[aeiou]/.test(word));
+
+test("a lowercase word never gains a capital letter", () => {
+  fc.assert(
+    fc.property(
+      fc.array(lowercaseWordArb, { minLength: 1, maxLength: 5 }),
+      (words) => {
+        const output = autocorrectText(words.join(" "), {
+          suggest: capitalizeEverything,
+        });
+        for (const token of wordTokens(output))
+          assert.ok(
+            !/^[A-Z]/.test(token),
+            `lowercase input produced capitalized ${token} in ${JSON.stringify(output)}`,
+          );
+      },
+    ),
+    { numRuns: 100 },
+  );
+});
+
 test("only the typo token changes", () => {
   const surroundingArb = fc.array(safeWordArb, { maxLength: 5 });
   fc.assert(
