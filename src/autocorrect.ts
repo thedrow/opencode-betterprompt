@@ -117,6 +117,34 @@ const ALLOW = new Set([
 
 const WORD = /[A-Za-z][A-Za-z'’-]*/g;
 
+/** Whether a code point is a non-ASCII letter or combining mark. */
+function nonAsciiLetter(ch: string | undefined): boolean {
+  if (!ch) return false;
+  const code = ch.codePointAt(0) ?? 0;
+  return code > 0x7f && /[\p{L}\p{M}]/u.test(ch);
+}
+
+/**
+ * Whether an ASCII word match is really part of a non-ASCII word.
+ *
+ * WORD only recognizes ASCII letters, so "café" matches as "caf" and
+ * "éclair" as "clair". Correcting such a fragment would rewrite a word the
+ * dictionary cannot judge, so a match touching a non-ASCII letter or mark at
+ * either boundary is left alone. A non-ASCII character elsewhere on the line
+ * is unrelated and must not disable corrections.
+ */
+function touchesNonAsciiLetter(
+  line: string,
+  start: number,
+  end: number,
+): boolean {
+  if ([...line.slice(start, end)].some(nonAsciiLetter)) return true;
+  // At most two code units make one code point, so the neighbours are cheap.
+  const before = [...line.slice(Math.max(0, start - 2), start)].pop();
+  const after = [...line.slice(end, end + 2)][0];
+  return nonAsciiLetter(before) || nonAsciiLetter(after);
+}
+
 export type SpellSuggestions = (line: string) => Map<number, string[]>;
 
 export type AutocorrectOptions = {
@@ -426,12 +454,10 @@ function correctLine(
   const skip = options.skip
     ? new Set([...options.skip].map((w) => w.toLowerCase()))
     : undefined;
-  const canSpell =
-    !options.mapOnly &&
-    options.suggest &&
-    [...line].every((ch) => ch.charCodeAt(0) <= 0x7f);
+  // Dictionary suggestions are decided per word, not per line: a non-ASCII
+  // character elsewhere on the line must not disable corrections.
   const suggestions =
-    canSpell && options.suggest
+    !options.mapOnly && options.suggest
       ? options.suggest(line)
       : new Map<number, string[]>();
 
@@ -441,6 +467,8 @@ function correctLine(
     const start = match.index ?? 0;
     const end = start + word.length;
     if (isProtected(start, end, ranges)) continue;
+    // "café" matches only "caf": never rewrite a fragment of another word.
+    if (touchesNonAsciiLetter(line, start, end)) continue;
 
     const lower = word.toLowerCase().replace(/’/g, "'");
     // A word the user undid a correction for stays exactly as typed.

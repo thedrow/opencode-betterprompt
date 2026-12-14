@@ -53,7 +53,7 @@ autocorrect-on-send behavior is a server plugin and works everywhere.
 | `Alt+T`               | Toggle terse ("caveman") mode             |
 | `Alt+C`               | Toggle continuous mode                   |
 | `Alt+A`               | Toggle autocorrect                       |
-| `Backspace` / `Ctrl+Z` right after a correction | Undo it and leave that word alone for the session |
+| `Backspace` / `Ctrl+Z` right after a correction | Undo it and leave that word alone from now on |
 | `+` / `-` while confirming a paid prompt | More / fewer suggestions |
 | `Esc`                 | Dismiss                                   |
 
@@ -120,7 +120,9 @@ header shows this full list and toggles back to the contextual view.
 - `autocorrect` - set to `false` to turn autocorrection off (default `true`).
   `Alt+A` toggles it at runtime, and the panel header and composer pill show
   its state. Right after a correction, `Backspace` or `Ctrl+Z` restores what
-  you typed and leaves that word alone for the rest of the session.
+  you typed and remembers the word: it is kept in
+  `$XDG_STATE_HOME/betterprompt/rejected.txt` and never corrected again. See
+  [Rejected words](#rejected-words).
 - `autocorrectTouch` - set to `true` to autocorrect on phones and tablets.
   Off by default, because mobile keyboards already autocorrect and the plugin
   UI is not shown there.
@@ -214,6 +216,12 @@ pick another provider.
   curated typo map. The desktop window applies the curated map immediately on
   space or punctuation and asks the server's dictionary to correct the text in
   the background.
+- Dictionary suggestions are decided per word: a non-ASCII character elsewhere
+  on the line no longer disables aspell for the whole line, while a word that is
+  part of a non-ASCII word (the `caf` in `café`) is never partially rewritten.
+- A word rejected with `Backspace` / `Ctrl+Z` is remembered on disk, and both
+  the desktop window and the server leave it alone from then on. See
+  [Rejected words](#rejected-words).
 - Never touches fenced code blocks, inline code, URLs, file paths, identifiers
   (`foo_bar`, `index.ts`, `v2`) or `@mentions`.
 - Leaves capitalized words (names, project names) alone unless they match a
@@ -369,6 +377,26 @@ the static rubric: an accepted suggestion becomes a positive case expecting
 that text, a skipped one becomes a negative case, and a recommended skip is
 duplicated by its weight. Pass `--feedback <path>` to read another file, or
 `--feedback ""` to ignore feedback.
+
+## Rejected words
+
+`Backspace` or `Ctrl+Z` right after a correction restores what you typed and
+remembers the word in `$XDG_STATE_HOME/betterprompt/rejected.txt`
+(`~/.local/state/betterprompt/rejected.txt` when `XDG_STATE_HOME` is unset). The
+desktop window loads that file at startup and appends each rejection, and the
+server reads it for every prompt and correction, so a word rejected in the
+window is also left alone on send and after a restart.
+
+The file is plain text, one lowercased word per line, and you can edit it:
+
+```text
+recieve
+teh
+```
+
+Blank lines and `#` comments are ignored, duplicates are collapsed, and the
+list keeps the newest 2000 words. Writing is best effort: a missing or
+read-only state directory never breaks a correction.
 
 ## Development
 

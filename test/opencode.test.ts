@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -24,6 +24,7 @@ const PLUGIN_FILES = [
   "models.ts",
   "ollama.ts",
   "proselint.ts",
+  "rejected.ts",
   "rpc-def.ts",
   "technical-words.ts",
   "vale.ts",
@@ -208,6 +209,19 @@ test(
       (await correct(`I ${TYPO_RECEIVED} ${TYPO_THE} message`)).output?.text,
       "I received the message",
     );
+    // A word rejected in the desktop window is durable: the server reads the
+    // same file, so the rejected word survives while another typo is fixed.
+    const rejectedDir = join(dir, "state", "betterprompt");
+    await mkdir(rejectedDir, { recursive: true });
+    await writeFile(join(rejectedDir, "rejected.txt"), `${TYPO_THE}\n`);
+    assert.equal(
+      (await correct(`I ${TYPO_THE} speling`)).output?.text,
+      `I ${TYPO_THE} spelling`,
+    );
+    // A non-ASCII character elsewhere on the line does not disable the
+    // dictionary, and a non-ASCII word is never partially rewritten.
+    assert.equal((await correct("café speling")).output?.text, "café spelling");
+    assert.equal((await correct("👋 speling")).output?.text, "👋 spelling");
     // Code blocks, inline code and URLs are never rewritten.
     const fenced = `\`\`\`\n${TYPO_THE}\n\`\`\``;
     assert.equal((await correct(fenced)).output?.text, fenced);

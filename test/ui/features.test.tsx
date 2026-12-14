@@ -362,6 +362,23 @@ describe("BetterPrompt features", () => {
   });
 
   describe("autocorrect through the document keydown listener", () => {
+    let stateDir: string;
+    const previousState = process.env.XDG_STATE_HOME;
+
+    beforeEach(() => {
+      stateDir = mkdtempSync(join(tmpdir(), "betterprompt-ui-rejected-"));
+      process.env.XDG_STATE_HOME = stateDir;
+    });
+
+    afterEach(() => {
+      if (previousState === undefined) delete process.env.XDG_STATE_HOME;
+      else process.env.XDG_STATE_HOME = previousState;
+      rmSync(stateDir, { recursive: true, force: true });
+    });
+
+    const rejectedFile = () =>
+      join(stateDir, "betterprompt", "rejected.txt");
+
     it("corrects a mapped typo when space is typed", () => {
       behavior = createBehavior();
       behavior.setText(TYPO_THE);
@@ -580,6 +597,34 @@ describe("BetterPrompt features", () => {
       behavior.setText("I saw " + TYPO_RECEIVE);
       behavior.press(".");
       expect(behavior.setText).toHaveBeenLastCalledWith("I saw receive.");
+    });
+
+    it("persists a word undone with Backspace to the rejected file", () => {
+      behavior = createBehavior();
+      behavior.setText(TYPO_THE);
+      behavior.press(" ");
+      behavior.press("Backspace");
+
+      expect(readFileSync(rejectedFile(), "utf8")).toBe(`${TYPO_THE}\n`);
+    });
+
+    it("does not correct a persisted word after a fresh mount", () => {
+      behavior = createBehavior();
+      behavior.setText(TYPO_RECEIVE);
+      behavior.press(".");
+      behavior.press("Backspace");
+      expect(readFileSync(rejectedFile(), "utf8")).toBe(`${TYPO_RECEIVE}\n`);
+
+      // A new window (or chat) starts from the durable file, not memory.
+      behavior.dispose();
+      behavior = undefined;
+      behavior = createBehavior();
+      behavior.setText(TYPO_RECEIVE);
+      behavior.setText.mockClear();
+
+      behavior.press(".");
+
+      expect(behavior.setText).not.toHaveBeenCalled();
     });
 
     it("shows the original and corrected word in red after a fix", () => {

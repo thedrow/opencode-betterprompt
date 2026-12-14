@@ -39,6 +39,11 @@ import {
   normalizePrompt,
   type CacheEntry,
 } from "./cache";
+import {
+  addRejectedWord,
+  defaultRejectedPath,
+  readRejectedWords,
+} from "./rejected";
 import { HOTKEYS, legendHotkeys } from "./hotkeys";
 import { parseModel, uniqueModels } from "./models";
 import type { PullState } from "./ollama";
@@ -825,8 +830,13 @@ export default Plugin.define({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
     let suppressText: string | undefined;
-    /** Words the user undid a correction for; never corrected again this session. */
-    const suppressedWords = new Set<string>();
+    /** Where words the user undid a correction for persist across sessions. */
+    const rejectedPath = defaultRejectedPath();
+    /**
+     * Words the user undid a correction for; never corrected again. Seeded
+     * from the durable file so a rejection survives a restart or a new chat.
+     */
+    const suppressedWords = new Set<string>(readRejectedWords(rejectedPath));
     /** The last automatic correction, kept so Backspace or Ctrl+Z can undo it. */
     let pendingCorrection:
       { before: string; after: string; words: string[] } | undefined;
@@ -2028,7 +2038,12 @@ export default Plugin.define({
       }
       event.preventDefault();
       event.stopPropagation();
-      for (const word of pending.words) suppressedWords.add(word);
+      for (const word of pending.words) {
+        suppressedWords.add(word);
+        // Persist the rejection: the server reads the same file, so the word
+        // is also left alone on send and in later sessions.
+        addRejectedWord(rejectedPath, word);
+      }
       pendingCorrection = undefined;
       suppressText = pending.before;
       target.setText(pending.before);

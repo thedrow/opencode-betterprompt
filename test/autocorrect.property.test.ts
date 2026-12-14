@@ -506,6 +506,48 @@ test("arbitrary unicode never throws and returns a string", () => {
   );
 });
 
+/** Non-ASCII text that is not adjacent to the word under test. */
+const foreignTextArb = fc.constantFrom(
+  "café",
+  "naïve",
+  "über",
+  "日本語",
+  "👋",
+  "e\u0301",
+  "résumé",
+  "🎉🎉",
+);
+
+test("a non-ASCII character elsewhere does not disable dictionary corrections", () => {
+  fc.assert(
+    fc.property(foreignTextArb, foreignTextArb, (before, after) => {
+      const text = `${before} speling ${after}`;
+      const output = autocorrectText(text, { suggest: stubDictionary });
+      assert.ok(
+        output.includes("spelling"),
+        `speling was not corrected in ${JSON.stringify(text)} -> ${JSON.stringify(output)}`,
+      );
+    }),
+    { numRuns: 100 },
+  );
+});
+
+test("a non-ASCII word is never partially rewritten", () => {
+  fc.assert(
+    fc.property(foreignTextArb, (word) => {
+      // A hostile dictionary offers a plural for every ASCII fragment it
+      // sees ("caf" in "café"), which must not rewrite the word.
+      assert.equal(autocorrectText(word, { suggest: pluralizeEverything }), word);
+      // Unrelated ASCII typos next to it are still corrected.
+      assert.equal(
+        autocorrectText(`teh ${word}`, { suggest: pluralizeEverything }),
+        `the ${word}`,
+      );
+    }),
+    { numRuns: 100 },
+  );
+});
+
 test("same input gives the same output regardless of call history", () => {
   fc.assert(
     fc.property(messyTextArb, messyTextArb, (text, other) => {

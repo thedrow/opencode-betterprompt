@@ -21,6 +21,7 @@ import {
   lintProse,
   polishSuggestion,
 } from "./proselint";
+import { defaultRejectedPath, readRejectedWords } from "./rejected";
 import { Complete, type CompletionInput, type CorrectInput } from "./rpc-def";
 import {
   buildValeRepairPrompt,
@@ -137,6 +138,12 @@ export default Plugin.define({
       limit: Number(ctx.options?.cacheDbLimit) || undefined,
     });
 
+    /**
+     * Words the user rejected in the desktop window. Read at use time so a
+     * rejection made while the server runs applies without a restart.
+     */
+    const rejectedWords = () => readRejectedWords(defaultRejectedPath());
+
     /** Whether a session is a subagent's child, cached per session id. */
     const subagentSessions = new Map<string, boolean>();
     async function isSubagentSession(sessionID: string): Promise<boolean> {
@@ -169,6 +176,7 @@ export default Plugin.define({
         allow,
         lang,
         mapOnly,
+        skip: rejectedWords(),
         suggest,
       });
     });
@@ -368,6 +376,7 @@ export default Plugin.define({
           allow,
           lang: typeof request.lang === "string" ? request.lang : lang,
           mapOnly,
+          skip: rejectedWords(),
           suggest,
         });
         return { text: corrected };

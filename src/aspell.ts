@@ -18,6 +18,23 @@ function hasAspell(): boolean {
   return available;
 }
 
+/**
+ * aspell reports offsets in characters (code points), while JavaScript
+ * indexes UTF-16 code units: an emoji or other astral character before the
+ * word would shift every later offset. Convert to a string index.
+ */
+function codeUnitOffset(line: string, offset: number): number {
+  if (offset <= 0) return 0;
+  let index = 0;
+  let chars = 0;
+  for (const ch of line) {
+    if (chars === offset) return index;
+    index += ch.length;
+    chars++;
+  }
+  return index;
+}
+
 /** offset -> suggestions, from a single `aspell -a` run on the line. */
 function aspellSuggestions(line: string, lang: string): Map<number, string[]> {
   const result = new Map<number, string[]>();
@@ -36,7 +53,7 @@ function aspellSuggestions(line: string, lang: string): Map<number, string[]> {
     const offset = Number(match[2]) - 1;
     if (offset < 0) continue;
     result.set(
-      offset,
+      codeUnitOffset(line, offset),
       match[3]
         .split(", ")
         .map((item) => item.trim())
