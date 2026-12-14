@@ -7,7 +7,14 @@
  * injected edit round-trips through the dictionary suggester.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import fc from "fast-check";
 import {
@@ -93,8 +100,48 @@ const KNOWN_WORDS = [
     ...TECHNICAL_WORDS,
     ...SHIPPED_ALLOW.map((word) => word.toLowerCase()),
   ]),
-].filter((word) => /^[a-z]+$/.test(word) && word !== "dont");
+].filter((word) => /^[a-z][a-z-]*$/.test(word) && word !== "dont");
 const KNOWN_WORD_SET = new Set(KNOWN_WORDS);
+
+/** Allow-listed tokens the engine's word pattern can match as a whole. */
+const CLI_ALLOW = new Set(
+  SHIPPED_ALLOW.map((word) => word.toLowerCase()).filter((word) =>
+    /^[a-z][a-z'’-]*$/.test(word),
+  ),
+);
+
+/** The engine's word pattern, used to align input and output tokens. */
+function wordTokens(text: string): string[] {
+  return [...text.matchAll(/[A-Za-z][A-Za-z'’-]*/g)].map((match) => match[0]);
+}
+
+/**
+ * Every allow-listed token in `input` must survive at the same position in
+ * `output`. Positions align because the suggesters used here replace a word
+ * with a single word. Curated typos win over the allow list by design, so
+ * tokens the map intentionally rewrites are skipped (see the PATH collision
+ * list below for the documented ones).
+ */
+function assertAllowListedTokensSurvive(input: string, output: string): void {
+  const before = wordTokens(input);
+  const after = wordTokens(output);
+  assert.equal(
+    after.length,
+    before.length,
+    `word count changed: ${JSON.stringify(input)} -> ${JSON.stringify(output)}`,
+  );
+  for (let index = 0; index < before.length; index++) {
+    const token = before[index];
+    const lower = token.toLowerCase();
+    if (!CLI_ALLOW.has(lower)) continue;
+    if (autocorrectText(lower, { mapOnly: true }) !== lower) continue;
+    assert.equal(
+      after[index],
+      token,
+      `allow-listed token ${token} was rewritten in ${JSON.stringify(input)} -> ${JSON.stringify(output)}`,
+    );
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Generators
@@ -437,4 +484,259 @@ test("same input gives the same output regardless of call history", () => {
     }),
     { numRuns: 100 },
   );
+});
+
+// ---------------------------------------------------------------------------
+// CLI vocabulary
+// ---------------------------------------------------------------------------
+
+/** Real command lines made of the vocabulary the allow list now ships. */
+const CLI_COMMAND_LINES = [
+  "git gc",
+  "git stash pop",
+  "git rebase -i main",
+  "git cherry-pick abc123",
+  "git worktree add ../hotfix",
+  "git submodule update --init",
+  "git rev-parse HEAD",
+  "git show-ref --heads",
+  "rm -rf build",
+  "cp -r src dest",
+  "mv old new",
+  "mkdir -p out",
+  "chmod +x run.sh",
+  "grep -rn pattern src",
+  "sed -n 1,10p file",
+  "awk '{print $1}'",
+  "tar -xzf archive.tgz",
+  "rsync -av src/ host:/dest",
+  "ssh host",
+  "find . -name '*.ts'",
+  "xargs rm",
+  "sort -u",
+  "uniq -c",
+  "head -n 5",
+  "tail -f log",
+  "wc -l",
+  "diff -u a b",
+  "npm install",
+  "npm run build",
+  "npm test",
+  "pnpm add -D fast-check",
+  "yarn upgrade",
+  "bun remove lodash",
+  "pip install requests",
+  "uv sync",
+  "cargo build --release",
+  "cargo clippy --all-targets",
+  "go test ./...",
+  "gem update",
+  "brew upgrade",
+  "apt install curl",
+  "dnf update",
+  "pacman -Syu",
+  "docker compose up",
+  "docker ps -a",
+  "docker exec -it box sh",
+  "kubectl get pods",
+  "kubectl describe pod",
+  "kubectl apply -f manifest.yaml",
+  "kubectl delete pod",
+  "kubectl exec -it pod -- sh",
+  "kubectl logs -f pod",
+  "helm upgrade --install",
+  "terraform init",
+  "terraform plan",
+  "terraform apply",
+  "terraform destroy",
+  "ansible-playbook site.yml",
+  "aws s3 ls",
+  "aws s3 sync",
+  "gcloud compute ssh",
+  "az group list",
+  "systemctl restart nginx",
+  "journalctl -u nginx",
+  "tmux new -s work",
+  "vim README.md",
+  "jq '.name' package.json",
+];
+
+/** Random sequences drawn from every allow-listed CLI token. */
+const cliTokenArb = fc.constantFrom(...[...CLI_ALLOW]);
+
+test("CLI command lines keep every allow-listed token", () => {
+  for (const line of CLI_COMMAND_LINES) {
+    const output = autocorrectText(line, {
+      suggest: pluralizeEverything,
+      allow: SHIPPED_ALLOW,
+    });
+    assertAllowListedTokensSurvive(line, output);
+  }
+});
+
+test("random CLI token sequences are fixed points of a hostile dictionary", () => {
+  fc.assert(
+    fc.property(
+      fc.array(cliTokenArb, { minLength: 1, maxLength: 10 }),
+      (tokens) => {
+        const line = tokens.join(" ");
+        const output = autocorrectText(line, {
+          suggest: pluralizeEverything,
+          allow: SHIPPED_ALLOW,
+        });
+        // Every token is allow-listed, so a dictionary that flags everything
+        // must not change any of them.
+        assert.equal(output, line);
+      },
+    ),
+    { numRuns: 100 },
+  );
+});
+
+test("a deliberate misspelling between CLI tokens is still corrected", () => {
+  fc.assert(
+    fc.property(
+      fc.array(cliTokenArb, { maxLength: 4 }),
+      fc.constantFrom(...DICTIONARY),
+      fc.array(cliTokenArb, { maxLength: 4 }),
+      (before, [misspelling, suggestions], after) => {
+        // The built-in technical dictionary already knows some of these
+        // ("helo" is an SMTP command), so the engine leaves them alone.
+        fc.pre(!KNOWN_WORD_SET.has(misspelling));
+        const text = [...before, misspelling, ...after].join(" ");
+        const output = autocorrectText(text, {
+          suggest: stubDictionary,
+          allow: SHIPPED_ALLOW,
+        });
+        const tokens = wordTokens(output);
+        assert.ok(
+          tokens.includes(suggestions[0]),
+          `expected ${suggestions[0]} in ${JSON.stringify(output)}`,
+        );
+        assert.ok(
+          !tokens.includes(misspelling),
+          `expected ${misspelling} to be gone from ${JSON.stringify(output)}`,
+        );
+        assertAllowListedTokensSurvive(text, output);
+      },
+    ),
+    { numRuns: 100 },
+  );
+});
+
+test("two-character CLI tokens survive every correction path", () => {
+  const hostileShortTokens: SpellSuggestions = (line) => {
+    const result = new Map<number, string[]>();
+    for (const match of line.matchAll(/[A-Za-z][A-Za-z'’-]*/g))
+      result.set(match.index ?? 0, ["is", "am", "go", "cd"]);
+    return result;
+  };
+  for (const token of ["rm", "gc", "ls", "cd", "cp", "mv", "ps", "nc"]) {
+    assert.equal(
+      autocorrectText(token, { mapOnly: true }),
+      token,
+      `${token} changed by the map`,
+    );
+    assert.equal(
+      autocorrectText(token, { mapOnly: true, allow: SHIPPED_ALLOW }),
+      token,
+      `${token} changed by the map with the allow list`,
+    );
+    assert.equal(
+      autocorrectText(token, { suggest: pluralizeEverything }),
+      token,
+      `${token} changed by a hostile dictionary`,
+    );
+    assert.equal(
+      autocorrectText(token, {
+        suggest: hostileShortTokens,
+        allow: SHIPPED_ALLOW,
+      }),
+      token,
+      `${token} changed by a hostile short-token dictionary`,
+    );
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Every executable on PATH
+// ---------------------------------------------------------------------------
+
+/** Every executable name reachable through PATH, deduped and sorted. */
+function pathExecutables(): string[] {
+  const names = new Set<string>();
+  for (const dir of (process.env.PATH ?? "").split(":")) {
+    if (!dir) continue;
+    let entries: string[];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      continue; // not a directory, or not readable
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry);
+      try {
+        if (!statSync(full).isFile()) continue;
+        accessSync(full, constants.X_OK);
+      } catch {
+        continue;
+      }
+      names.add(entry);
+    }
+  }
+  return [...names].sort();
+}
+
+const PATH_EXECUTABLES = pathExecutables();
+
+/**
+ * Executables whose names are also curated typos the map fixes on purpose:
+ * the typo map wins over the allow list, so they are documented here instead
+ * of silently filtered. There are none on this machine today; a machine that
+ * ships e.g. "wich" must record it here with its intended fix.
+ */
+const PATH_TYPO_COLLISIONS: ReadonlyArray<
+  readonly [name: string, fixed: string]
+> = [];
+
+function documentedFix(name: string): string {
+  return (
+    PATH_TYPO_COLLISIONS.find(([executable]) => executable === name)?.[1] ??
+    name
+  );
+}
+
+test("no executable on PATH is rewritten by the curated map", () => {
+  assert.ok(PATH_EXECUTABLES.length > 10, "PATH should expose executables");
+  for (const name of PATH_EXECUTABLES) {
+    const expected = documentedFix(name);
+    assert.equal(
+      autocorrectText(name, { mapOnly: true }),
+      expected,
+      `the curated typo map rewrote PATH executable ${name}`,
+    );
+    assert.equal(
+      autocorrectText(`run ${name} now`, { mapOnly: true }),
+      `run ${expected} now`,
+      `the curated typo map rewrote PATH executable ${name} in a sentence`,
+    );
+  }
+});
+
+test("PATH executables survive once allow-listed", () => {
+  // Allow entries match whole word tokens, so a name like "c++filt" is only
+  // protected once its tokens ("filt") are allow-listed too.
+  const allow = [
+    ...SHIPPED_ALLOW,
+    ...PATH_EXECUTABLES,
+    ...PATH_EXECUTABLES.flatMap((name) => wordTokens(name)),
+  ];
+  for (const name of PATH_EXECUTABLES) {
+    const expected = documentedFix(name);
+    assert.equal(
+      autocorrectText(name, { suggest: pluralizeEverything, allow }),
+      expected,
+      `a hostile dictionary rewrote allow-listed PATH executable ${name}`,
+    );
+  }
 });
