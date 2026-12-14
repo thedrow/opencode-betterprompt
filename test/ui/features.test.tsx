@@ -11,6 +11,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import plugin from "../../src/gui.tsx";
+import { HOTKEYS } from "../../src/hotkeys.ts";
 import { polishSuggestion, type Finding } from "../../src/proselint.ts";
 
 type Added = { component: unknown; props: unknown };
@@ -1565,6 +1566,10 @@ describe("BetterPrompt features", () => {
       const event = await chord({ ctrlKey: true });
 
       expect(mode()).toBe("word");
+      // The mode is visible on the panel badge, not only in the request.
+      expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
+        "Word ·",
+      );
       expect(event.defaultPrevented).toBe(true);
     });
 
@@ -1575,6 +1580,9 @@ describe("BetterPrompt features", () => {
       const event = await chord({ ctrlKey: true, shiftKey: true });
 
       expect(mode()).toBe("paragraph");
+      expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
+        "Paragraph ·",
+      );
       expect(event.defaultPrevented).toBe(true);
     });
 
@@ -1587,6 +1595,9 @@ describe("BetterPrompt features", () => {
       await flush();
 
       expect(mode()).toBe("prompt");
+      expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
+        "Prompt ·",
+      );
       expect(event.defaultPrevented).toBe(true);
     });
 
@@ -1897,16 +1908,24 @@ describe("BetterPrompt features", () => {
   });
 
   describe("effort and terse", () => {
-    it("alt+. raises the effort from the document listener", () => {
+    it("alt+. raises the effort from the document listener", async () => {
       behavior = createBehavior();
       expect(behavior.pill().label).toBe("low");
 
       behavior.press(".", { altKey: true });
 
       expect(behavior.pill().label).toBe("medium");
+      // The raised effort is what the next completion actually asks for.
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+      expect(behavior.complete.mock.calls[0][0]).toMatchObject({
+        mode: "word",
+        count: 3,
+      });
     });
 
-    it("alt+, lowers the effort from the document listener", () => {
+    it("alt+, lowers the effort from the document listener", async () => {
       behavior = createBehavior();
       behavior.press(".", { altKey: true });
       expect(behavior.pill().label).toBe("medium");
@@ -1914,6 +1933,13 @@ describe("BetterPrompt features", () => {
       behavior.press(",", { altKey: true });
 
       expect(behavior.pill().label).toBe("low");
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+      expect(behavior.complete.mock.calls[0][0]).toMatchObject({
+        mode: "word",
+        count: 2,
+      });
     });
 
     it("ignores a repeated effort key", () => {
@@ -2090,6 +2116,38 @@ describe("BetterPrompt features", () => {
       }
     });
 
+    it("documents every registered bind in the legend, settings and README", async () => {
+      const current = await openPanel();
+      const legend = textOf(current.container, ".betterprompt-hint");
+      const settings = current.renderSettings();
+      await flush();
+      const settingsText = textOf(settings, '[data-id="hotkeys"]');
+      const readme = readFileSync(join(process.cwd(), "README.md"), "utf8");
+
+      // Every bind the plugin registers is in the shared list, so a new
+      // hotkey cannot ship undocumented.
+      const documented = new Set(
+        HOTKEYS.flatMap((hotkey) => hotkey.binds ?? []),
+      );
+      for (const entry of current.added) {
+        if (entry.component !== Command) continue;
+        const item = (entry.props as () => CommandItem)();
+        if (!item.bind) continue;
+        expect(
+          documented.has(item.bind),
+          `${item.id} (${item.bind}) is missing from src/hotkeys.ts`,
+        ).toBe(true);
+      }
+
+      for (const hotkey of HOTKEYS) {
+        for (const key of hotkey.keys) {
+          expect(legend, `legend: ${key}`).toContain(key);
+          expect(settingsText, `settings: ${key}`).toContain(key);
+          expect(readme, `README: ${key}`).toContain(key);
+        }
+      }
+    });
+
     it("ctrl+space (complete-word command) requests a word completion", async () => {
       behavior = createBehavior();
       behavior.setText("We fixed the login bug");
@@ -2100,6 +2158,9 @@ describe("BetterPrompt features", () => {
       expect(behavior.complete.mock.calls[0][0]).toMatchObject({
         mode: "word",
       });
+      expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
+        "Word ·",
+      );
     });
 
     it("ctrl+shift+space (complete-paragraph command) requests a paragraph", async () => {
@@ -2112,6 +2173,9 @@ describe("BetterPrompt features", () => {
       expect(behavior.complete.mock.calls[0][0]).toMatchObject({
         mode: "paragraph",
       });
+      expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
+        "Paragraph ·",
+      );
     });
 
     it("ctrl+alt+space (complete-prompt command) requests a prompt completion", async () => {
@@ -2126,6 +2190,9 @@ describe("BetterPrompt features", () => {
       expect(behavior.complete.mock.calls[0][0]).toMatchObject({
         mode: "prompt",
       });
+      expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
+        "Prompt ·",
+      );
     });
 
     it("routes a real ctrl+shift+space keydown to paragraph mode", async () => {
@@ -2138,6 +2205,9 @@ describe("BetterPrompt features", () => {
       expect(behavior.complete.mock.calls[0][0]).toMatchObject({
         mode: "paragraph",
       });
+      expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
+        "Paragraph ·",
+      );
     });
 
     it("routes a real ctrl+alt+space keydown to prompt mode", async () => {
@@ -2152,6 +2222,9 @@ describe("BetterPrompt features", () => {
       expect(behavior.complete.mock.calls[0][0]).toMatchObject({
         mode: "prompt",
       });
+      expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
+        "Prompt ·",
+      );
     });
 
     it("labels the badge with the mode of each hotkey request", async () => {

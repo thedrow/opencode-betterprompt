@@ -3,6 +3,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import plugin from "../../src/gui.tsx";
+import { HOTKEYS } from "../../src/hotkeys.ts";
 
 type Added = { component: unknown; props: unknown };
 
@@ -512,40 +513,9 @@ describe("BetterPrompt UI", () => {
       [...(legend?.querySelectorAll("kbd") ?? [])].map(
         (key) => key.textContent,
       ),
-    ).toEqual([
-      "Ctrl+Space",
-      "Ctrl+Shift+Space",
-      "Ctrl+Alt+Space",
-      "Tab",
-      "Shift+Tab",
-      "↑",
-      "↓",
-      "←",
-      "→",
-      "Enter",
-      "Ctrl+Shift+Enter",
-      "Esc",
-      "Ctrl+.",
-      "Alt+Shift+.",
-      "Alt+Shift+,",
-      "Alt+T",
-      "Alt+C",
-      "Alt+A",
-      "Alt+P",
-    ]);
-    for (const label of [
-      "word",
-      "paragraph",
-      "prompt",
-      "next",
-      "accept",
-      "close",
-      "retry",
-      "effort",
-      "terse",
-      "continuous",
-    ])
-      expect(legend?.textContent).toContain(label);
+    ).toEqual(HOTKEYS.flatMap((hotkey) => hotkey.keys));
+    for (const hotkey of HOTKEYS)
+      expect(legend?.textContent).toContain(hotkey.legend);
   });
 
   it("gives the panel a fixed height from the panelHeight option", async () => {

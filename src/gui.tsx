@@ -37,6 +37,7 @@ import {
   normalizePrompt,
   type CacheEntry,
 } from "./cache";
+import { HOTKEYS, HOTKEY_GROUPS } from "./hotkeys";
 import { parseModel, uniqueModels } from "./models";
 import type { PullState } from "./ollama";
 import {
@@ -2645,61 +2646,24 @@ export default Plugin.define({
               </span>
             </div>
             <span class="betterprompt-hint">
-              <span class="betterprompt-key-group">
-                <span class="betterprompt-key">
-                  <kbd>Ctrl+Space</kbd> word
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>Ctrl+Shift+Space</kbd> paragraph
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>Ctrl+Alt+Space</kbd> prompt
-                </span>
-              </span>
-              <span class="betterprompt-key-group">
-                <span class="betterprompt-key">
-                  <kbd>Tab</kbd>
-                  <kbd>Shift+Tab</kbd> next
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>↑</kbd>
-                  <kbd>↓</kbd> select
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>←</kbd>
-                  <kbd>→</kbd> page
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>Enter</kbd> accept
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>Ctrl+Shift+Enter</kbd> multi-select
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>Esc</kbd> close
-                </span>
-              </span>
-              <span class="betterprompt-key-group">
-                <span class="betterprompt-key">
-                  <kbd>Ctrl+.</kbd> retry
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>Alt+Shift+.</kbd>
-                  <kbd>Alt+Shift+,</kbd> effort
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>Alt+T</kbd> terse
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>Alt+C</kbd> continuous
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>Alt+A</kbd> autocorrect
-                </span>
-                <span class="betterprompt-key">
-                  <kbd>Alt+P</kbd> paid combine
-                </span>
-              </span>
+              <For each={HOTKEY_GROUPS}>
+                {(group) => (
+                  <span class="betterprompt-key-group">
+                    <For
+                      each={HOTKEYS.filter((hotkey) => hotkey.group === group)}
+                    >
+                      {(hotkey) => (
+                        <span class="betterprompt-key">
+                          <For each={hotkey.keys}>
+                            {(key) => <kbd>{key}</kbd>}
+                          </For>{" "}
+                          {hotkey.legend}
+                        </span>
+                      )}
+                    </For>
+                  </span>
+                )}
+              </For>
             </span>
             <Show when={panel().confirm}>
               <div class="betterprompt-confirm">
@@ -3142,54 +3106,21 @@ export default Plugin.define({
               description="Every BetterPrompt binding."
             >
               <div class="betterprompt-settings-list">
-                <div>
-                  <kbd>Ctrl+Space</kbd> complete word
-                </div>
-                <div>
-                  <kbd>Ctrl+Shift+Space</kbd> complete paragraph
-                </div>
-                <div>
-                  <kbd>Ctrl+Alt+Space</kbd> complete prompt
-                </div>
-                <div>
-                  <kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> next / previous
-                  suggestion
-                </div>
-                <div>
-                  <kbd>↑</kbd> / <kbd>↓</kbd> select suggestion · <kbd>←</kbd> /{" "}
-                  <kbd>→</kbd> page
-                </div>
-                <div>
-                  <kbd>Enter</kbd> accept · <kbd>Esc</kbd> dismiss
-                </div>
-                <div>
-                  <kbd>Ctrl+Shift+Enter</kbd> / <kbd>Ctrl+Click</kbd> add or
-                  remove a suggestion from the multi-selection
-                </div>
-                <div>
-                  <kbd>Alt+P</kbd> paid models for combining (never changes the
-                  effort level)
-                </div>
-                <div>
-                  <kbd>Ctrl+.</kbd> regenerate
-                </div>
-                <div>
-                  <kbd>Alt+Shift+.</kbd> / <kbd>Alt+Shift+,</kbd> effort up /
-                  down
-                </div>
-                <div>
-                  <kbd>Alt+T</kbd> terse mode
-                </div>
-                <div>
-                  <kbd>Alt+C</kbd> continuous mode
-                </div>
-                <div>
-                  <kbd>Alt+A</kbd> autocorrect on / off
-                </div>
-                <div>
-                  <kbd>Backspace</kbd> / <kbd>Ctrl+Z</kbd> undo the last
-                  autocorrection and leave that word alone
-                </div>
+                <For each={HOTKEYS}>
+                  {(hotkey) => (
+                    <div>
+                      <For each={hotkey.keys}>
+                        {(key, index) => (
+                          <>
+                            {index() > 0 ? " / " : ""}
+                            <kbd>{key}</kbd>
+                          </>
+                        )}
+                      </For>{" "}
+                      {hotkey.settings}
+                    </div>
+                  )}
+                </For>
               </div>
             </ui.SettingsRow>
           </ui.SettingsSection>

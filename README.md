@@ -46,7 +46,7 @@ autocorrect-on-send behavior is a server plugin and works everywhere.
 | `↑` / `↓`             | Select previous / next suggestion         |
 | `←` / `→`             | Page backward / forward                   |
 | `Enter`               | Accept the selected suggestion, or combine the multi-selection |
-| `Ctrl+Shift+Enter` / `Ctrl+Click` | Add / remove a suggestion from the multi-selection |
+| `Ctrl+Shift+Enter` / `Ctrl/Cmd+Click` | Add / remove a suggestion from the multi-selection |
 | `Ctrl+.`              | Regenerate suggestions                    |
 | `Alt+P`               | Toggle paid models for combining          |
 | `Alt+Shift+.` / `Alt+Shift+,` | Increase / decrease completion effort |
@@ -54,6 +54,7 @@ autocorrect-on-send behavior is a server plugin and works everywhere.
 | `Alt+C`               | Toggle continuous mode                   |
 | `Alt+A`               | Toggle autocorrect                       |
 | `Backspace` / `Ctrl+Z` right after a correction | Undo it and leave that word alone for the session |
+| `+` / `-` while confirming a paid prompt | More / fewer suggestions |
 | `Esc`                 | Dismiss                                   |
 
 The completion keys are ordinary OpenCode commands, so you can rebind them in
