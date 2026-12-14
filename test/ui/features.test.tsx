@@ -79,6 +79,7 @@ function settingsUi() {
       <div class="ui-layout">
         <h1>{props.title as string}</h1>
         <p>{props.description as string}</p>
+        <div class="ui-actions">{props.actions as never}</div>
         {props.children as never}
       </div>
     ),
@@ -2934,6 +2935,14 @@ describe("BetterPrompt features", () => {
       await flush();
 
       expect(textOf(settings, "h1")).toBe("BetterPrompt");
+      // The mark in the page header, the same drawing as the panel's.
+      const logo = settings.querySelector(".ui-actions .betterprompt-logo");
+      expect(logo?.querySelector("svg title")?.textContent).toBe(
+        "BetterPrompt",
+      );
+      expect(logo?.querySelector("svg")?.getAttribute("aria-label")).toBe(
+        "BetterPrompt",
+      );
       expect(textOf(settings, '[data-id="models"]')).toContain(
         "Quick: subq/subq-savant-1.4 (free)",
       );

@@ -189,6 +189,30 @@ export function recommendationReason(
   return undefined;
 }
 
+/**
+ * The BetterPrompt mark: a filled pencil with a spark, on the accent chip that
+ * `.betterprompt-logo` draws. Shared by the panel header and the settings page
+ * so both show the same drawing.
+ */
+function Logo() {
+  return (
+    <span class="betterprompt-logo">
+      <svg viewBox="0 0 24 24" role="img" aria-label="BetterPrompt">
+        <title>BetterPrompt</title>
+        <path d="M3.70 20.30 L8.40 18.50 L14.62 12.27 L11.73 9.38 L5.50 15.60 Z" />
+        <path
+          class="betterprompt-logo-ferrule"
+          d="M10.81 16.09 L11.62 15.28 L8.72 12.38 L7.91 13.19 Z"
+        />
+        <path
+          class="betterprompt-logo-spark"
+          d="M18.60 0.80 L19.52 4.28 L23.00 5.20 L19.52 6.12 L18.60 9.60 L17.68 6.12 L14.20 5.20 L17.68 4.28 Z"
+        />
+      </svg>
+    </span>
+  );
+}
+
 const INITIAL: PanelState = {
   open: false,
   mode: "word",
@@ -220,35 +244,38 @@ const CSS = `
   height: var(--betterprompt-panel-height, 25vh);
   overflow: hidden;
 }
-.betterprompt-head { display: flex; align-items: center; gap: 6px; min-height: 22px; flex: none; }
+.betterprompt-head { display: flex; align-items: center; gap: 6px; min-height: 28px; flex: none; }
 .betterprompt-logo {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  /* Sized in px, not em: the panel's font-size is 11px, so an em-sized mark
-     came out at 14px of hairline stroke and read as a smudge. */
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
+  /* A solid chip with a filled mark, not a tinted outline: the panel is
+     11px, and a hairline glyph at that size read as a smudge. Every color
+     is a literal so the mark looks the same on every host theme; a system
+     color such as AccentColor follows the OS accent instead. */
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   opacity: 1;
-  color: AccentColor;
-  background: color-mix(in srgb, AccentColor 16%, transparent);
-  border: 1px solid color-mix(in srgb, AccentColor 55%, transparent);
+  color: #ffffff;
+  background: #5b5bd6;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
 }
 .betterprompt-logo svg {
   display: block;
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   /* Paint from CSS rather than presentation attributes: any host rule on the
-     svg element outranks an attribute and would flood or erase the drawing. */
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+     svg element outranks an attribute and would flood or erase the drawing.
+     The paths draw with fills, so a host rule setting svg fill cannot erase
+     them and a host stroke rule has nothing to paint. */
+  fill: currentColor;
+  stroke: none;
 }
-.betterprompt-logo .betterprompt-logo-spark { fill: currentColor; stroke: none; }
+.betterprompt-logo .betterprompt-logo-ferrule { fill: #c7d2fe; }
+.betterprompt-logo .betterprompt-logo-spark { fill: #fcd34d; }
 .betterprompt-badge {
   padding: 0 6px;
   border-radius: 999px;
@@ -2579,17 +2606,7 @@ export default Plugin.define({
             style={`--betterprompt-panel-height: ${panelHeight()};`}
           >
             <div class="betterprompt-head">
-              <span class="betterprompt-logo" title="BetterPrompt">
-                <svg viewBox="0 0 24 24" role="img" aria-label="BetterPrompt">
-                  <title>BetterPrompt</title>
-                  <path d="M4.5 19.5l3.6-.9 10-10a1.9 1.9 0 0 0-2.7-2.7l-10 10-.9 3.6z" />
-                  <path d="M13.6 7.4l3 3" />
-                  <path
-                    class="betterprompt-logo-spark"
-                    d="M19.5 2.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"
-                  />
-                </svg>
-              </span>
+              <Logo />
               <span class="betterprompt-badge">
                 {label()} · {effort().name}
                 {panel().auto ? " · auto" : ""}
@@ -3013,6 +3030,7 @@ export default Plugin.define({
         <ui.SettingsLayout
           title="BetterPrompt"
           description="Autocorrect and model-backed completions for prompts."
+          actions={<Logo />}
         >
           <ui.SettingsSection title="Models">
             <ui.SettingsRow

@@ -191,7 +191,7 @@ describe("BetterPrompt UI", () => {
     ).toBeNull();
   });
 
-  it("gives the logo a visible size and its own paint", async () => {
+  it("gives the logo a visible size, a solid chip and a filled mark", async () => {
     behavior = createBehavior();
     const style = applyStyles(behavior);
     try {
@@ -205,27 +205,79 @@ describe("BetterPrompt UI", () => {
       // The panel's font-size is 11px, so an em-sized mark rendered at 14px
       // of hairline stroke and was invisible in the app. Pin it in px.
       const box = getComputedStyle(mark);
-      expect(px(box.width)).toBeGreaterThanOrEqual(20);
-      expect(px(box.height)).toBeGreaterThanOrEqual(20);
+      expect(px(box.width)).toBeGreaterThanOrEqual(28);
+      expect(px(box.height)).toBeGreaterThanOrEqual(28);
       expect(box.opacity).toBe("1");
+      // A solid chip, not a wash over the panel: the mark has to read as a
+      // logo at 11px, and a 16% tint of an unresolved accent color vanished.
+      expect(box.backgroundColor).toBe("#5b5bd6");
+      expect(box.color).toBe("#ffffff");
+      expect(px(box.borderTopWidth)).toBeGreaterThanOrEqual(1);
+      expect(box.display).toBe("inline-flex");
 
       const art = getComputedStyle(svg);
-      expect(px(art.width)).toBeGreaterThanOrEqual(16);
-      expect(px(art.height)).toBeGreaterThanOrEqual(16);
-      // Paint comes from the plugin's own rules, so a host rule such as
-      // `svg { fill: currentColor }` cannot flood or erase the drawing.
-      expect(art.stroke).toBe("currentColor");
-      expect(art.fill).toBe("none");
-      expect(px(art.strokeWidth)).toBeGreaterThanOrEqual(2);
+      expect(px(art.width)).toBeGreaterThanOrEqual(20);
+      expect(px(art.height)).toBeGreaterThanOrEqual(20);
+      // The drawing is filled, so a host `svg { fill: ... }` rule cannot
+      // erase it, and a host stroke rule has nothing to paint.
+      expect(art.fill).toBe("currentColor");
+      expect(art.stroke).toBe("none");
+      // Paint comes from the plugin's own rules, not presentation
+      // attributes, which any host rule would outrank.
       expect(svg.getAttribute("fill")).toBeNull();
       expect(svg.getAttribute("stroke")).toBeNull();
 
+      const ferrule = svg.querySelector(".betterprompt-logo-ferrule");
+      expect(ferrule).not.toBeNull();
+      expect(getComputedStyle(ferrule as Element).fill).toBe("#c7d2fe");
       const spark = svg.querySelector(".betterprompt-logo-spark");
       expect(spark).not.toBeNull();
-      expect(getComputedStyle(spark as Element).fill).toBe("currentColor");
+      expect(getComputedStyle(spark as Element).fill).toBe("#fcd34d");
     } finally {
       style.remove();
     }
+  });
+
+  it("draws a mark that covers the logo box", async () => {
+    behavior = createBehavior();
+    behavior.setText("We fixed the login bug");
+    await advance(900);
+
+    const svg = behavior.container.querySelector(".betterprompt-logo svg");
+    if (!svg) throw new Error("the panel has no logo");
+    expect(svg.getAttribute("viewBox")).toBe("0 0 24 24");
+
+    // Parse every filled path and check its geometry, so an empty or
+    // misplaced drawing fails here instead of shipping as a blank chip.
+    const paths = [...svg.querySelectorAll("path")];
+    expect(paths.length).toBeGreaterThanOrEqual(3);
+    const boxes = paths.map((path) => {
+      const d = path.getAttribute("d") ?? "";
+      const numbers = d.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+      expect(numbers.length).toBeGreaterThan(0);
+      const xs = numbers.filter((_, index) => index % 2 === 0);
+      const ys = numbers.filter((_, index) => index % 2 === 1);
+      return {
+        minX: Math.min(...xs),
+        maxX: Math.max(...xs),
+        minY: Math.min(...ys),
+        maxY: Math.max(...ys),
+      };
+    });
+    for (const box of boxes) {
+      expect(box.maxX - box.minX).toBeGreaterThan(2);
+      expect(box.maxY - box.minY).toBeGreaterThan(2);
+    }
+    // The pencil and the spark together fill most of the 24-unit viewBox,
+    // so the mark is not a speck in the middle of its chip.
+    const spanX =
+      Math.max(...boxes.map((box) => box.maxX)) -
+      Math.min(...boxes.map((box) => box.minX));
+    const spanY =
+      Math.max(...boxes.map((box) => box.maxY)) -
+      Math.min(...boxes.map((box) => box.minY));
+    expect(spanX).toBeGreaterThanOrEqual(18);
+    expect(spanY).toBeGreaterThanOrEqual(18);
   });
 
   it("accepts a suggestion into the composer from the card", async () => {
