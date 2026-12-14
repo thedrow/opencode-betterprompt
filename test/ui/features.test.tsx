@@ -54,6 +54,7 @@ type Behavior = {
   setActiveElement: (element: Element | undefined) => void;
   complete: Mock;
   correct: Mock;
+  hint: Mock;
   ollama: Mock;
   pull: Mock;
   pullStatus: Mock;
@@ -166,6 +167,7 @@ function createBehavior(
     model: { providerID: "subq", modelID: "savant" },
   }));
   const correct = vi.fn(async () => undefined);
+  const hint = vi.fn(async () => ({ suggestions: [] }));
   const ollama = vi.fn(async () => ({ available: false, models: [] }));
   const pull = vi.fn(async () => ({ started: true }));
   const pullStatus = vi.fn(async () => ({ state: "idle" }));
@@ -224,6 +226,7 @@ function createBehavior(
       rpc: () => ({
         complete,
         correct,
+        hint,
         ollama,
         pull,
         pullStatus,
@@ -327,6 +330,7 @@ function createBehavior(
     setActiveElement,
     complete,
     correct,
+    hint,
     ollama,
     pull,
     pullStatus,
@@ -906,6 +910,97 @@ describe("BetterPrompt features", () => {
         "Check `quickModel` / `smartModel`",
       );
     });
+    it("shows the instant dictionary hint while the model batch loads", async () => {
+      behavior = createBehavior();
+      behavior.hint.mockResolvedValue({
+        suggestions: ["We fixed the login bug by retrying."],
+      });
+      let resolveBatch!: (value: unknown) => void;
+      behavior.complete.mockImplementationOnce(
+        () => new Promise((resolve) => (resolveBatch = resolve)),
+      );
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-word");
+      await flush();
+
+      // The hint fills the empty panel while the spinner keeps running.
+      expect(textOf(behavior.container, ".betterprompt-preview")).toBe(
+        "We fixed the login bug by retrying.",
+      );
+      expect(
+        behavior.container.querySelector(".betterprompt-spinner"),
+      ).not.toBeNull();
+
+      resolveBatch({
+        suggestions: ["We fixed the login bug by retrying the request."],
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      await flush();
+
+      // The resolved batch replaces the hint and stops the spinner.
+      expect(textOf(behavior.container, ".betterprompt-preview")).toBe(
+        "We fixed the login bug by retrying the request.",
+      );
+      expect(
+        behavior.container.querySelector(".betterprompt-spinner"),
+      ).toBeNull();
+    });
+
+    it("keeps the batch when the hint fails", async () => {
+      behavior = createBehavior();
+      behavior.hint.mockRejectedValue(new Error("no aspell"));
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-word");
+      await flush();
+
+      expect(textOf(behavior.container, ".betterprompt-preview")).toBe(
+        "We fixed the login bug by retrying the request.",
+      );
+      expect(behavior.container.querySelector(".betterprompt-error")).toBeNull();
+    });
+
+    it("never lets a late hint overwrite the finished batch", async () => {
+      behavior = createBehavior();
+      let resolveHint!: (value: unknown) => void;
+      behavior.hint.mockImplementationOnce(
+        () => new Promise((resolve) => (resolveHint = resolve)),
+      );
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-word");
+      await flush();
+      expect(textOf(behavior.container, ".betterprompt-preview")).toBe(
+        "We fixed the login bug by retrying the request.",
+      );
+
+      resolveHint({ suggestions: ["We fixed the login bug by retrying."] });
+      await flush();
+
+      expect(textOf(behavior.container, ".betterprompt-preview")).toBe(
+        "We fixed the login bug by retrying the request.",
+      );
+    });
+
+    it("asks for a hint only for a word request that misses the cache", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+      expect(behavior.hint).toHaveBeenCalledTimes(1);
+
+      // The cached batch answers the repeat without another hint.
+      behavior.run("complete-word");
+      await flush();
+      expect(behavior.hint).toHaveBeenCalledTimes(1);
+
+      behavior.setText("We fixed the login bug by");
+      behavior.run("complete-paragraph");
+      await flush();
+      expect(behavior.hint).toHaveBeenCalledTimes(1);
+    });
+
     it("keeps a hotkey request from being replaced by a pending automatic word hint", async () => {
       behavior = createBehavior();
       // The paragraph request finds nothing, so the panel shows No results...

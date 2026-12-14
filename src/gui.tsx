@@ -1265,6 +1265,51 @@ export default Plugin.define({
       }
     }
 
+    /** The instant dictionary hint; older server parts have no `hint`. */
+    type HintClient = {
+      hint?: (input: {
+        text: string;
+        lang?: string;
+      }) => Promise<{ suggestions: string[] }>;
+    };
+
+    function hintClient(): HintClient["hint"] {
+      try {
+        return (ctx.client.rpc(Complete) as unknown as HintClient).hint;
+      } catch {
+        return undefined;
+      }
+    }
+
+    /**
+     * Fill the empty loading panel with a dictionary hint while the model
+     * batch runs. The hint never overwrites a cached or finished batch: the
+     * request id and the panel state are checked when it answers, so a hint
+     * that loses the race is dropped. A failed hint is silent.
+     */
+    function requestHint(text: string, id: number) {
+      const hint = hintClient();
+      if (typeof hint !== "function") return;
+      void hint({ text, lang })
+        .then((result) => {
+          if (id !== sequence) return;
+          const suggestions = Array.isArray(result?.suggestions)
+            ? result.suggestions.filter(
+                (suggestion): suggestion is string =>
+                  typeof suggestion === "string" &&
+                  suggestion.trim().length > 0,
+              )
+            : [];
+          if (suggestions.length === 0) return;
+          setPanel((state) =>
+            state.loading && state.suggestions.length === 0
+              ? { ...state, suggestions, index: 0 }
+              : state,
+          );
+        })
+        .catch(() => {});
+    }
+
     /** The sqlite-backed lookup, used from medium effort upward. */
     async function remoteCacheLookup(
       text: string,
@@ -1632,6 +1677,11 @@ export default Plugin.define({
         duration: undefined,
         cached: false,
       });
+
+      // Word mode gets an instant dictionary hint: aspell answers in
+      // milliseconds while the model batch takes seconds, and the batch
+      // replaces the hint when it arrives.
+      if (mode === "word") requestHint(text, id);
 
       try {
         // `model` mirrors the primary candidate for older server parts.

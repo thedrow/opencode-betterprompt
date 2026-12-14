@@ -296,3 +296,44 @@ export function normalizeWordSuggestion(
   if (end === start) return text;
   return anchored.slice(0, end);
 }
+
+/** Apply the typed word's capitalization to a dictionary suggestion. */
+function matchWordCase(word: string, suggestion: string): string {
+  if (!suggestion) return "";
+  if (word.length > 1 && word === word.toUpperCase())
+    return suggestion.toUpperCase();
+  if (word[0] === word[0]?.toUpperCase())
+    return (suggestion[0]?.toUpperCase() ?? "") + suggestion.slice(1);
+  return suggestion;
+}
+
+/**
+ * Whole-prompt dictionary hints for the word being typed.
+ *
+ * aspell suggests complete words, not extensions: for "reci" it may answer
+ * "rec", "Rice" or "recipe". Only a candidate that continues the typed word
+ * (case-insensitively) is a useful hint; anything else would rewrite text
+ * under the caret instead of completing it. The kept candidates are anchored
+ * at the typed text with `normalizeWordSuggestion`, matched to the typed
+ * word's case, deduplicated and capped so the panel stays compact.
+ */
+export function hintSuggestions(
+  text: string,
+  dictionarySuggestions: string[],
+): string[] {
+  const word = trailingWord(text);
+  if (!word) return [];
+  const lower = word.toLowerCase();
+  const hints: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of dictionarySuggestions) {
+    const suggestion = matchWordCase(word, raw.trim());
+    if (!suggestion.toLowerCase().startsWith(lower)) continue;
+    const anchored = normalizeWordSuggestion(text, suggestion);
+    if (anchored === text || seen.has(anchored)) continue;
+    seen.add(anchored);
+    hints.push(anchored);
+    if (hints.length >= 3) break;
+  }
+  return hints;
+}

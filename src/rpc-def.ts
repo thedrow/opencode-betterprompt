@@ -224,6 +224,23 @@ export const Complete = Rpc.define({
         required: ["text"],
       },
     },
+    hint: {
+      input: {
+        type: "object",
+        properties: {
+          text: { type: "string" },
+          lang: { type: "string" },
+        },
+        required: ["text"],
+      },
+      output: {
+        type: "object",
+        properties: {
+          suggestions: { type: "array", items: { type: "string" } },
+        },
+        required: ["suggestions"],
+      },
+    },
     ollama: {
       input: { type: "object", properties: {} },
       output: {

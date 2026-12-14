@@ -7,6 +7,7 @@ import {
   completionDelta,
   DEFAULT_COMPLETION_SKILL,
   detectTone,
+  hintSuggestions,
   normalizeWordSuggestion,
   parseSuggestions,
   trailingWord,
@@ -122,6 +123,48 @@ test("finds the word being typed at the end of the text", () => {
   assert.equal(trailingWord("Hello "), "");
   assert.equal(trailingWord("don't"), "don't");
   assert.equal(trailingWord(""), "");
+});
+
+test("turns dictionary words into hints anchored at the typed text", () => {
+  assert.deepEqual(hintSuggestions("I rec", ["receive", "record"]), [
+    "I receive",
+    "I record",
+  ]);
+  // The hint is the whole prompt, not only the completed word.
+  assert.deepEqual(hintSuggestions("Fix the par", ["parser"]), [
+    "Fix the parser",
+  ]);
+});
+
+test("drops dictionary suggestions that do not extend the typed word", () => {
+  // aspell also offers edit-distance neighbours; rewriting the word under
+  // the caret is not a completion.
+  assert.deepEqual(hintSuggestions("I rec", ["race", "receive"]), [
+    "I receive",
+  ]);
+});
+
+test("matches the typed word's case in hints", () => {
+  assert.deepEqual(hintSuggestions("I Rec", ["receive"]), ["I Receive"]);
+  assert.deepEqual(hintSuggestions("I REC", ["receive"]), ["I RECEIVE"]);
+});
+
+test("dedupes, caps and skips empty hints", () => {
+  assert.deepEqual(
+    hintSuggestions("I rec", [
+      "receive",
+      "receive",
+      "record",
+      "recover",
+      "recall",
+    ]),
+    ["I receive", "I record", "I recover"],
+  );
+  // No word to complete, or nothing new to add.
+  assert.deepEqual(hintSuggestions("Hello ", ["world"]), []);
+  assert.deepEqual(hintSuggestions("", ["word"]), []);
+  assert.deepEqual(hintSuggestions("I rec", ["rec"]), []);
+  assert.deepEqual(hintSuggestions("I rec", []), []);
 });
 
 test("ships the tuned skill as the default", () => {

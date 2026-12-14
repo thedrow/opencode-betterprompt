@@ -239,6 +239,20 @@ test(
         suggestions: [],
       },
     );
+    // The instant dictionary hint: no word means no hint, a complete word is
+    // left alone, and a partial word gets whole-prompt extensions. "rec" is
+    // itself a dictionary word, so a longer prefix reaches aspell's answers.
+    assert.deepEqual((await call("hint", { text: "" })).output, {
+      suggestions: [],
+    });
+    assert.deepEqual((await call("hint", { text: "I received" })).output, {
+      suggestions: [],
+    });
+    const hinted = (await call("hint", { text: "I recei" })).output
+      ?.suggestions as string[] | undefined;
+    assert.ok(Array.isArray(hinted) && hinted.length > 0);
+    assert.ok(hinted.every((suggestion) => suggestion.startsWith("I recei")));
+    assert.ok(hinted.some((suggestion) => suggestion.length > "I recei".length));
     // Pulling without a model is rejected before any download starts.
     assert.deepEqual((await call("pull", { model: "  " })).output, {
       started: false,

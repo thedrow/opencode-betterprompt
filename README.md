@@ -252,6 +252,12 @@ pick another provider.
 - The desktop app has no inline ghost-text API for plugins, so completions are
   shown in the bar above the composer rather than inline; the selected one is
   previewed with the text that would be added in grey.
+- Word completion shows an instant dictionary hint while the model batch runs:
+  when `aspell` has an extension for the word being typed, it appears as the
+  first card immediately, with the spinner still running, and the batch
+  replaces it when it arrives. A word the dictionary already knows gets no
+  hint, a hint that fails is silent, and a late hint never overwrites a cached
+  or finished batch.
 - Word and paragraph completions are tried in this order: a recently successful
   model (kept for `preferredTTL`), `localModels`, the effort model, the smart
   model, the quick model, and `fallbackModels`. The desktop composer's selected

@@ -14,6 +14,7 @@ import { openCacheStore } from "./cache-store";
 import {
   buildCompletionPrompt,
   DEFAULT_COMPLETION_SKILL,
+  hintSuggestions,
   normalizeWordSuggestion,
   parseSuggestions,
   trailingWord,
@@ -427,6 +428,31 @@ export default Plugin.define({
           suggest,
         });
         return { text: corrected };
+      },
+      /**
+       * An instant word hint from the dictionary, shown while the model
+       * batch runs. It only completes the word being typed: a word aspell
+       * already knows is left alone, and candidates that do not continue it
+       * are dropped by `hintSuggestions`.
+       */
+      hint: async (input) => {
+        const request = input as
+          | { text?: unknown; lang?: unknown }
+          | undefined;
+        const text = typeof request?.text === "string" ? request.text : "";
+        const hintLang =
+          typeof request?.lang === "string" ? request.lang : lang;
+        // aspell reports offsets per line, and only the last line can hold
+        // the word being typed.
+        const line = text.slice(text.lastIndexOf("\n") + 1);
+        const word = trailingWord(line);
+        if (!word) return { suggestions: [] };
+        const suggester = mapOnly ? undefined : aspellSuggester(hintLang);
+        if (!suggester || aspellKnows(word, hintLang) !== false)
+          return { suggestions: [] };
+        const dictionary =
+          suggester(line).get(line.length - word.length) ?? [];
+        return { suggestions: hintSuggestions(text, dictionary) };
       },
       ollama: async () => {
         const models = await ollamaModels(ollamaUrl);
