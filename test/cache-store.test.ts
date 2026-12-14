@@ -99,6 +99,30 @@ test("a row written under an older key is found by the fuzzy filter", async () =
   });
 });
 
+test("a ttl ignores rows older than it and keeps fresh ones", async () => {
+  await withStore((store, file) => {
+    store.put(batch("We fixed the login bug"));
+    // Fresh rows answer a generous ttl.
+    assert.ok(store.get("We fixed the login bug", SETTINGS, false, 60_000));
+    // Backdate the row instead of waiting on the clock.
+    const raw = new DatabaseSync(file);
+    raw.prepare("UPDATE entries SET used_at = ?").run(Date.now() - 60_000);
+    raw.close();
+    assert.equal(
+      store.get("We fixed the login bug", SETTINGS, false, 1_000),
+      undefined,
+    );
+    // The fuzzy path honors the ttl too.
+    assert.equal(
+      store.get("We fixed the login bug", SETTINGS, true, 1_000),
+      undefined,
+    );
+    // 0 and unset mean no expiry.
+    assert.ok(store.get("We fixed the login bug", SETTINGS, false, 0));
+    assert.ok(store.get("We fixed the login bug", SETTINGS));
+  });
+});
+
 test("evicts the least recently used rows past the cap", async () => {
   await withStore(
     (store) => {

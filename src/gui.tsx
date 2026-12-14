@@ -624,8 +624,17 @@ export default Plugin.define({
     const lang = typeof rawLang === "string" ? rawLang : undefined;
     const mapOnly = option("mapOnly") === true;
     const terseOption = option("terse") === true;
-    // Suggestion feedback feeds the optimizer; on by default, never shown.
-    const feedbackEnabled = option("feedback") !== false;
+    // Suggestion feedback feeds the optimizer; on by default. The switch and
+    // the log path in the settings page change both at runtime.
+    const [feedbackEnabled, setFeedbackEnabled] = createSignal(
+      option("feedback") !== false,
+    );
+    const rawFeedbackPath = option("feedbackPath");
+    const [feedbackPath, setFeedbackPath] = createSignal(
+      typeof rawFeedbackPath === "string" && rawFeedbackPath.trim()
+        ? rawFeedbackPath.trim()
+        : defaultFeedbackPath(),
+    );
     // Phones and tablets already have keyboard autocorrect, and the plugin's
     // UI is not shown there, so only correct on touch devices when asked.
     const coarsePointer =
@@ -799,6 +808,11 @@ export default Plugin.define({
       1,
       Math.trunc(Number(option("cacheLimit")) || 50),
     );
+    // How long a cached batch stays usable, in milliseconds: 0 never expires.
+    // It bounds both the in-memory LRU and the server's sqlite lookups.
+    const [cacheTTL, setCacheTTL] = createSignal(
+      Math.max(0, Math.trunc(Number(option("cacheTTL")) || 0)),
+    );
     const cache = new LruCache<string, CacheEntry>(cacheLimit);
     /** The sqlite store is worth a round trip from medium effort upward. */
     const remoteCacheEnabled = () => {
@@ -917,10 +931,10 @@ export default Plugin.define({
       suggestion: string | undefined,
       index = state.index,
     ) {
-      if (!feedbackEnabled || !suggestion || !suggestion.trim()) return;
+      if (!feedbackEnabled() || !suggestion || !suggestion.trim()) return;
       try {
         appendFeedbackEvent(
-          defaultFeedbackPath(),
+          feedbackPath().trim() || defaultFeedbackPath(),
           createFeedbackEvent({
             at: Date.now(),
             action,
@@ -1067,6 +1081,26 @@ export default Plugin.define({
       };
     }
 
+    /**
+     * Whether a cached batch is older than the configured TTL. The LRU keeps
+     * `at` as the last write time; 0 (the default) never expires an entry.
+     */
+    function cacheExpired(entry: CacheEntry): boolean {
+      const ttl = cacheTTL();
+      return ttl > 0 && entry.at !== undefined && Date.now() - entry.at > ttl;
+    }
+
+    /** An LRU entry for a key, dropping it when it is past the TTL. */
+    function freshCacheEntry(key: string): CacheEntry | undefined {
+      const entry = cache.get(key);
+      if (entry && cacheExpired(entry)) {
+        // An expired batch is a miss, and dropping it keeps the LRU honest.
+        cache.delete(key);
+        return undefined;
+      }
+      return entry;
+    }
+
     function cacheLookup(
       text: string,
       mode: CompletionMode,
@@ -1074,7 +1108,8 @@ export default Plugin.define({
       paid?: boolean,
     ): CacheEntry | undefined {
       const { count, hint } = cacheContext(mode, auto);
-      return cache.get(cacheKey(text, cacheSettings(mode, count, hint, paid)));
+      const key = cacheKey(text, cacheSettings(mode, count, hint, paid));
+      return freshCacheEntry(key);
     }
 
     /**
@@ -1133,9 +1168,11 @@ export default Plugin.define({
         prompt: string;
         settings: string;
         fuzzy?: boolean;
+        ttl?: number;
       }) => Promise<CacheGetOutput>;
       cachePut?: (input: CachePutInput) => Promise<{ stored: boolean }>;
       cacheClear?: () => Promise<{ cleared: boolean }>;
+      cacheStats?: () => Promise<{ size: number }>;
     };
 
     function cacheClient(): CacheClient {
@@ -1158,6 +1195,8 @@ export default Plugin.define({
           prompt: text,
           settings,
           fuzzy: true,
+          // 0 means no expiry, so leave it off the wire.
+          ttl: cacheTTL() > 0 ? cacheTTL() : undefined,
         });
         if (!result?.hit) return undefined;
         const prompt =
@@ -1200,11 +1239,19 @@ export default Plugin.define({
         .catch(() => {});
     }
 
-    /** Settings changed or the chat was reset: the old batches no longer apply. */
-    function clearCache(): void {
+    /**
+     * Settings changed or the chat was reset: the old batches no longer
+     * apply. Resolves after the server store cleared too, so the settings
+     * page can re-read the row count.
+     */
+    function clearCache(): Promise<void> {
       cache.clear();
       const client = cacheClient();
-      if (client.cacheClear) void client.cacheClear().catch(() => {});
+      if (!client.cacheClear) return Promise.resolve();
+      return client.cacheClear().then(
+        () => {},
+        () => {},
+      );
     }
 
     /** The effort level used for combining: `combineEffort`, medium by default. */
@@ -1472,7 +1519,7 @@ export default Plugin.define({
       // store is consulted from medium effort upward, behind the same exact
       // prompt and settings check.
       if (options.force !== true) {
-        const local = cache.get(key);
+        const local = freshCacheEntry(key);
         if (local && serveCache(local, mode, auto)) return;
         if (remoteCacheEnabled()) {
           const remote = await remoteCacheLookup(text, settings);
@@ -3117,6 +3164,55 @@ export default Plugin.define({
       );
     }
 
+    function CacheRow() {
+      const ui = ctx.ui;
+      // The sqlite store lives on the server, so its size arrives over RPC;
+      // older server parts have no cacheStats and show as unavailable.
+      const [serverSize, setServerSize] = createSignal<number | undefined>();
+      const [localSize, setLocalSize] = createSignal(cache.size);
+      const refresh = async () => {
+        const client = cacheClient();
+        if (!client.cacheStats) return;
+        try {
+          setServerSize((await client.cacheStats()).size);
+        } catch {
+          setServerSize(undefined);
+        }
+      };
+      void refresh();
+      const clear = async () => {
+        await clearCache();
+        setLocalSize(0);
+        await refresh();
+      };
+      return (
+        <div class="betterprompt-settings-list">
+          <div>
+            Local: {localSize()} · Server:{" "}
+            {serverSize() === undefined ? "unavailable" : serverSize()}
+          </div>
+          <ui.TextInput
+            label="TTL (ms)"
+            placeholder="0"
+            value={String(cacheTTL())}
+            onInput={(value) => {
+              const ms = Number(value);
+              setCacheTTL(Number.isFinite(ms) && ms > 0 ? Math.trunc(ms) : 0);
+            }}
+          />
+          <div class="betterprompt-settings-actions">
+            <button
+              type="button"
+              class="betterprompt-button"
+              onClick={() => void clear()}
+            >
+              Clear cache
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     function Settings() {
       const ui = ctx.ui;
       return (
@@ -3355,6 +3451,34 @@ export default Plugin.define({
               />
             </ui.SettingsRow>
           </ui.SettingsSection>
+          <ui.SettingsSection title="Feedback and cache">
+            <ui.SettingsRow
+              id="feedback"
+              title="Suggestion feedback"
+              description="Records what you do with each suggestion so the optimizer can learn from it. Set feedback and feedbackPath in opencode.json to persist these choices."
+            >
+              <div class="betterprompt-settings-list">
+                <ui.Switch
+                  label="Record feedback"
+                  checked={feedbackEnabled()}
+                  onChange={(checked) => setFeedbackEnabled(checked)}
+                />
+                <ui.TextInput
+                  label="Feedback log path"
+                  placeholder={defaultFeedbackPath()}
+                  value={feedbackPath()}
+                  onInput={(value) => setFeedbackPath(value)}
+                />
+              </div>
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="cache"
+              title="Suggestion cache"
+              description="Completed batches are kept in memory and in a disposable server store. TTL is the maximum age in milliseconds (0 never expires); clearing drops both copies. Set cacheTTL in opencode.json to persist it."
+            >
+              <CacheRow />
+            </ui.SettingsRow>
+          </ui.SettingsSection>
         </ui.SettingsLayout>
       );
     }
@@ -3426,6 +3550,16 @@ export default Plugin.define({
           id: "harper",
           title: "Harper grammar check",
           keywords: "harper grammar spelling wasm prose",
+        },
+        {
+          id: "feedback",
+          title: "Suggestion feedback",
+          keywords: "feedback log path jsonl optimizer",
+        },
+        {
+          id: "cache",
+          title: "Suggestion cache",
+          keywords: "cache ttl clear sqlite lru",
         },
       ],
       render: () => <Settings />,

@@ -64,6 +64,8 @@ export type CacheGetInput = {
   settings: string;
   /** Allow trigram/LIKE candidate filtering (medium effort and above). */
   fuzzy?: boolean;
+  /** Ignore rows older than this many milliseconds; 0 or unset never expires. */
+  ttl?: number;
 };
 
 export type CacheGetOutput = {
@@ -91,6 +93,11 @@ export type CachePutOutput = {
 
 export type CacheClearOutput = {
   cleared: boolean;
+};
+
+export type CacheStatsOutput = {
+  /** Rows currently held by the server's sqlite store. */
+  size: number;
 };
 
 export const Complete = Rpc.define({
@@ -228,6 +235,7 @@ export const Complete = Rpc.define({
           prompt: { type: "string" },
           settings: { type: "string" },
           fuzzy: { type: "boolean" },
+          ttl: { type: "integer", minimum: 0 },
         },
         required: ["prompt", "settings"],
       },
@@ -284,6 +292,14 @@ export const Complete = Rpc.define({
         type: "object",
         properties: { cleared: { type: "boolean" } },
         required: ["cleared"],
+      },
+    },
+    cacheStats: {
+      input: { type: "object", properties: {} },
+      output: {
+        type: "object",
+        properties: { size: { type: "integer", minimum: 0 } },
+        required: ["size"],
       },
     },
   },

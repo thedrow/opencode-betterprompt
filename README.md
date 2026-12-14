@@ -100,6 +100,8 @@ header shows this full list and toggles back to the contextual view.
         "valeStyle": "Microsoft",
         "harper": true,
         "feedback": true,
+        "feedbackPath": "/home/you/.local/state/betterprompt/feedback.jsonl",
+        "cacheTTL": 0,
         "effort": "medium",
         "combineEffort": "medium",
         "combinePaid": false,
@@ -190,6 +192,13 @@ header shows this full list and toggles back to the contextual view.
   regenerate) in `$XDG_STATE_HOME/betterprompt/feedback.jsonl` so
   `npm run optimize` can learn from it (default `true`). See
   [Feedback](#feedback).
+- `feedbackPath` - where the feedback log is written (default
+  `$XDG_STATE_HOME/betterprompt/feedback.jsonl`). The settings page has a field
+  for it, next to the feedback switch.
+- `cacheTTL` - how long a cached suggestion batch stays usable, in
+  milliseconds (default `0`, never expires). It bounds the desktop window's
+  in-memory LRU and the server's sqlite lookups. See
+  [Suggestion cache](#suggestion-cache).
 - `effort` - initial effort level, by name or index (default `medium`).
 - `combineEffort` - effort level used for the one request that merges a
   multi-selection (default `medium`). It selects the model, variant and reasoning
@@ -377,6 +386,26 @@ the static rubric: an accepted suggestion becomes a positive case expecting
 that text, a skipped one becomes a negative case, and a recommended skip is
 duplicated by its weight. Pass `--feedback <path>` to read another file, or
 `--feedback ""` to ignore feedback.
+
+The settings page (**Settings > Extensions > BetterPrompt > Feedback and
+cache**) has a switch that stops recording at runtime and a field for the log
+path. Set `feedback` and `feedbackPath` in `opencode.json` to persist them.
+
+## Suggestion cache
+
+Completed batches are cached twice: a small in-memory LRU in the desktop
+window answers repeat prompts synchronously, and a disposable sqlite store on
+the server (under the system temp directory, keyed by project) survives window
+reloads. Both are keyed by the prompt and the generation settings, and a batch
+is only ever served for the exact prompt and settings that produced it.
+
+- `cacheTTL` (milliseconds, default `0` = never expires) bounds the age of a
+  batch: an older entry is a miss in the in-memory LRU and in the server store.
+- The settings page shows the local and server entry counts, has the TTL field
+  and a **Clear cache** button that drops both copies.
+- The store holds prompt text and suggestions only, never anything secret, and
+  its file can be deleted at any time. Without `node:sqlite` the server store
+  declines to open and the desktop window keeps its in-memory LRU.
 
 ## Rejected words
 

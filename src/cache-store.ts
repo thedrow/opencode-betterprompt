@@ -23,11 +23,15 @@ import { cacheKey, normalizePrompt, type CacheEntry } from "./cache.ts";
 import type { CompletionModel } from "./rpc-def.ts";
 
 export type CacheStore = {
-  /** Never returns a batch generated for a different prompt or settings. */
+  /**
+   * Never returns a batch generated for a different prompt or settings, and
+   * with a positive `ttl` never returns a row last used longer ago than that.
+   */
   get(
     prompt: string,
     settings: string,
     fuzzy?: boolean,
+    ttl?: number,
   ): CacheEntry | undefined;
   put(entry: CacheEntry): void;
   clear(): void;
@@ -50,6 +54,7 @@ type Row = {
   suggestions: string;
   model: string | null;
   notice: string | null;
+  used_at: number;
 };
 
 /** The disposable database file for a project. */
@@ -170,11 +175,11 @@ export async function openCacheStore(
   }
 
   const selectByKey = db.prepare(
-    "SELECT prompt, settings, suggestions, model, notice FROM entries WHERE key = ?",
+    "SELECT prompt, settings, suggestions, model, notice, used_at FROM entries WHERE key = ?",
   );
   const selectTrigram = trigram
     ? db.prepare(`
-        SELECT e.prompt, e.settings, e.suggestions, e.model, e.notice
+        SELECT e.prompt, e.settings, e.suggestions, e.model, e.notice, e.used_at
         FROM entries e
         JOIN (SELECT rowid FROM entries_trigram WHERE entries_trigram MATCH ?) t
           ON t.rowid = e.rowid
@@ -183,7 +188,7 @@ export async function openCacheStore(
       `)
     : undefined;
   const selectLike = db.prepare(
-    "SELECT prompt, settings, suggestions, model, notice FROM entries WHERE prompt LIKE ? ESCAPE '\\' AND settings = ? LIMIT 1",
+    "SELECT prompt, settings, suggestions, model, notice, used_at FROM entries WHERE prompt LIKE ? ESCAPE '\\' AND settings = ? LIMIT 1",
   );
   const touch = db.prepare(
     "UPDATE entries SET used_at = ? WHERE prompt = ? AND settings = ?",
@@ -227,9 +232,17 @@ export async function openCacheStore(
   ): Row | undefined => statement.get(...params) as unknown as Row | undefined;
 
   return {
-    get(prompt, settings, fuzzy = false) {
+    get(prompt, settings, fuzzy = false, ttl = 0) {
       const normalized = normalizePrompt(prompt);
-      const exact = toEntry(query(selectByKey, hashKey(normalized, settings)));
+      // Rows last used longer ago than the TTL are stale: a miss even when the
+      // prompt and settings match. 0 or unset means no expiry.
+      const maxAge = Math.max(0, Math.trunc(ttl) || 0);
+      const fresh = (row: Row | undefined): Row | undefined =>
+        row && (maxAge === 0 || Date.now() - row.used_at <= maxAge)
+          ? row
+          : undefined;
+      const exactRow = fresh(query(selectByKey, hashKey(normalized, settings)));
+      const exact = toEntry(exactRow);
       if (exact) {
         if (exact.prompt !== normalized || exact.settings !== settings)
           return undefined;
@@ -250,7 +263,7 @@ export async function openCacheStore(
       } catch {
         candidate = query(selectLike, `%${escapeLike(normalized)}%`, settings);
       }
-      const entry = toEntry(candidate);
+      const entry = toEntry(fresh(candidate));
       if (!entry) return undefined;
       if (entry.prompt !== normalized || entry.settings !== settings)
         return undefined;

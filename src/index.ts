@@ -22,7 +22,12 @@ import {
   polishSuggestion,
 } from "./proselint";
 import { defaultRejectedPath, readRejectedWords } from "./rejected";
-import { Complete, type CompletionInput, type CorrectInput } from "./rpc-def";
+import {
+  Complete,
+  type CacheGetOutput,
+  type CompletionInput,
+  type CorrectInput,
+} from "./rpc-def";
 import {
   buildValeRepairPrompt,
   valeLinter,
@@ -410,6 +415,7 @@ export default Plugin.define({
           prompt?: unknown;
           settings?: unknown;
           fuzzy?: unknown;
+          ttl?: unknown;
         };
         if (
           typeof request?.prompt !== "string" ||
@@ -420,16 +426,20 @@ export default Plugin.define({
           request.prompt,
           request.settings,
           request.fuzzy === true,
+          typeof request.ttl === "number" ? request.ttl : 0,
         );
         if (!entry) return { hit: false };
-        return {
+        // Optional fields must be absent, not undefined: the contract
+        // validator checks their type when the key is present.
+        const output: CacheGetOutput = {
           hit: true,
           prompt: entry.prompt,
           settings: entry.settings,
           suggestions: entry.suggestions,
-          model: entry.model,
-          notice: entry.notice,
         };
+        if (entry.model) output.model = entry.model;
+        if (entry.notice !== undefined) output.notice = entry.notice;
+        return output;
       },
       cachePut: async (input) => {
         const request = input as {
@@ -462,6 +472,7 @@ export default Plugin.define({
         cacheStore?.clear();
         return { cleared: true };
       },
+      cacheStats: async () => ({ size: cacheStore?.size() ?? 0 }),
     });
 
     return async () => {

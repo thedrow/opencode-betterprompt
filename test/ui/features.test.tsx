@@ -4,7 +4,7 @@ import {
   SettingsPage,
   Slot,
 } from "@opencode/plugin/gui";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSignal } from "solid-js";
@@ -57,6 +57,10 @@ type Behavior = {
   ollama: Mock;
   pull: Mock;
   pullStatus: Mock;
+  cacheGet: Mock;
+  cachePut: Mock;
+  cacheClear: Mock;
+  cacheStats: Mock;
   settings: Mock;
   openExternal: Mock;
   command: (id: string) => CommandItem;
@@ -164,6 +168,10 @@ function createBehavior(
   const ollama = vi.fn(async () => ({ available: false, models: [] }));
   const pull = vi.fn(async () => ({ started: true }));
   const pullStatus = vi.fn(async () => ({ state: "idle" }));
+  const cacheGet = vi.fn(async () => ({ hit: false }));
+  const cachePut = vi.fn(async () => ({ stored: true }));
+  const cacheClear = vi.fn(async () => ({ cleared: true }));
+  const cacheStats = vi.fn(async () => ({ size: 0 }));
 
   const added: Added[] = [];
   const [focused, setFocused] = createSignal(true);
@@ -206,7 +214,19 @@ function createBehavior(
       get: (id: string) =>
         id === "server" ? { id, data: sessionData } : undefined,
     },
-    client: { rpc: () => ({ complete, correct, ollama, pull, pullStatus }) },
+    client: {
+      rpc: () => ({
+        complete,
+        correct,
+        ollama,
+        pull,
+        pullStatus,
+        cacheGet,
+        cachePut,
+        cacheClear,
+        cacheStats,
+      }),
+    },
     layout: { settings },
     system: { openExternal },
     ui: settingsUi(),
@@ -303,6 +323,10 @@ function createBehavior(
     ollama,
     pull,
     pullStatus,
+    cacheGet,
+    cachePut,
+    cacheClear,
+    cacheStats,
     settings,
     openExternal,
     command,
@@ -3200,6 +3224,8 @@ describe("BetterPrompt features", () => {
         "vale-config",
         "vale-style",
         "harper",
+        "feedback",
+        "cache",
       ]);
     });
 
@@ -3364,6 +3390,40 @@ describe("BetterPrompt features", () => {
       expect(behavior.complete.mock.calls[0][0].harper).toEqual({
         enabled: false,
       });
+    });
+
+    it("shows the cache sizes, clears both copies and passes the ttl along", async () => {
+      behavior = createBehavior({ effort: 1 });
+      behavior.cacheStats.mockResolvedValueOnce({ size: 3 });
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+
+      const settings = behavior.renderSettings();
+      await flush();
+      // One batch is in the local LRU, three rows in the server store.
+      expect(textOf(settings, '[data-id="cache"]')).toContain("Local: 1");
+      expect(textOf(settings, '[data-id="cache"]')).toContain("Server: 3");
+
+      const ttl = settings.querySelector<HTMLInputElement>(
+        '[data-id="cache"] input',
+      );
+      if (!ttl) throw new Error("the cache TTL input did not render");
+      ttl.value = "5000";
+      ttl.dispatchEvent(new Event("input", { bubbles: true }));
+
+      behavior.setText("We fixed the login bug again");
+      behavior.run("complete-word");
+      await flush();
+      expect(behavior.cacheGet).toHaveBeenLastCalledWith(
+        expect.objectContaining({ ttl: 5000 }),
+      );
+
+      button(settings, "Clear cache")?.click();
+      await flush();
+      expect(behavior.cacheClear).toHaveBeenCalled();
+      expect(textOf(settings, '[data-id="cache"]')).toContain("Local: 0");
+      expect(textOf(settings, '[data-id="cache"]')).toContain("Server: 0");
     });
 
     it("opens the model galleries", async () => {
@@ -3663,6 +3723,46 @@ describe("BetterPrompt features", () => {
       current.run("accept-suggestion");
 
       expect(events()).toEqual([]);
+    });
+
+    it("stops recording when the settings switch turns feedback off", async () => {
+      const current = await open();
+      const settings = current.renderSettings();
+      await flush();
+
+      const toggle = settings.querySelector<HTMLInputElement>(
+        '[data-id="feedback"] input[type="checkbox"]',
+      );
+      expect(toggle?.checked).toBe(true);
+      if (!toggle) throw new Error("the feedback switch did not render");
+      toggle.checked = false;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+
+      current.run("accept-suggestion");
+
+      expect(events()).toEqual([]);
+    });
+
+    it("records at the configured path and follows the settings input", async () => {
+      const configured = join(stateDir, "configured", "feedback.jsonl");
+      const current = await open(undefined, { feedbackPath: configured });
+      const settings = current.renderSettings();
+      await flush();
+
+      const input = settings.querySelector<HTMLInputElement>(
+        '[data-id="feedback"] input:not([type="checkbox"])',
+      );
+      expect(input?.value).toBe(configured);
+      if (!input) throw new Error("the feedback path input did not render");
+
+      const changed = join(stateDir, "changed", "feedback.jsonl");
+      input.value = changed;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+
+      current.run("accept-suggestion");
+
+      expect(readFileSync(changed, "utf8")).toContain('"action":"accept"');
+      expect(existsSync(configured)).toBe(false);
     });
   });
 });

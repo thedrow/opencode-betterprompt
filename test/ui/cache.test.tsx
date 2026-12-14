@@ -285,6 +285,24 @@ describe("BetterPrompt suggestion cache", () => {
     expect(behavior.complete).toHaveBeenCalledTimes(4);
   });
 
+  it("treats an LRU entry older than the ttl as a miss", async () => {
+    behavior = createBehavior({ cacheTTL: 1_000 });
+    behavior.setText("We fixed the login bug");
+    behavior.run("complete-word");
+    await flush();
+    expect(behavior.complete).toHaveBeenCalledTimes(1);
+
+    // Close the panel (an empty prompt does it without feedback), let the
+    // entry age past the ttl, then retype: the stale entry is regenerated.
+    behavior.setText("");
+    await flush();
+    await advance(1_200);
+    behavior.setText("We fixed the login bug");
+    await advance(1_200);
+
+    expect(behavior.complete).toHaveBeenCalledTimes(2);
+  });
+
   it("clears the cache when a generation setting changes", async () => {
     behavior = createBehavior();
     behavior.setText("We fixed the login bug");

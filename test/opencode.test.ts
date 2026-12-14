@@ -242,5 +242,37 @@ test(
       error: "model is required",
     });
     assert.equal((await call("pullStatus", {})).output?.state, "idle");
+
+    // The suggestion cache is exposed over RPC: a stored batch shows in the
+    // stats, a clear drops it, and a ttl hides an old row without a clear.
+    const cachePrompt = "We fixed the login bug";
+    const cacheSettings = '["word",2]';
+    const cacheHit = async (ttl?: number): Promise<boolean | undefined> =>
+      (
+        await call("cacheGet", {
+          prompt: cachePrompt,
+          settings: cacheSettings,
+          ...(ttl === undefined ? {} : { ttl }),
+        })
+      ).output?.hit as boolean | undefined;
+    const stored = await call("cachePut", {
+      prompt: cachePrompt,
+      settings: cacheSettings,
+      suggestions: ["We fixed the login bug by retrying the request."],
+    });
+    if (stored.output?.stored === true) {
+      assert.deepEqual((await call("cacheStats", {})).output, { size: 1 });
+      assert.equal(await cacheHit(), true);
+      // The row was just used, so a tiny ttl misses after a short wait while
+      // a generous one still hits.
+      await sleep(30);
+      assert.equal(await cacheHit(5), false);
+      assert.equal(await cacheHit(60_000), true);
+      assert.deepEqual((await call("cacheClear", {})).output, {
+        cleared: true,
+      });
+    }
+    // Without node:sqlite the store declines to open and nothing is cached.
+    assert.deepEqual((await call("cacheStats", {})).output, { size: 0 });
   },
 );
