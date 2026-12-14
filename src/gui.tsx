@@ -845,6 +845,20 @@ export default Plugin.define({
     const composer = () => ctx.screen.current()?.composer;
     const effort = () => effortLevels[effortIndex()] ?? effortLevels[0];
 
+    /**
+     * Whether the routed session belongs to a subagent. The host syncs each
+     * session's parent, so a session whose root is not itself was spawned by
+     * an agent: its prompt is machine-written, and BetterPrompt must not
+     * complete, refresh, panel or autocorrect there.
+     */
+    function subagentSession(): boolean {
+      const session = ctx.sessions.current();
+      if (!session?.server) return false;
+      const data = ctx.servers?.get?.(session.server.id)?.data;
+      if (!data) return false;
+      return data.session.root(session.id) !== session.id;
+    }
+
     function flash(message: string, settings = false, duration = 1800) {
       setNotice({ text: message, settings });
       if (noticeTimer) clearTimeout(noticeTimer);
@@ -1335,6 +1349,9 @@ export default Plugin.define({
     ) {
       const target = composer();
       if (!target) return;
+      // A subagent's prompt is written by the agent that spawned it: leave it
+      // exactly as generated.
+      if (subagentSession()) return;
       const text = target.text();
       if (!text.trim()) return;
 
@@ -1897,6 +1914,7 @@ export default Plugin.define({
      */
     function applyCorrection(key: string, event?: KeyboardEvent) {
       if (!autocorrectEnabled()) return;
+      if (subagentSession()) return;
       const found = correctionTarget();
       if (!found) return;
       const { target, text } = found;
@@ -2376,6 +2394,9 @@ export default Plugin.define({
               routed = route;
               resetChat();
             }
+            // A subagent's session has no user composer: never hint, refresh
+            // or open a panel there.
+            if (subagentSession()) return;
             // Any edit after a fix hides its notice; the correction itself
             // arrives here as the text it produced.
             if (fixShownFor !== undefined && text !== fixShownFor) clearFix();

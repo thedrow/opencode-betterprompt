@@ -137,8 +137,27 @@ export default Plugin.define({
       limit: Number(ctx.options?.cacheDbLimit) || undefined,
     });
 
-    const promptHook = await ctx.session.hook("prompt", (event) => {
+    /** Whether a session is a subagent's child, cached per session id. */
+    const subagentSessions = new Map<string, boolean>();
+    async function isSubagentSession(sessionID: string): Promise<boolean> {
+      const known = subagentSessions.get(sessionID);
+      if (known !== undefined) return known;
+      try {
+        const info = await ctx.session.get({ sessionID });
+        const subagent = info?.parentID !== undefined;
+        subagentSessions.set(sessionID, subagent);
+        return subagent;
+      } catch {
+        // Without the session's info, correcting its prompt is still safe.
+        return false;
+      }
+    }
+
+    const promptHook = await ctx.session.hook("prompt", async (event) => {
       if (!autocorrectEnabled) return;
+      // A subagent's prompt is written by the agent that spawned it, not the
+      // user: never rewrite machine-generated text.
+      if (await isSubagentSession(event.sessionID)) return;
       const prompt = event.prompt;
       if (
         prompt.files?.length ||

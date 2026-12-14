@@ -72,6 +72,12 @@ const TYPO_RECEIVE = "rec" + "ieve";
 
 type SettingsProps = Record<string, unknown>;
 
+/** Host state a test can mount: the routed session, and its parent if any. */
+type HostOptions = {
+  /** Mount a routed session; `parentID` makes it a subagent's child session. */
+  session?: { parentID?: string };
+};
+
 /** Minimal stand-ins for the host's settings components. */
 function settingsUi() {
   return {
@@ -144,6 +150,7 @@ function createBehavior(
     modelID: "subq-savant-1.4",
     variant: "max",
   }),
+  host: HostOptions = {},
 ): Behavior {
   const [text, setTextSignal] = createSignal("");
   const setText = vi.fn((value: string) => setTextSignal(value));
@@ -167,13 +174,38 @@ function createBehavior(
     focus: vi.fn(),
     model: composerModel,
   };
+  // The routed session the host mounts, when a test asks for one. Its synced
+  // session data reports the parent, as the real host does for subagents.
+  const sessionID = "ses_root";
+  const routed = host.session
+    ? {
+        key: `server\n${sessionID}`,
+        id: sessionID,
+        tab: "tab",
+        server: { id: "server" },
+        pending: false,
+        location: undefined,
+      }
+    : undefined;
+  const sessionData = {
+    session: {
+      root: (id: string) =>
+        host.session?.parentID !== undefined && id === sessionID
+          ? host.session.parentID
+          : id,
+    },
+  };
   const base: Record<string, unknown> = {
     id: "betterprompt",
     options,
     add: (component: unknown, props: unknown) =>
       added.push({ component, props }),
     screen: { current: () => ({ composer }) },
-    sessions: { current: () => undefined },
+    sessions: { current: () => routed },
+    servers: {
+      get: (id: string) =>
+        id === "server" ? { id, data: sessionData } : undefined,
+    },
     client: { rpc: () => ({ complete, correct, ollama, pull, pullStatus }) },
     layout: { settings },
     system: { openExternal },
@@ -2694,6 +2726,68 @@ describe("BetterPrompt features", () => {
       behavior.run("dismiss-suggestion");
       behavior.setText("We fixed the login bug");
       await advance(2_400);
+
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("subagent sessions", () => {
+    // A subagent's child session: its prompt is written by the agent that
+    // spawned it, so BetterPrompt must leave it alone.
+    const subagent = { session: { parentID: "ses_parent" } };
+
+    it("does not open an automatic word hint", async () => {
+      behavior = createBehavior({}, undefined, subagent);
+      behavior.setText("We fixed the login bug");
+
+      await advance(2_000);
+
+      expect(behavior.complete).not.toHaveBeenCalled();
+      expect(
+        behavior.container.querySelector(".betterprompt-panel"),
+      ).toBeNull();
+    });
+
+    it("does not refresh in continuous mode", async () => {
+      behavior = createBehavior({ continuous: true }, undefined, subagent);
+      behavior.setText("We fixed the login bug");
+
+      await advance(2_400);
+
+      expect(behavior.complete).not.toHaveBeenCalled();
+      expect(
+        behavior.container.querySelector(".betterprompt-panel"),
+      ).toBeNull();
+    });
+
+    it("does not open the panel from a command", async () => {
+      behavior = createBehavior({}, undefined, subagent);
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-word");
+      await flush();
+
+      expect(behavior.complete).not.toHaveBeenCalled();
+      expect(
+        behavior.container.querySelector(".betterprompt-panel"),
+      ).toBeNull();
+    });
+
+    it("does not autocorrect", () => {
+      behavior = createBehavior({}, undefined, subagent);
+      behavior.setText(TYPO_THE);
+
+      const event = behavior.press(" ");
+
+      expect(behavior.setText).not.toHaveBeenCalledWith("the ");
+      expect(event.defaultPrevented).toBe(false);
+    });
+
+    it("still hints in a root session", async () => {
+      behavior = createBehavior({}, undefined, { session: {} });
+      behavior.setText("We fixed the login bug");
+
+      await advance(900);
 
       expect(behavior.complete).toHaveBeenCalledTimes(1);
     });
