@@ -42,6 +42,18 @@ test("leaves code, URLs, paths and identifiers alone", () => {
   );
 });
 
+test("leaves email addresses and links alone", () => {
+  assert.equal(
+    autocorrectText("write to speling@example.com", { suggest }),
+    "write to speling@example.com",
+  );
+  assert.equal(
+    autocorrectText("see www.speling.com", { suggest }),
+    "see www.speling.com",
+  );
+  assert.equal(autocorrectText("speling this", { suggest }), "spelling this");
+});
+
 test("corrects curated name typos anywhere", () => {
   assert.equal(
     autocorrectText("Ask Micheal later", { suggest }),

@@ -199,6 +199,8 @@ function protectedRanges(line: string): Array<[number, number]> {
   };
   add(/`[^`]*`/g); // inline code
   add(/(?:https?|ftp):\/\/\S+/g); // URLs
+  add(/[\w.%+-]+@[\w-]+(?:\.[\w-]+)+/g); // email addresses
+  add(/\b(?:www\.|mailto:)\S+/gi); // links without a scheme
   add(/(?:^|\s)[~./][^\s]*/g); // paths starting with ~ . /
   add(/\S*[/\\]\S*/g); // anything containing a slash
   add(/\S*[0-9_]\S*/g); // identifiers with digits or underscores
