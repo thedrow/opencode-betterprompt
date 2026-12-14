@@ -4,6 +4,8 @@ import { test } from "node:test";
 import {
   autocorrectText,
   changedWords,
+  inCode,
+  keptCode,
   wordChanges,
   wordKey,
   type SpellSuggestions,
@@ -261,4 +263,61 @@ test("wordChanges keeps the original and fixed spelling", () => {
 test("skips very long text", () => {
   const input = "speling ".repeat(3000);
   assert.equal(autocorrectText(input, { suggest }), input);
+});
+
+test("protects an inline code span that is still open", () => {
+  assert.equal(
+    autocorrectText("run `teh recieve", { suggest }),
+    "run `teh recieve",
+  );
+  assert.equal(
+    autocorrectText("run `teh recieve` and teh", { suggest }),
+    "run `teh recieve` and the",
+  );
+});
+
+test("protects inline code across lines", () => {
+  const input = "start `teh\nrecieve` end teh";
+  assert.equal(
+    autocorrectText(input, { suggest }),
+    "start `teh\nrecieve` end the",
+  );
+});
+
+test("protects triple backticks in the middle of a line", () => {
+  const input = "before ```teh recieve``` after teh";
+  assert.equal(
+    autocorrectText(input, { suggest }),
+    "before ```teh recieve``` after the",
+  );
+});
+
+test("protects longer backtick delimiters with shorter runs inside", () => {
+  const input = "``teh ` recieve`` and teh";
+  assert.equal(
+    autocorrectText(input, { suggest }),
+    "``teh ` recieve`` and the",
+  );
+});
+
+test("protects a four-backtick fence containing a three-backtick line", () => {
+  const input = "````\nteh ``` recieve\n````\nteh";
+  assert.equal(
+    autocorrectText(input, { suggest }),
+    "````\nteh ``` recieve\n````\nthe",
+  );
+});
+
+test("keptCode returns code segments exactly as written", () => {
+  assert.deepEqual(keptCode("a `teh` b"), ["`teh`"]);
+  assert.deepEqual(keptCode("```\nteh\n```"), ["```\nteh\n```"]);
+  assert.deepEqual(keptCode("no code here"), []);
+});
+
+test("inCode sees spans that cross lines", () => {
+  const text = "a `teh\nrecieve` b";
+  const start = text.indexOf("teh");
+  assert.equal(inCode(text, start, start + 3), true);
+  const prose = text.indexOf(" b") + 1;
+  assert.equal(inCode(text, prose, prose + 1), false);
 });

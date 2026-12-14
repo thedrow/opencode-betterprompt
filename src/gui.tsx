@@ -19,6 +19,8 @@ import {
 import {
   autocorrectText,
   changedWords,
+  inCode,
+  keptCode,
   wordChanges,
   wordKey,
   type WordChange,
@@ -444,6 +446,32 @@ const CSS = `
 }
 .betterprompt-fix-arrow { opacity: 0.7; }
 .betterprompt-fix-to { font-weight: 600; }
+/* Code next to a fix is kept as written: neutral, labeled, never red. */
+.betterprompt-fix-kept {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 40ch;
+  color: color-mix(in srgb, CanvasText 65%, transparent);
+}
+.betterprompt-fix-kept-label {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: color-mix(in srgb, CanvasText 8%, transparent);
+}
+.betterprompt-fix-kept-code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  font-size: 11px;
+  opacity: 0.8;
+}
 .betterprompt-card-recommended {
   border-color: color-mix(in srgb, #2fbf71 65%, CanvasText 10%);
   background: color-mix(in srgb, #2fbf71 10%, transparent);
@@ -709,8 +737,11 @@ export default Plugin.define({
       option("autocorrect") !== false,
     );
     // The last automatic correction, shown briefly in red so the user sees
-    // what changed even though the host composer cannot be decorated.
-    const [lastFix, setLastFix] = createSignal<WordChange[] | undefined>();
+    // what changed even though the host composer cannot be decorated. Code
+    // segments in the same text are shown too, as kept and unchanged.
+    const [lastFix, setLastFix] = createSignal<
+      { changes: WordChange[]; kept: string[] } | undefined
+    >();
     // Paid models for the combine request only; the session effort stays put.
     const [combinePaid, setCombinePaid] = createSignal(
       option("combinePaid") === true,
@@ -790,9 +821,9 @@ export default Plugin.define({
     }
 
     /** Show the words a correction changed, in red, for a few seconds. */
-    function showFix(changes: WordChange[], text: string) {
+    function showFix(changes: WordChange[], text: string, kept: string[] = []) {
       if (changes.length === 0) return;
-      setLastFix(changes);
+      setLastFix({ changes, kept });
       fixShownFor = text;
       if (fixTimer) clearTimeout(fixTimer);
       fixTimer = setTimeout(() => setLastFix(undefined), 4000);
@@ -1854,12 +1885,15 @@ export default Plugin.define({
           after,
           words: changedWords(text, corrected),
         };
-        showFix(wordChanges(text, corrected), after);
+        showFix(wordChanges(text, corrected), after, keptCode(text));
         target.setText(after);
         closePanel();
         return;
       }
       if (!word) return;
+      // The word is code (an inline span or fence): the server may not know
+      // that, so never apply its answer here either.
+      if (inCode(text, wordStart, wordStart + word.length)) return;
       const applyWord = (fixedWord: string | undefined) => {
         if (!fixedWord || fixedWord === word) return;
         const current = composer();
@@ -1876,7 +1910,7 @@ export default Plugin.define({
           after: next,
           words: [wordKey(word)],
         };
-        showFix([{ from: word, to: fixedWord }], next);
+        showFix([{ from: word, to: fixedWord }], next, keptCode(text));
         current.setText(next);
       };
       if (corrections.has(word)) {
@@ -2409,14 +2443,14 @@ export default Plugin.define({
             </div>
           </Show>
           <Show when={lastFix()}>
-            {(changes) => (
+            {(fix) => (
               <div
                 class="betterprompt-notice betterprompt-fix"
                 role="status"
                 aria-live="polite"
               >
                 <span class="betterprompt-fix-label">Autocorrected</span>
-                <For each={changes()}>
+                <For each={fix().changes}>
                   {(change) => (
                     <span class="betterprompt-fix-pair">
                       <span class="betterprompt-fix-from">{change.from}</span>
@@ -2424,6 +2458,17 @@ export default Plugin.define({
                         →
                       </span>
                       <span class="betterprompt-fix-to">{change.to}</span>
+                    </span>
+                  )}
+                </For>
+                <For each={fix().kept}>
+                  {(segment) => (
+                    <span
+                      class="betterprompt-fix-kept"
+                      title="Code is kept exactly as written"
+                    >
+                      <span class="betterprompt-fix-kept-label">kept</span>
+                      <code class="betterprompt-fix-kept-code">{segment}</code>
                     </span>
                   )}
                 </For>

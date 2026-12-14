@@ -188,6 +188,103 @@ export function changedWords(original: string, corrected: string): string[] {
   ];
 }
 
+/**
+ * Absolute ranges of inline code spans and fenced code blocks.
+ *
+ * A code span is opened by a run of N backticks and closed by the next run of
+ * exactly N backticks, so spans may contain shorter or longer runs, backticks
+ * inside fenced blocks are plain content, and a span (or fence) that is still
+ * open at the end of the text protects everything after its opener. This is
+ * deliberately more conservative than CommonMark: while typing, an unmatched
+ * backtick means the rest is probably code, and correcting it would be worse
+ * than leaving a typo alone.
+ */
+export function codeRanges(text: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  /** First backtick run at or after `from`, optionally of an exact length. */
+  const findRun = (
+    line: string,
+    from: number,
+    ticks?: number,
+  ): { start: number; end: number } | undefined => {
+    let index = from;
+    while (index < line.length) {
+      if (line[index] === "`") {
+        let end = index + 1;
+        while (line[end] === "`") end++;
+        if (ticks === undefined || end - index === ticks)
+          return { start: index, end };
+        index = end;
+      } else {
+        index++;
+      }
+    }
+    return undefined;
+  };
+
+  let offset = 0;
+  let fence: { char: string; length: number; start: number } | undefined;
+  let span: { ticks: number; start: number } | undefined;
+  for (const line of text.split("\n")) {
+    const lineStart = offset;
+    const lineEnd = offset + line.length;
+    offset = lineEnd + 1;
+    if (fence) {
+      // A fence closes on a line of the same marker, at least as long, with
+      // nothing but whitespace after it. Anything else is still code.
+      const close = new RegExp(`^ {0,3}${fence.char}{${fence.length},}\\s*$`);
+      if (close.test(line)) {
+        ranges.push([fence.start, lineEnd]);
+        fence = undefined;
+      }
+      continue;
+    }
+    let index = 0;
+    if (span) {
+      const close = findRun(line, 0, span.ticks);
+      if (!close) continue;
+      ranges.push([span.start, lineStart + close.end]);
+      index = close.end;
+      span = undefined;
+    } else {
+      const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+      if (open) {
+        fence = {
+          char: open[1][0],
+          length: open[1].length,
+          start: lineStart,
+        };
+        continue;
+      }
+    }
+    while (index < line.length) {
+      const open = findRun(line, index);
+      if (!open) break;
+      const ticks = open.end - open.start;
+      const close = findRun(line, open.end, ticks);
+      if (!close) {
+        span = { ticks, start: lineStart + open.start };
+        break;
+      }
+      ranges.push([lineStart + open.start, lineStart + close.end]);
+      index = close.end;
+    }
+  }
+  if (fence) ranges.push([fence.start, text.length]);
+  if (span) ranges.push([span.start, text.length]);
+  return ranges;
+}
+
+/** The code spans and fenced blocks of a text, exactly as written. */
+export function keptCode(text: string): string[] {
+  return codeRanges(text).map(([start, end]) => text.slice(start, end));
+}
+
+/** Whether [start, end) overlaps a code span or fenced block. */
+export function inCode(text: string, start: number, end: number): boolean {
+  return codeRanges(text).some(([from, to]) => start < to && end > from);
+}
+
 /** Ranges of a line that must not be touched (code, URLs, paths, identifiers...). */
 function protectedRanges(line: string): Array<[number, number]> {
   const ranges: Array<[number, number]> = [];
@@ -301,8 +398,12 @@ function bestSuggestion(
   return bestDistance <= limit ? best : undefined;
 }
 
-function correctLine(line: string, options: AutocorrectOptions): string {
-  const ranges = protectedRanges(line);
+function correctLine(
+  line: string,
+  options: AutocorrectOptions,
+  extra: Array<[number, number]> = [],
+): string {
+  const ranges = [...protectedRanges(line), ...extra];
   const allow = options.allow
     ? new Set([...ALLOW, ...[...options.allow].map((w) => w.toLowerCase())])
     : ALLOW;
@@ -367,16 +468,26 @@ export function autocorrectText(
   options: AutocorrectOptions = {},
 ): string {
   if (!text || text.length > 20_000) return text;
-  let inFence = false;
+  const code = codeRanges(text);
+  let offset = 0;
   return text
     .split("\n")
     .map((line) => {
-      if (/^\s*(?:```|~~~)/.test(line)) {
-        inFence = !inFence;
-        return line;
+      const lineStart = offset;
+      const lineEnd = lineStart + line.length;
+      offset = lineEnd + 1;
+      // Code is decided over the whole text, so multi-line spans and fences
+      // stay protected; the ranges are clipped to this line.
+      const extra: Array<[number, number]> = [];
+      for (const [from, to] of code) {
+        if (from >= lineEnd || to <= lineStart) continue;
+        if (from <= lineStart && to >= lineEnd) return line; // fully code
+        extra.push([
+          Math.max(0, from - lineStart),
+          Math.min(line.length, to - lineStart),
+        ]);
       }
-      if (inFence) return line;
-      return correctLine(line, options);
+      return correctLine(line, options, extra);
     })
     .join("\n");
 }

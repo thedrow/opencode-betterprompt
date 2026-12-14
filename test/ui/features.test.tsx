@@ -573,6 +573,42 @@ describe("BetterPrompt features", () => {
       expect(behavior.container.querySelector(".betterprompt-fix")).toBeNull();
     });
 
+    it("shows kept code next to the corrected word in the fix notice", () => {
+      behavior = createBehavior();
+      behavior.setText(`${TYPO_THE} \`${TYPO_RECEIVE}\` ${TYPO_THE}`);
+      behavior.press(" ");
+
+      const kept = behavior.container.querySelector(".betterprompt-fix-kept");
+      expect(kept).not.toBeNull();
+      expect(
+        kept?.querySelector(".betterprompt-fix-kept-label")?.textContent,
+      ).toBe("kept");
+      const code = kept?.querySelector(".betterprompt-fix-kept-code");
+      expect(code?.tagName.toLowerCase()).toBe("code");
+      // The code is shown exactly as written, and in the neutral kept style
+      // rather than the red corrected-word style.
+      expect(code?.textContent).toBe(`\`${TYPO_RECEIVE}\``);
+      expect(kept?.classList.contains("betterprompt-fix-from")).toBe(false);
+      expect(
+        behavior.container.querySelector(".betterprompt-fix-from")?.textContent,
+      ).toBe(TYPO_THE);
+      expect(
+        behavior.container.querySelector(".betterprompt-fix-to")?.textContent,
+      ).toBe("the");
+    });
+
+    it("does not correct the last word inside an open code span", () => {
+      behavior = createBehavior();
+      behavior.setText(`see \`${TYPO_THE}`);
+      behavior.setText.mockClear();
+      behavior.correct.mockClear();
+
+      behavior.press(" ");
+
+      expect(behavior.setText).not.toHaveBeenCalled();
+      expect(behavior.correct).not.toHaveBeenCalled();
+    });
+
     it("marks the state chip red right after a correction", async () => {
       behavior = createBehavior();
       behavior.setText(TYPO_THE);

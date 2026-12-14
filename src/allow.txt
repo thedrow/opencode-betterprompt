@@ -1004,3 +1004,82 @@ vitest
 mocha
 ava
 cypress
+# JavaScript and TypeScript
+tsc
+
+# Python ecosystem
+conda
+mamba
+
+# Go
+gofmt
+golint
+
+# Ruby ecosystem
+ruby
+rspec
+rubocop
+
+# Java, Kotlin and Scala
+java
+javac
+jar
+mvn
+ant
+sbt
+kotlinc
+scala
+
+# PHP ecosystem
+php
+composer
+phpunit
+
+# C and C++
+g++
+clang++
+pkg-config
+autoconf
+automake
+libtool
+objcopy
+
+# Swift
+swiftc
+xcodebuild
+
+# Dart and Flutter
+dart
+pub
+
+# Haskell
+ghc
+cabal
+
+# OCaml
+opam
+dune
+
+# Elixir and Erlang
+mix
+elixir
+erl
+
+# Lua
+luau
+luajit
+luarocks
+
+# R and Julia
+Rscript
+julia
+
+# Zig toolchain
+zig
+
+# Nix and environment tools
+nixos-rebuild
+
+# Task runners
+mise
+asdf

@@ -740,3 +740,198 @@ test("PATH executables survive once allow-listed", () => {
     );
   }
 });
+
+// Generated protected values: emails, web addresses, code spans
+// ---------------------------------------------------------------------------
+
+/** Apply a per-character casing mask, wrapping over the text. */
+function mixedCase(text: string, mask: boolean[]): string {
+  return [...text]
+    .map((char, index) =>
+      mask[index % mask.length] ? char.toUpperCase() : char,
+    )
+    .join("");
+}
+
+const casingArb = fc.array(fc.boolean(), { minLength: 1, maxLength: 24 });
+const localPartArb = fc
+  .array(
+    fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz0123456789._+-".split("")),
+    { minLength: 1, maxLength: 12 },
+  )
+  .map((chars) => chars.join(""));
+const domainLabelArb = fc.stringMatching(/^[a-z][a-z0-9-]{0,10}$/);
+const hostArb = fc
+  .array(domainLabelArb, { minLength: 2, maxLength: 4 })
+  .map((labels) => labels.join("."));
+
+/** Local parts with dots, plus and underscores; multi-label mixed-case domains. */
+const emailArb = fc
+  .tuple(localPartArb, hostArb, casingArb)
+  .map(([local, host, mask]) => mixedCase(`${local}@${host}`, mask));
+
+/** A path, query and fragment full of words the suggester would rewrite. */
+const pathArb = fc
+  .array(
+    fc.constantFrom("teh", "recieve", "seperate", "docs", "src", "index.ts"),
+    { maxLength: 3 },
+  )
+  .map((parts) => parts.map((part) => `/${part}`).join(""));
+const queryArb = fc.option(
+  fc.constantFrom("?q=teh", "?a=1&b=recieve", "?x=wierd"),
+  { nil: "" },
+);
+const fragmentArb = fc.option(fc.constantFrom("#teh", "#recieve"), { nil: "" });
+const portArb = fc.option(
+  fc.integer({ min: 1, max: 65535 }).map((port) => `:${port}`),
+  { nil: "" },
+);
+const userinfoArb = fc.option(fc.constantFrom("user@", "user:pass@"), {
+  nil: "",
+});
+
+/** http(s) URLs with userinfo, ports, paths, query strings and fragments. */
+const webAddressArb = fc
+  .tuple(
+    fc.constantFrom("http", "https"),
+    userinfoArb,
+    hostArb,
+    portArb,
+    pathArb,
+    queryArb,
+    fragmentArb,
+  )
+  .map(
+    ([scheme, userinfo, host, port, path, query, fragment]) =>
+      `${scheme}://${userinfo}${host}${port}${path}${query}${fragment}`,
+  );
+
+/** The scheme-less www. form. */
+const wwwAddressArb = fc
+  .tuple(hostArb, pathArb, queryArb)
+  .map(([host, path, query]) => `www.${host}${path}${query}`);
+
+/** The mailto: form of a generated email address. */
+const mailtoAddressArb = emailArb.map((email) => `mailto:${email}`);
+
+const linkArb = fc.oneof(webAddressArb, wwwAddressArb, mailtoAddressArb);
+
+/** Assert a protected value survives alone, and next to typos that must be fixed. */
+function assertKept(value: string): void {
+  const alone = autocorrectText(value, { suggest: pluralizeEverything });
+  assert.equal(alone, value, `rewritten alone: ${JSON.stringify(value)}`);
+  const text = `teh ${value} recieve`;
+  const expected = `the ${value} receive`;
+  const output = autocorrectText(text, { suggest: pluralizeEverything });
+  assert.equal(
+    output,
+    expected,
+    `rewritten in prose: ${JSON.stringify(value)}`,
+  );
+}
+
+test("generated email addresses survive autocorrect", () => {
+  fc.assert(fc.property(emailArb, assertKept), { numRuns: 100 });
+});
+
+test("generated web addresses survive autocorrect", () => {
+  fc.assert(fc.property(linkArb, assertKept), { numRuns: 100 });
+});
+
+test("protected classes survive next to a corrected typo", () => {
+  fc.assert(
+    fc.property(protectedSegmentArb, (segment) => {
+      const text = `teh ${segment.text} recieve`;
+      assert.equal(
+        autocorrectText(text, { suggest: pluralizeEverything }),
+        `the ${segment.text} receive`,
+        `${segment.kind} was rewritten`,
+      );
+    }),
+    { numRuns: 100 },
+  );
+});
+
+/** Misspellings used inside generated code. */
+const CODE_TYPO_WORDS = [
+  "teh",
+  "recieve",
+  "seperate",
+  "wierd",
+  "speling",
+  "helo",
+] as const;
+
+/** Whether a token contains a backtick run of exactly `ticks`. */
+function hasBacktickRun(token: string, ticks: number): boolean {
+  for (const match of token.matchAll(/`+/g)) {
+    if (match[0].length === ticks) return true;
+  }
+  return false;
+}
+
+const codeTokenArb = fc.oneof(
+  fc.constantFrom(...CODE_TYPO_WORDS),
+  fc.constantFrom("hello", "world", "`", "``", "```"),
+);
+
+/** A valid inline span: N backticks, content without a run of exactly N, N. */
+const inlineCodeArb = fc.integer({ min: 1, max: 4 }).chain((ticks) =>
+  fc
+    .tuple(fc.array(codeTokenArb, { minLength: 2, maxLength: 6 }), fc.boolean())
+    .map(([tokens, multiline]) => {
+      const usable = tokens.filter((token) => !hasBacktickRun(token, ticks));
+      // Word ends keep the delimiter runs from merging with the content.
+      const content = [CODE_TYPO_WORDS[0], ...usable, "end"].join(
+        multiline ? "\n" : " ",
+      );
+      return "`".repeat(ticks) + content + "`".repeat(ticks);
+    }),
+);
+
+/** A fenced block whose body holds misspellings and stray backticks. */
+const fenceArb = fc
+  .tuple(fc.constantFrom("`", "~"), fc.integer({ min: 3, max: 4 }))
+  .chain(([char, length]) =>
+    fc
+      .array(
+        fc.oneof(
+          fc.constantFrom(...CODE_TYPO_WORDS),
+          fc.constantFrom("hello", "`", "```", "~~~"),
+        ),
+        { minLength: 1, maxLength: 4 },
+      )
+      .map((words) => {
+        const marker = char.repeat(length);
+        const body = words.map((word) => `say ${word}`);
+        return [marker, ...body, marker].join("\n");
+      }),
+  );
+
+test("generated code spans keep their misspellings byte-for-byte", () => {
+  fc.assert(
+    fc.property(inlineCodeArb, (code) => {
+      const text = `teh ${code} recieve`;
+      assert.equal(
+        autocorrectText(text, { suggest: pluralizeEverything }),
+        `the ${code} receive`,
+        `inline code was rewritten: ${JSON.stringify(code)}`,
+      );
+    }),
+    { numRuns: 100 },
+  );
+});
+
+test("generated fences keep their misspellings byte-for-byte", () => {
+  fc.assert(
+    fc.property(fenceArb, (code) => {
+      const text = `teh\n${code}\nrecieve`;
+      assert.equal(
+        autocorrectText(text, { suggest: pluralizeEverything }),
+        `the\n${code}\nreceive`,
+        `fence was rewritten: ${JSON.stringify(code)}`,
+      );
+    }),
+    { numRuns: 100 },
+  );
+});
