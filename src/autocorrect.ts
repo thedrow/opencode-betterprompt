@@ -258,6 +258,18 @@ function bestSuggestion(
   suggestions: readonly string[],
 ): string | undefined {
   const lower = word.toLowerCase();
+  // aspell flags a possessive of a word it knows ("readily's") and offers the
+  // stem itself ("readily"). That is an inflection of valid English, not a
+  // misspelling, so never rewrite it into a different word ("reality's").
+  const apostrophe = lower.indexOf("'");
+  if (
+    apostrophe > 0 &&
+    suggestions.some(
+      (candidate) => candidate.toLowerCase() === lower.slice(0, apostrophe),
+    )
+  ) {
+    return undefined;
+  }
   let best: string | undefined;
   let bestDistance = Number.POSITIVE_INFINITY;
   for (const candidate of suggestions) {
@@ -270,6 +282,9 @@ function bestSuggestion(
     ) {
       continue;
     }
+    // Adding a possessive is not a fix for the word either (readily ->
+    // readily's): the word is already complete.
+    if (candidateLower === `${lower}'s`) continue;
     const distance = editDistance(lower, candidateLower);
     if (distance < bestDistance) {
       best = candidate;

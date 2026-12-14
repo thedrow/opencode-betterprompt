@@ -336,8 +336,11 @@ export default Plugin.define({
           );
         }
 
-        const result = await ctx.experimental.generate.text({ prompt });
-        return await finish(result.text);
+        // No model in the request: never fall back to the host's default
+        // (the composer's) model here. It can be a paid model, and the
+        // auto-fallback plugin may change it mid-request; BetterPrompt's
+        // callers send an explicit Local -> Free -> Paid chain instead.
+        throw new Error("No completion model configured.");
       },
       correct: async (input) => {
         const request = input as CorrectInput;

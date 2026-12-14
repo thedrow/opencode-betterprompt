@@ -131,7 +131,18 @@ function settingsUi() {
   };
 }
 
-function createBehavior(options: Record<string, unknown> = {}): Behavior {
+function createBehavior(
+  options: Record<string, unknown> = {},
+  composerModel: () => {
+    providerID: string;
+    modelID: string;
+    variant?: string;
+  } = () => ({
+    providerID: "subq",
+    modelID: "subq-savant-1.4",
+    variant: "max",
+  }),
+): Behavior {
   const [text, setTextSignal] = createSignal("");
   const setText = vi.fn((value: string) => setTextSignal(value));
   const settings = vi.fn();
@@ -152,11 +163,7 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
     focused,
     setText,
     focus: vi.fn(),
-    model: () => ({
-      providerID: "subq",
-      modelID: "subq-savant-1.4",
-      variant: "max",
-    }),
+    model: composerModel,
   };
   const base: Record<string, unknown> = {
     id: "betterprompt",
@@ -2389,6 +2396,97 @@ describe("BetterPrompt features", () => {
   });
 
   describe("model fallback", () => {
+    /** A composer model that must never leak into completion defaults. */
+    const fable = () => ({
+      providerID: "other",
+      modelID: "fable",
+      variant: "medium",
+    });
+
+    it("never defaults to the composer model in any mode or effort level", async () => {
+      for (const mode of [
+        "complete-word",
+        "complete-paragraph",
+        "complete-prompt",
+      ] as const) {
+        for (let level = 0; level < 3; level++) {
+          const current = createBehavior({}, fable);
+          current.setText("We fixed the login bug");
+          for (let i = 0; i < level; i++) current.run("increase-effort");
+          current.run(mode);
+          await flush();
+          if (mode === "complete-prompt") {
+            // Free effort levels ask whether to use paid models (decline);
+            // the paid level asks to confirm the whole-prompt rewrite (accept).
+            current.run(level < 2 ? "dismiss-suggestion" : "accept-suggestion");
+            await flush();
+          }
+          expect(
+            current.complete.mock.calls.length,
+            `${mode} level ${level}`,
+          ).toBeGreaterThan(0);
+          const models = keys(current.complete.mock.calls[0][0].models);
+          expect(models[0]).toBe("subq/subq-savant-1.4");
+          expect(models).not.toContain("other/fable");
+          current.dispose();
+        }
+      }
+    });
+
+    it("defaults to the first local model before the free model", async () => {
+      behavior = createBehavior(
+        { localModels: ["ollama/tiny", "ollama/big"] },
+        fable,
+      );
+      behavior.setText("We fixed the login bug");
+      for (let level = 0; level < 3; level++) {
+        if (level > 0) behavior.run("increase-effort");
+        behavior.run("complete-word");
+        await flush();
+        const models = keys(behavior.complete.mock.calls[level][0].models);
+        expect(models[0]).toBe("ollama/tiny");
+        expect(models).not.toContain("other/fable");
+        behavior.run("dismiss-suggestion");
+      }
+    });
+
+    it("keeps the model chain independent of the composer model when auto-fallback switches it", async () => {
+      let composerModel = {
+        providerID: "other",
+        modelID: "fable",
+        variant: "medium",
+      };
+      behavior = createBehavior({}, () => composerModel);
+      behavior.complete.mockResolvedValue({
+        suggestions: ["We fixed the login bug by retrying."],
+        model: { providerID: "subq", modelID: "subq-savant-1.4" },
+      });
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+      const first = keys(behavior.complete.mock.calls[0][0].models);
+
+      behavior.run("dismiss-suggestion");
+      // opencode-auto-fallback switches the session model in place.
+      composerModel = {
+        providerID: "other",
+        modelID: "fable-max",
+        variant: "max",
+      };
+      behavior.setText("We fixed the login bug again");
+      behavior.run("complete-word");
+      await flush();
+      const second = keys(behavior.complete.mock.calls[1][0].models);
+
+      expect(second).toEqual(first);
+      expect(first.join(" ")).not.toContain("fable");
+      expect(second.join(" ")).not.toContain("fable");
+      // The panel names the model that answered, never the composer's.
+      expect(textOf(behavior.container, ".betterprompt-model")).toContain(
+        "via subq/subq-savant-1.4",
+      );
+    });
+
     it("tries local models first at low effort and paid models first at high effort", async () => {
       behavior = createBehavior({
         quickModel: "subq/quick",
@@ -2404,7 +2502,6 @@ describe("BetterPrompt features", () => {
         "subq/quick",
         "subq/smart",
         "other/fallback",
-        "subq/subq-savant-1.4",
       ]);
 
       behavior.run("dismiss-suggestion");
@@ -2417,7 +2514,6 @@ describe("BetterPrompt features", () => {
         "subq/quick",
         "other/fallback",
         "ollama/qwen2.5:0.5b",
-        "subq/subq-savant-1.4",
       ]);
     });
 
@@ -2436,7 +2532,6 @@ describe("BetterPrompt features", () => {
       expect(keys(behavior.complete.mock.calls[0][0].models)).toEqual([
         "subq/quick",
         "ollama/tiny",
-        "subq/subq-savant-1.4",
       ]);
     });
 
@@ -2544,10 +2639,10 @@ describe("BetterPrompt features", () => {
 
       expect(textOf(settings, "h1")).toBe("BetterPrompt");
       expect(textOf(settings, '[data-id="models"]')).toContain(
-        "Quick: composer model",
+        "Quick: subq/subq-savant-1.4 (free)",
       );
       expect(textOf(settings, '[data-id="models"]')).toContain(
-        "Smart: composer model",
+        "Smart: subq/subq-savant-1.4 (free)",
       );
       expect(textOf(settings, '[data-id="models"]')).toContain("Local: none");
       expect(textOf(settings, '[data-id="models"]')).toContain(

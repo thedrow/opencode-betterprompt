@@ -101,6 +101,67 @@ test("rejects suggestions that only truncate the word", () => {
   );
 });
 
+/** A suggester that flags the given words wherever they appear, like aspell. */
+function dictionary(
+  entries: Array<[word: string, suggestions: string[]]>,
+): SpellSuggestions {
+  return (line) => {
+    const result = new Map<number, string[]>();
+    for (const [word, suggestions] of entries) {
+      const pattern = new RegExp(
+        word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        "gi",
+      );
+      for (const match of line.matchAll(pattern)) {
+        result.set(match.index ?? 0, suggestions);
+      }
+    }
+    return result;
+  };
+}
+
+test("never rewrites a possessive whose stem the dictionary knows", () => {
+  // What aspell suggests for "readily's" and "debased's": the stem itself is
+  // in the list, so these are inflections of valid words, not misspellings.
+  const possessives = dictionary([
+    ["readily's", ["radial's", "readily", "reality's"]],
+    ["debased's", ["debased", "debases", "deceased's"]],
+  ]);
+  for (const input of [
+    "readily's",
+    "debased's",
+    "readily's debased's",
+    "Readily's",
+    "Debased's",
+    "It was readily's turn, debased's end.",
+    "readily's, debased's.",
+    "the readily's and debased's",
+  ]) {
+    assert.equal(autocorrectText(input, { suggest: possessives }), input);
+  }
+});
+
+test("does not extend a complete word into its possessive", () => {
+  const extending = dictionary([
+    ["readily", ["readily's", "readily"]],
+    ["debased", ["debased's", "debased"]],
+  ]);
+  assert.equal(
+    autocorrectText("readily debased", { suggest: extending }),
+    "readily debased",
+  );
+});
+
+test("still fixes a misspelled possessive", () => {
+  const misspelled = dictionary([
+    ["speling's", ["spelling's", "spelling", "spieling's"]],
+  ]);
+  assert.equal(
+    autocorrectText("speling's", { suggest: misspelled }),
+    "spelling's",
+  );
+});
+
 /** Words from the shipped allow list, loaded the same way the plugin does. */
 function shippedAllow(): string[] {
   return readFileSync(new URL("../src/allow.txt", import.meta.url), "utf8")

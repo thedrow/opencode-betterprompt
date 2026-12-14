@@ -142,9 +142,13 @@ correction are built into the plugin and are always active in the composer.
 - `continuousEffort` - the effort level continuous mode starts at (default
   `medium`), unless you have changed the effort level yourself.
 - `quickModel` - model for word and paragraph completion, as
-  `provider/model`. Defaults to the model selected in the composer.
-- `smartModel` - model for full-prompt completion. Defaults to the model
-  selected in the composer.
+  `provider/model`. Defaults to the first `localModels` entry, else `freeModel`.
+- `smartModel` - model for full-prompt completion. Defaults to the first
+  `localModels` entry, else `freeModel`.
+- `freeModel` - the free model used when no local model is configured and
+  `quickModel` / `smartModel` are unset (default `subq/subq-savant-1.4`). The
+  desktop composer's selected model is never used as a completion default: it
+  may be paid, and the `opencode-auto-fallback` plugin can change it mid-request.
 - `fallbackModels` - additional `provider/model` candidates tried in order when
   the first model is rate limited, out of quota or unavailable.
 - `localModels` - `provider/model` entries for a local inference engine. They are
@@ -217,7 +221,9 @@ pick another provider.
   previewed with the text that would be added in grey.
 - Word and paragraph completions are tried in this order: a recently successful
   model (kept for `preferredTTL`), `localModels`, the effort model, the smart
-  model, the quick model, `fallbackModels`, and finally the composer model.
+  model, the quick model, and `fallbackModels`. The desktop composer's selected
+  model is never part of the chain, so the `opencode-auto-fallback` plugin
+  cannot change BetterPrompt's model choice mid-request.
   Prompt completion is the paid mode for complex prompts, so it tries the
   external models first and keeps local models as the last resort. A model that
   fails (limit reached, rate limited, engine down, network error) hands its turn

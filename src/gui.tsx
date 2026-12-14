@@ -106,6 +106,14 @@ const DEFAULT_EFFORT: EffortLevel[] = [
   { name: "high", model: "smart", count: 5, paid: true },
 ];
 
+/**
+ * The free model completions fall back to when no local model is configured
+ * and `quickModel` / `smartModel` are unset. The desktop composer's selection
+ * is never used: it may be a paid model, and the auto-fallback plugin can
+ * change it mid-request.
+ */
+const DEFAULT_FREE_MODEL = "subq/subq-savant-1.4";
+
 /** Suggestions per page when the cards list cannot be measured. */
 const PAGE_SIZE = 5;
 
@@ -563,6 +571,11 @@ export default Plugin.define({
     const rawSmart = option("smartModel");
     const quickModel = typeof rawQuick === "string" ? rawQuick : undefined;
     const smartModel = typeof rawSmart === "string" ? rawSmart : undefined;
+    const rawFree = option("freeModel");
+    const freeModel =
+      typeof rawFree === "string" && rawFree.trim()
+        ? rawFree.trim()
+        : DEFAULT_FREE_MODEL;
     const rawFallbacks = option("fallbackModels");
     const fallbackModels: string[] = Array.isArray(rawFallbacks)
       ? (rawFallbacks as readonly unknown[]).filter(
@@ -880,15 +893,15 @@ export default Plugin.define({
       closePanel();
     }
 
-    function composerModel(): CompletionModel | undefined {
-      const current = composer()?.model();
-      return current
-        ? {
-            providerID: current.providerID,
-            modelID: current.modelID,
-            variant: current.variant,
-          }
-        : undefined;
+    /**
+     * The default completion model, used when an effort level names no model
+     * and `quickModel` / `smartModel` are unset: the first configured local
+     * model (free and private), else the free model. The composer's selection
+     * is deliberately not part of this: it can be paid, and the auto-fallback
+     * plugin can switch it while a request is in flight.
+     */
+    function defaultCompletionModel(): CompletionModel | undefined {
+      return parseModel(localModels[0]) ?? parseModel(freeModel);
     }
 
     function countFor(): number {
@@ -905,12 +918,13 @@ export default Plugin.define({
       mode: CompletionMode,
     ): CompletionModel | undefined {
       const role = level.model ?? (mode === "prompt" ? "smart" : "quick");
-      const base =
+      const configured =
         role === "quick"
-          ? (parseModel(quickModel) ?? composerModel())
+          ? parseModel(quickModel)
           : role === "smart"
-            ? (parseModel(smartModel) ?? composerModel())
-            : (parseModel(role) ?? composerModel());
+            ? parseModel(smartModel)
+            : parseModel(role);
+      const base = configured ?? defaultCompletionModel();
       if (!base) return undefined;
       return level.variant ? { ...base, variant: level.variant } : base;
     }
@@ -927,7 +941,9 @@ export default Plugin.define({
         hint,
         terse: terse(),
         effort: effort().name,
-        model: composerModel(),
+        // The effort level's own model, never the composer's: the composer
+        // can change mid-request when the auto-fallback plugin switches it.
+        model: effortModelFor(effort(), mode),
         vale: {
           enabled: valeEnabled(),
           config: valeConfig().trim() || undefined,
@@ -1143,8 +1159,8 @@ export default Plugin.define({
         paid !== undefined ? paid : mode === "prompt" || effort().paid === true;
       return uniqueModels(
         paidFirst
-          ? [...external, freshPreferred(mode), ...local, composerModel()]
-          : [freshPreferred(mode), ...local, ...external, composerModel()],
+          ? [...external, freshPreferred(mode), ...local]
+          : [freshPreferred(mode), ...local, ...external],
       );
     }
 
@@ -1170,8 +1186,8 @@ export default Plugin.define({
       const paidFirst = combinePaid();
       return uniqueModels(
         paidFirst
-          ? [...external, freshPreferred(mode), ...local, composerModel()]
-          : [freshPreferred(mode), ...local, ...external, composerModel()],
+          ? [...external, freshPreferred(mode), ...local]
+          : [freshPreferred(mode), ...local, ...external],
       );
     }
 
@@ -2992,8 +3008,12 @@ export default Plugin.define({
               description="Set quickModel, smartModel, localModels and fallbackModels in opencode.json."
             >
               <div class="betterprompt-settings-list">
-                <div>Quick: {quickModel ?? "composer model"}</div>
-                <div>Smart: {smartModel ?? "composer model"}</div>
+                <div>
+                  Quick: {quickModel ?? localModels[0] ?? `${freeModel} (free)`}
+                </div>
+                <div>
+                  Smart: {smartModel ?? localModels[0] ?? `${freeModel} (free)`}
+                </div>
                 <div>
                   Local:{" "}
                   {localModels.length > 0 ? localModels.join(", ") : "none"}
