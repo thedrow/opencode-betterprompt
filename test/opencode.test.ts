@@ -293,6 +293,194 @@ test("the plugin corrects text through a real headless OpenCode server", async (
   assert.equal((await call("correct", { text: inline })).output?.text, inline);
   const url = `see https://example.com/${TYPO_THE}`;
   assert.equal((await call("correct", { text: url })).output?.text, url);
+
+  // Exhaustive autocorrect edge cases, all through the real plugin, server
+  // and aspell: no mocks and no in-process calls.
+  const unchanged: Array<[name: string, text: string]> = [
+    // Inline code spans and fenced blocks, closed and while typing.
+    ["inline code span", "run `teh` now"],
+    ["inline code span still open while typing", "run `teh recieve"],
+    ["inline span opened by a longer backtick run", "`teh `` recieve"],
+    ["fenced code block", "```\nteh\nrecieve\n```"],
+    ["fenced code block still open while typing", "```\nteh recieve"],
+    ["fenced block with an info string", "```ts\nteh `recieve`\n```"],
+    [
+      "four-backtick fence containing a three-backtick line",
+      "````\nteh ``` recieve\n````",
+    ],
+    [
+      "a fence line with trailing text does not close the block",
+      "```\nteh\n``` extra\nteh",
+    ],
+    ["tilde fence containing backticks", "~~~\nteh ` recieve\n~~~"],
+    ["indented fence", "  ```\nteh\n  ```"],
+    ["fence containing an inline span", "```\nteh `recieve`\n```"],
+    // Addresses, links, mentions, paths, identifiers and dotted names.
+    ["email address", "write to user@example.com"],
+    ["email address with plus tag", "mail user+tag@example.co.uk"],
+    ["https URL", "see https://example.com/teh"],
+    ["http URL", "see http://teh.example.com/path"],
+    ["ftp URL", "get ftp://teh.example.com/file"],
+    ["scheme-less www link", "see www.teh.com"],
+    ["mailto link", "mail mailto:teh@example.com"],
+    ["@mention", "ping @teh now"],
+    ["absolute path", "edit /usr/teh/file"],
+    ["home path", "open ~/teh/recieve"],
+    ["relative path", "run ./teh"],
+    ["windows path", "open C:\\Users\\teh\\file"],
+    ["identifier with underscore", "rename foo_teh"],
+    ["identifier with digit", "use foo2teh"],
+    ["dotted name", "open index.teh"],
+    ["dotted version", "bump v1.2"],
+    // Possessives and inflections of valid words.
+    ["possessive of a valid word", "reality's"],
+    ["possessive aspell flags with its stem as a suggestion", "readily's"],
+    ["possessive of a verb", "debased's"],
+    ["inflected verb", "debases"],
+    // Case guard.
+    ["allowlisted proper noun", "Muse is here"],
+    ["ordinary capitalized word", "The muse is here"],
+    // "mise" is the allowlisted task runner, so the allow list wins over the
+    // dictionary's "Muse" suggestion here.
+    ["allowlisted task runner mise", "Mise en place"],
+    // Object.prototype keys are not curated typos.
+    ["prototype key constructor", "constructor"],
+    ["prototype key toString", "toString"],
+    ["prototype key valueOf", "valueOf"],
+    ["function source text", "function Object() { [native code] }"],
+    // Allowlisted technical words and short CLI tokens.
+    ["two-letter CLI tokens", "use rm gc ls"],
+    ["technical words", "run kubectl webpack async typescript"],
+    ["tool names", "opencode subq savant"],
+    ["package manager names", "Use npm and npx"],
+    // Unicode the dictionary cannot judge.
+    ["CJK text", "日本語のテスト"],
+    // Empty and whitespace-only text.
+    ["whitespace only", "   \n  "],
+  ];
+  for (const [name, text] of unchanged) {
+    assert.equal(
+      (await call("correct", { text })).output?.text,
+      text,
+      name,
+    );
+  }
+
+  const changed: Array<[name: string, input: string, expected: string]> = [
+    // Code is protected, prose around it is not.
+    [
+      "multi-line inline span",
+      "start `teh\nrecieve` end teh",
+      "start `teh\nrecieve` end the",
+    ],
+    [
+      "prose on both sides of a multi-line span",
+      "teh `start\nrecieve` teh",
+      "the `start\nrecieve` the",
+    ],
+    [
+      "double-backtick span with a single backtick inside",
+      "``teh ` recieve`` and teh",
+      "``teh ` recieve`` and the",
+    ],
+    [
+      "double-backtick span with a triple backtick inside",
+      "``teh ``` recieve`` and teh",
+      "``teh ``` recieve`` and the",
+    ],
+    [
+      "triple-backtick span in the middle of a line",
+      "before ```teh recieve``` after teh",
+      "before ```teh recieve``` after the",
+    ],
+    [
+      "closed fence then prose",
+      "```\nteh\nrecieve\n```\nteh",
+      "```\nteh\nrecieve\n```\nthe",
+    ],
+    [
+      "fence with an info string then prose",
+      "```ts\nteh\n```\nteh",
+      "```ts\nteh\n```\nthe",
+    ],
+    [
+      "four-backtick fence closed",
+      "````\nteh ``` recieve\n````\nteh",
+      "````\nteh ``` recieve\n````\nthe",
+    ],
+    [
+      "three-backtick fence closed by four",
+      "```\nteh\n````\nteh",
+      "```\nteh\n````\nthe",
+    ],
+    [
+      "tilde fence then prose",
+      "~~~\nteh ` recieve\n~~~\nteh",
+      "~~~\nteh ` recieve\n~~~\nthe",
+    ],
+    [
+      "prose between two fenced blocks",
+      "```\nteh\n```\nrecieve\n```\nteh",
+      "```\nteh\n```\nreceive\n```\nteh",
+    ],
+    ["closed span then prose", "`teh` then recieve", "`teh` then receive"],
+    // Case handling.
+    [
+      "capitalized word takes a capitalized fix",
+      "Speling is first",
+      "Spelling is first",
+    ],
+    [
+      "all-caps word takes an all-caps fix",
+      "SPELING is first",
+      "SPELLING is first",
+    ],
+    ["curated typo at the start of a sentence", "Teh start", "The start"],
+    ["curated typo in all caps", "TEH end", "THE end"],
+    ["curated typo in mixed case", "tEh middle", "the middle"],
+    // Unicode.
+    ["CJK around a typo", "日本語 teh テスト", "日本語 the テスト"],
+    ["emoji around a typo", "🚀 teh launch", "🚀 the launch"],
+    ["combining mark around a typo", "cafe\u0301 teh", "cafe\u0301 the"],
+    ["curly apostrophe around a typo", "don’t teh", "don’t the"],
+    // Plain typos are still corrected with their neighbors preserved.
+    [
+      "plain typo with neighbors",
+      "I teh recieve the message",
+      "I the receive the message",
+    ],
+    [
+      "two typos",
+      "Please fix teh recieved message",
+      "Please fix the received message",
+    ],
+  ];
+  for (const [name, input, expected] of changed) {
+    assert.equal(
+      (await call("correct", { text: input })).output?.text,
+      expected,
+      name,
+    );
+  }
+
+  // A lowercase word is never promoted to a capitalized one.
+  const mise = (await call("correct", { text: "mise en place" })).output
+    ?.text as string | undefined;
+  assert.equal(typeof mise, "string");
+  assert.notEqual(mise, "Muse en place");
+  assert.equal(mise?.split(" ")[0], mise?.split(" ")[0]?.toLowerCase());
+
+  // The length guard: exactly the limit is corrected, one over is not.
+  const atLimit = `teh ${"a ".repeat(9998)}`;
+  assert.equal(atLimit.length, 20_000);
+  assert.equal(
+    (await call("correct", { text: atLimit })).output?.text,
+    `the ${"a ".repeat(9998)}`,
+  );
+  const overLimit = `${atLimit}a`;
+  assert.equal(overLimit.length, 20_001);
+  assert.equal((await call("correct", { text: overLimit })).output?.text, overLimit);
+
   // Unicode text passes through byte-for-byte.
   const unicode = "héllo wörld 🌍";
   assert.equal(
@@ -746,6 +934,25 @@ test(
   "suggestion parsing, count clamping and word anchoring through the server",
   {
     skip: "the headless server has no scriptable model, so a reply cannot be shaped without mocks; these are covered for real (no mocks) in test/complete.test.ts",
+  },
+  () => {},
+);
+
+// The composer behaviors below only exist in the desktop app: the headless
+// `correct` RPC has no UI state and no skip list, so they cannot be exercised
+// end to end here, and a mock would not test the real thing.
+test(
+  "desktop-only: Alt+A toggles autocorrect in the composer",
+  {
+    skip: "requires the desktop app: the toggle is GUI composer state, not part of the headless correct RPC",
+  },
+  () => {},
+);
+
+test(
+  "desktop-only: undoing one correction keeps that word as typed",
+  {
+    skip: "requires the desktop app: the skip list is fed by the GUI's undo action, and the correct RPC does not accept it",
   },
   () => {},
 );
