@@ -3554,6 +3554,7 @@ describe("BetterPrompt features", () => {
         "panel-height",
         "continuous",
         "continuous-delay",
+        "context-compaction",
         "hotkeys",
         "autocorrect",
         "vale",
@@ -3727,6 +3728,66 @@ describe("BetterPrompt features", () => {
       expect(behavior.complete.mock.calls[0][0].harper).toEqual({
         enabled: false,
       });
+    });
+
+    it("renders the context compaction controls and feeds them into the request", async () => {
+      behavior = createBehavior({ contextCompaction: true });
+      const settings = behavior.renderSettings();
+      await flush();
+
+      const toggle = settings.querySelector<HTMLInputElement>(
+        '[data-id="context-compaction"] input[type="checkbox"]',
+      );
+      expect(toggle?.checked).toBe(true);
+      if (!toggle)
+        throw new Error("the context compaction switch did not render");
+      toggle.checked = false;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+
+      const threshold = settings.querySelector<HTMLInputElement>(
+        '[data-id="context-compaction"] input:not([type="checkbox"])',
+      );
+      if (!threshold)
+        throw new Error("the context compaction threshold did not render");
+      expect(threshold.value).toBe("6000");
+      threshold.value = "8000";
+      threshold.dispatchEvent(new Event("input", { bubbles: true }));
+
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-prompt");
+      await flush();
+      behavior.run("accept-suggestion");
+      await flush();
+
+      expect(behavior.complete.mock.calls[0][0].contextCompaction).toEqual({
+        enabled: false,
+        threshold: 8000,
+      });
+    });
+
+    it("bypasses the cache while compaction may rewrite the context", async () => {
+      behavior = createBehavior({
+        contextCompaction: true,
+        contextCompactionThreshold: 100,
+        effort: 1,
+      });
+      behavior.setText("x".repeat(200));
+      behavior.run("complete-prompt");
+      await flush();
+      behavior.run("accept-suggestion");
+      await flush();
+
+      expect(behavior.complete).toHaveBeenCalled();
+      expect(behavior.cacheGet).not.toHaveBeenCalled();
+      expect(behavior.cachePut).not.toHaveBeenCalled();
+
+      // Below the threshold the context is deterministic, so the cache is
+      // used again.
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+      expect(behavior.cacheGet).toHaveBeenCalled();
+      expect(behavior.cachePut).toHaveBeenCalled();
     });
 
     it("shows the cache sizes, clears both copies and passes the ttl along", async () => {

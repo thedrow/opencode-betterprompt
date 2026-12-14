@@ -34,6 +34,13 @@ export type CacheSettings = {
   paid?: boolean;
   vale?: { enabled: boolean; config?: string; style?: string };
   harper?: { enabled: boolean };
+  /**
+   * Model-decided context compaction. Only present when the option is on, so
+   * a key written with it off is byte-identical to an older key. Requests
+   * whose context is actually selected bypass the cache: the selected context
+   * is not known before the call, so it cannot be part of the key.
+   */
+  contextCompaction?: { enabled: boolean; threshold: number };
 };
 
 /** One cached suggestion batch, always tied to its prompt and settings. */
@@ -92,6 +99,16 @@ export function cacheSettingsKey(settings: CacheSettings): string {
         ]
       : null,
     settings.harper ? [settings.harper.enabled] : null,
+    // Appended only when compaction is on: with the option off the serialized
+    // key stays byte-identical to the pre-compaction one.
+    ...(settings.contextCompaction
+      ? [
+          [
+            settings.contextCompaction.enabled,
+            settings.contextCompaction.threshold,
+          ],
+        ]
+      : []),
   ]);
 }
 

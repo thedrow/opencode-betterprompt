@@ -70,6 +70,35 @@ test("keys differ when the prompt or any generation setting differs", () => {
   );
 });
 
+test("keys context compaction only when it is on", () => {
+  const base = {
+    mode: "prompt",
+    count: 2,
+    terse: false,
+    effort: "low",
+  } as const;
+  const off = cacheSettingsKey(base);
+  // Off (absent or undefined) keeps the exact pre-compaction key.
+  assert.equal(
+    off,
+    cacheSettingsKey({ ...base, contextCompaction: undefined }),
+  );
+
+  const enabled = cacheSettingsKey({
+    ...base,
+    contextCompaction: { enabled: true, threshold: 6_000 },
+  });
+  assert.notEqual(off, enabled);
+  // The threshold decides what context is selected, so it is part of the key.
+  assert.notEqual(
+    enabled,
+    cacheSettingsKey({
+      ...base,
+      contextCompaction: { enabled: true, threshold: 8_000 },
+    }),
+  );
+});
+
 test("keys the effective model chain and paid order", () => {
   const smart: CacheModel = { providerID: "subq", modelID: "smart" };
   const quick: CacheModel = { providerID: "subq", modelID: "quick" };

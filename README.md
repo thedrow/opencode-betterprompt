@@ -96,6 +96,8 @@ header shows this full list and toggles back to the contextual view.
         "fallbackModels": ["provider/backup-model"],
         "preferredTTL": 300000,
         "completionSkill": "- Prefer concrete, runnable wording.",
+        "contextCompaction": false,
+        "contextCompactionThreshold": 6000,
         "proselint": true,
         "vale": true,
         "valeConfig": "/home/you/.vale.ini",
@@ -177,6 +179,19 @@ header shows this full list and toggles back to the contextual view.
   prompt. `npm run optimize` tunes this text against a rubric and writes the
   best version to `evals/best_skill.md`. A personalized guide saved from the
   settings page (see [Personalization](#personalization)) is appended to it.
+- `contextCompaction` - for long prompts, let the completion model decide
+  which context to keep before answering (default `false`). When the text is
+  longer than `contextCompactionThreshold`, one bounded selection call gets the
+  text and a menu of context pieces (the paragraph around the caret, an earlier
+  suggestion, code spans, surrounding prose, mode and count) and returns a
+  compact JSON selection with a hard size budget. The normal completion prompt
+  then uses that compacted context. A failed, timed-out or malformed selection
+  falls back to the usual deterministic truncation, with at most one retry, so
+  a completion is never blocked. The settings page has the switch and the
+  threshold field. Compacted requests bypass the suggestion cache, because the
+  selected context is not known before the call.
+- `contextCompactionThreshold` - compact only above this many characters
+  (default `6000`). Below it the prompt is built exactly as before.
 - `proselint` - run a prose-lint pass over full-prompt completions when
   `proselint` is installed on the server (default `true`). Each suggestion with
   findings gets one bounded repair call, and the repair is kept only when it
@@ -445,6 +460,10 @@ is only ever served for the exact prompt and settings that produced it.
   batch: an older entry is a miss in the in-memory LRU and in the server store.
 - The settings page shows the local and server entry counts, has the TTL field
   and a **Clear cache** button that drops both copies.
+- Requests whose context is compacted by the model bypass the cache: the
+  selected context is only known after the call, so it cannot be part of the
+  key. The compaction setting and threshold are part of the key when the option
+  is on; with it off the key is unchanged.
 - The store holds prompt text and suggestions only, never anything secret, and
   its file can be deleted at any time. Without `node:sqlite` the server store
   declines to open and the desktop window keeps its in-memory LRU.

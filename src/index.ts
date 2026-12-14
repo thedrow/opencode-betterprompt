@@ -19,6 +19,7 @@ import {
   parseSuggestions,
   trailingWord,
 } from "./complete";
+import { compactContext, compactionThreshold } from "./compaction";
 import { defaultFeedbackPath, feedbackCasesFromFile } from "./feedback";
 import { buildHarperRepairPrompt, harperPass, lintHarper } from "./harper";
 import { uniqueModels } from "./models";
@@ -142,6 +143,12 @@ export default Plugin.define({
       typeof ctx.options?.completionSkill === "string"
         ? ctx.options.completionSkill
         : DEFAULT_COMPLETION_SKILL;
+    // Model-decided context compaction for long prompts. Off by default, so
+    // short prompts and existing installs keep the deterministic truncation.
+    const contextCompactionEnabled = ctx.options?.contextCompaction === true;
+    const contextCompactionThreshold = compactionThreshold(
+      ctx.options?.contextCompactionThreshold,
+    );
     // The guide learned from feedback in the settings page, kept outside the
     // plugin so it survives updates. Read at use time: applying a new preview
     // changes completions without a restart.
@@ -247,14 +254,6 @@ export default Plugin.define({
             return { suggestions: [] };
           }
         }
-        const prompt = buildCompletionPrompt({
-          mode: request.mode,
-          text: request.text,
-          count,
-          hint: typeof request.hint === "string" ? request.hint : undefined,
-          terse: request.terse === true,
-          skill: effectiveCompletionSkill(),
-        });
         const candidates = uniqueModels(
           Array.isArray(request.models) && request.models.length > 0
             ? request.models
@@ -278,6 +277,58 @@ export default Plugin.define({
             : await ctx.experimental.generate.text({ prompt: text });
           return result.text;
         };
+
+        // Model-decided context compaction: when the request is long and the
+        // option is on, one bounded selection call picks what context to keep.
+        // A failed, timed-out or malformed selection falls back to the
+        // deterministic truncation in buildCompletionPrompt, so a completion
+        // is never blocked by it.
+        const requestCompaction = request.contextCompaction;
+        const compactionEnabled =
+          requestCompaction?.enabled ?? contextCompactionEnabled;
+        const compactionLimit = compactionThreshold(
+          requestCompaction?.threshold ?? contextCompactionThreshold,
+        );
+        let promptText = request.text;
+        if (compactionEnabled && request.text.length > compactionLimit) {
+          // The selection uses the same ordered model chain as the completion.
+          const selectContext = async (
+            selectionPrompt: string,
+          ): Promise<string> => {
+            const failures: string[] = [];
+            for (const candidate of candidates) {
+              try {
+                return await generate(selectionPrompt, candidate);
+              } catch (error) {
+                failures.push(
+                  `${candidate.providerID}/${candidate.modelID}: ${errorMessage(error)}`,
+                );
+              }
+            }
+            throw new Error(
+              `No context selection model answered. ${failures.join(" | ")}`,
+            );
+          };
+          const compacted = await compactContext({
+            enabled: true,
+            text: request.text,
+            mode: request.mode,
+            count,
+            hint: typeof request.hint === "string" ? request.hint : undefined,
+            threshold: compactionLimit,
+            generate: selectContext,
+          });
+          if (compacted) promptText = compacted;
+        }
+
+        const prompt = buildCompletionPrompt({
+          mode: request.mode,
+          text: promptText,
+          count,
+          hint: typeof request.hint === "string" ? request.hint : undefined,
+          terse: request.terse === true,
+          skill: effectiveCompletionSkill(),
+        });
 
         // Vale checks full-prompt completions only: word and paragraph
         // suggestions are fragments, and the pass may add one model call.

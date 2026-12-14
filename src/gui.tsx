@@ -27,6 +27,10 @@ import {
 } from "./autocorrect";
 import { combineSuggestions, completedWord } from "./complete";
 import {
+  DEFAULT_CONTEXT_COMPACTION_THRESHOLD,
+  compactionThreshold,
+} from "./compaction";
+import {
   appendFeedbackEvent,
   createFeedbackEvent,
   defaultFeedbackPath,
@@ -748,6 +752,10 @@ export default Plugin.define({
     const [harperEnabled, setHarperEnabled] = createSignal(
       option("harper") !== false,
     );
+    const [contextCompactionEnabled, setContextCompactionEnabled] =
+      createSignal(option("contextCompaction") === true);
+    const [contextCompactionThreshold, setContextCompactionThreshold] =
+      createSignal(compactionThreshold(option("contextCompactionThreshold")));
     const initialEffort = (() => {
       if (rawEffort !== undefined) {
         if (typeof rawEffort === "string") {
@@ -1144,6 +1152,11 @@ export default Plugin.define({
           style: valeStyle(),
         },
         harper: { enabled: harperEnabled() },
+        // Only on the key when on: with compaction off the serialized
+        // settings stay byte-identical to the pre-compaction ones.
+        contextCompaction: contextCompactionEnabled()
+          ? { enabled: true, threshold: contextCompactionThreshold() }
+          : undefined,
       });
     }
 
@@ -1635,6 +1648,12 @@ export default Plugin.define({
           : undefined;
       const settings = cacheSettings(mode, count, hint, options.paid);
       const key = cacheKey(text, settings);
+      // The selected context is decided server-side, so a compacted request
+      // cannot be keyed by it: bypass the cache rather than risk serving a
+      // batch generated from a different context.
+      const compactionActive =
+        contextCompactionEnabled() &&
+        text.length > contextCompactionThreshold();
 
       // This request supersedes everything older: an in-flight completion
       // was for the discarded text and must not answer for the new one.
@@ -1645,7 +1664,7 @@ export default Plugin.define({
       // A cached batch answers before any spinner or model call. The remote
       // store is consulted from medium effort upward, behind the same exact
       // prompt and settings check.
-      if (options.force !== true) {
+      if (options.force !== true && !compactionActive) {
         const local = freshCacheEntry(key);
         if (local && serveCache(local, mode, auto)) return;
         if (remoteCacheEnabled()) {
@@ -1699,6 +1718,10 @@ export default Plugin.define({
             style: valeStyle(),
           },
           harper: { enabled: harperEnabled() },
+          contextCompaction: {
+            enabled: contextCompactionEnabled(),
+            threshold: contextCompactionThreshold(),
+          },
         };
         const result = (await ctx.client.rpc(Complete).complete(input, {
           signal: controller.signal,
@@ -1731,8 +1754,10 @@ export default Plugin.define({
           notice,
           at: Date.now(),
         };
-        cache.set(key, entry);
-        remoteCachePut(entry);
+        if (!compactionActive) {
+          cache.set(key, entry);
+          remoteCachePut(entry);
+        }
         setPanel((state) => ({
           ...state,
           loading: false,
@@ -1842,6 +1867,10 @@ export default Plugin.define({
             style: valeStyle(),
           },
           harper: { enabled: harperEnabled() },
+          contextCompaction: {
+            enabled: contextCompactionEnabled(),
+            threshold: contextCompactionThreshold(),
+          },
         })) as CompletionOutput;
         if (token !== combineToken) return;
         const combined = Array.isArray(result?.suggestions)
@@ -3640,6 +3669,38 @@ export default Plugin.define({
               />
             </ui.SettingsRow>
           </ui.SettingsSection>
+          <ui.SettingsSection title="Context">
+            <ui.SettingsRow
+              id="context-compaction"
+              title="Context compaction"
+              description="For long prompts, ask the completion model which context to keep before answering. Off by default; below the threshold the text is truncated deterministically. Set contextCompaction and contextCompactionThreshold in opencode.json to persist."
+            >
+              <div class="betterprompt-settings-list">
+                <ui.Switch
+                  label="Compact long context with the model"
+                  checked={contextCompactionEnabled()}
+                  onChange={(checked) => {
+                    setContextCompactionEnabled(checked);
+                    clearCache();
+                  }}
+                />
+                <ui.TextInput
+                  label="Threshold (characters)"
+                  placeholder={String(DEFAULT_CONTEXT_COMPACTION_THRESHOLD)}
+                  value={String(contextCompactionThreshold())}
+                  onInput={(value) => {
+                    const threshold = Number(value);
+                    if (Number.isFinite(threshold) && threshold > 0) {
+                      setContextCompactionThreshold(
+                        Math.min(Math.trunc(threshold), 1_000_000),
+                      );
+                      clearCache();
+                    }
+                  }}
+                />
+              </div>
+            </ui.SettingsRow>
+          </ui.SettingsSection>
           <ui.SettingsSection title="Hotkeys">
             <ui.SettingsRow
               id="hotkeys"
@@ -3814,6 +3875,12 @@ export default Plugin.define({
           id: "continuous-delay",
           title: "Continuous mode delay",
           keywords: "continuous live delay debounce latency throttle",
+        },
+        {
+          id: "context-compaction",
+          title: "Context compaction",
+          keywords:
+            "context compaction long prompt truncate threshold model select budget",
         },
         {
           id: "hotkeys",

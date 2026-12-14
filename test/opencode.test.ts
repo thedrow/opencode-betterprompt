@@ -20,6 +20,7 @@ const PLUGIN_FILES = [
   "autocorrect.ts",
   "cache-store.ts",
   "cache.ts",
+  "compaction.ts",
   "complete.ts",
   "feedback.ts",
   "harper.ts",
@@ -603,6 +604,32 @@ test("long and unicode text are handled at the edge", async (t) => {
   });
   assert.equal(unicode.status, 500);
   assert.equal(unicode.json.type, "rpc.internal");
+});
+
+test("context compaction is validated and never blocks a completion", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const { raw } = ready();
+
+  // The per-request choice is validated like the rest of the contract.
+  const invalid = await raw("complete", {
+    mode: "paragraph",
+    text: "hello",
+    contextCompaction: { enabled: true, threshold: 0 },
+  });
+  assert.equal(invalid.status, 400);
+  assert.match(invalid.json.message ?? "", /greater than or equal to 1/);
+
+  // With compaction on there is still no model in this isolated HOME: the
+  // selection call fails, the deterministic path takes over, and the request
+  // fails exactly like a plain completion instead of hanging or surfacing a
+  // compaction-specific error.
+  const long = await raw("complete", {
+    mode: "paragraph",
+    text: "y".repeat(12_001),
+    contextCompaction: { enabled: true, threshold: 100 },
+  });
+  assert.equal(long.status, 500);
+  assert.equal(long.json.type, "rpc.internal");
 });
 
 test("the sqlite cache RPC roundtrips batches", async (t) => {

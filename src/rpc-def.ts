@@ -38,6 +38,12 @@ export type CompletionInput = {
   harper?: {
     enabled?: boolean;
   };
+  /** Per-request context compaction choice; overrides the plugin options. */
+  contextCompaction?: {
+    enabled?: boolean;
+    /** Compact only above this many characters. */
+    threshold?: number;
+  };
 };
 
 export type CompletionOutput = {
@@ -184,6 +190,13 @@ export const Complete = Rpc.define({
             type: "object",
             properties: {
               enabled: { type: "boolean" },
+            },
+          },
+          contextCompaction: {
+            type: "object",
+            properties: {
+              enabled: { type: "boolean" },
+              threshold: { type: "integer", minimum: 1 },
             },
           },
         },
