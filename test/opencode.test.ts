@@ -301,8 +301,7 @@ test(
     const emptyPreview = await call("personalize", { action: "preview" });
     assert.equal(emptyPreview.output?.cases, 0);
     const emptyNotice = emptyPreview.output?.notice;
-    assert.equal(typeof emptyNotice, "string");
-    assert.ok(emptyNotice !== undefined && emptyNotice.length > 0);
+    assert.ok(typeof emptyNotice === "string" && emptyNotice.length > 0);
     // Applying without a preview is refused.
     assert.equal(
       (await call("personalize", { action: "apply" })).output?.applied,
