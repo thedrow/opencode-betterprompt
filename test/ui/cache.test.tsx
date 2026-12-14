@@ -361,4 +361,94 @@ describe("BetterPrompt suggestion cache", () => {
     expect(behavior.complete).toHaveBeenCalledTimes(1);
     expect(behavior.container.textContent).not.toContain("stale suggestion");
   });
+
+  /** The ordered provider/model chain a completion call sent. */
+  function chainOf(index: number): string[] {
+    const input = behavior!.complete.mock.calls[index][0] as unknown as {
+      models?: { providerID: string; modelID: string }[];
+    };
+    return (input.models ?? []).map(
+      (model) => `${model.providerID}/${model.modelID}`,
+    );
+  }
+
+  // A composer model that differs from the local one, so the order of the
+  // outgoing chain tells paid-first from local-first.
+  const twoModels = () => ({
+    quickModel: "subq/quick",
+    localModels: ["ollama/tiny"],
+  });
+
+  it("does not serve a locally-first batch to a confirmed paid prompt", async () => {
+    behavior = createBehavior(twoModels());
+    behavior.setText("We fixed the login bug");
+
+    // Decline paid models: the request runs local-first and is cached.
+    behavior.run("complete-prompt");
+    await flush();
+    behavior.run("dismiss-suggestion");
+    await flush();
+    expect(behavior.complete).toHaveBeenCalledTimes(1);
+    const local = chainOf(0);
+    expect(local.indexOf("ollama/tiny")).toBeLessThan(
+      local.indexOf("subq/quick"),
+    );
+
+    // Confirm paid models for the same prompt: the effective chain changed,
+    // so the local-first batch must not answer it.
+    behavior.run("complete-prompt");
+    await flush();
+    behavior.run("accept-suggestion");
+    await flush();
+
+    expect(behavior.complete).toHaveBeenCalledTimes(2);
+    const paid = chainOf(1);
+    expect(paid.indexOf("subq/quick")).toBeLessThan(
+      paid.indexOf("ollama/tiny"),
+    );
+  });
+
+  it("does not serve a paid-first batch to a declined prompt", async () => {
+    behavior = createBehavior(twoModels());
+    behavior.setText("We fixed the login bug");
+
+    behavior.run("complete-prompt");
+    await flush();
+    behavior.run("accept-suggestion");
+    await flush();
+    expect(behavior.complete).toHaveBeenCalledTimes(1);
+    const paid = chainOf(0);
+    expect(paid.indexOf("subq/quick")).toBeLessThan(
+      paid.indexOf("ollama/tiny"),
+    );
+
+    behavior.run("complete-prompt");
+    await flush();
+    behavior.run("dismiss-suggestion");
+    await flush();
+
+    expect(behavior.complete).toHaveBeenCalledTimes(2);
+    const local = chainOf(1);
+    expect(local.indexOf("ollama/tiny")).toBeLessThan(
+      local.indexOf("subq/quick"),
+    );
+  });
+
+  it("still serves two identical prompt requests from the cache", async () => {
+    behavior = createBehavior(twoModels());
+    behavior.setText("We fixed the login bug");
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      behavior.run("complete-prompt");
+      await flush();
+      behavior.run("dismiss-suggestion");
+      await flush();
+    }
+
+    // The second request hits the cache even though the model that answered
+    // the first one is now the recently-preferred model: that volatile model
+    // is deliberately not part of the cache key.
+    expect(behavior.complete).toHaveBeenCalledTimes(1);
+    expect(behavior.container.textContent).toContain("cached");
+  });
 });

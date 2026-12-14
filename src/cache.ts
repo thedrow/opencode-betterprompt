@@ -24,6 +24,14 @@ export type CacheSettings = {
   effort: string;
   /** The composer model: the one setting that survives fallback reordering. */
   model?: CacheModel;
+  /**
+   * The ordered candidate chain the request would try, without the volatile
+   * recently-preferred model. A different order or membership can produce a
+   * different answer, so it is part of the key.
+   */
+  chain?: CacheModel[];
+  /** Whether paid/external models are tried before local ones. */
+  paid?: boolean;
   vale?: { enabled: boolean; config?: string; style?: string };
   harper?: { enabled: boolean };
 };
@@ -65,6 +73,17 @@ export function cacheSettingsKey(settings: CacheSettings): string {
           settings.model.variant ?? null,
         ]
       : null,
+    // The chain and paid order are newer fields: an older serialized key has
+    // fewer entries, so it never collides with a new one, and the cache is
+    // disposable anyway.
+    settings.chain
+      ? settings.chain.map((model) => [
+          model.providerID,
+          model.modelID,
+          model.variant ?? null,
+        ])
+      : null,
+    settings.paid ?? null,
     settings.vale
       ? [
           settings.vale.enabled,

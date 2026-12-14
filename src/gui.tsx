@@ -1011,7 +1011,9 @@ export default Plugin.define({
       mode: CompletionMode,
       count: number,
       hint?: string,
+      paid?: boolean,
     ): string {
+      const paidFirst = paidFirstFor(mode, paid);
       return cacheSettingsKey({
         mode,
         count,
@@ -1021,6 +1023,15 @@ export default Plugin.define({
         // The effort level's own model, never the composer's: the composer
         // can change mid-request when the auto-fallback plugin switches it.
         model: effortModelFor(effort(), mode),
+        // The effective order this request will try, minus the recently
+        // preferred model: that changes after every success, so keying on it
+        // would turn every repeat request into a cache miss.
+        chain: cacheModelChain(mode, paidFirst).map((model) => ({
+          providerID: model.providerID,
+          modelID: model.modelID,
+          variant: model.variant,
+        })),
+        paid: paidFirst,
         vale: {
           enabled: valeEnabled(),
           config: valeConfig().trim() || undefined,
@@ -1050,9 +1061,10 @@ export default Plugin.define({
       text: string,
       mode: CompletionMode,
       auto: boolean,
+      paid?: boolean,
     ): CacheEntry | undefined {
       const { count, hint } = cacheContext(mode, auto);
-      return cache.get(cacheKey(text, cacheSettings(mode, count, hint)));
+      return cache.get(cacheKey(text, cacheSettings(mode, count, hint, paid)));
     }
 
     /**
@@ -1099,8 +1111,9 @@ export default Plugin.define({
       text: string,
       mode: CompletionMode,
       auto: boolean,
+      paid?: boolean,
     ): boolean {
-      const entry = cacheLookup(text, mode, auto);
+      const entry = cacheLookup(text, mode, auto, paid);
       return entry ? serveCache(entry, mode, auto) : false;
     }
 
@@ -1184,11 +1197,6 @@ export default Plugin.define({
       if (client.cacheClear) void client.cacheClear().catch(() => {});
     }
 
-    /** The model the current effort level asks for, before fallbacks. */
-    function effortModel(mode: CompletionMode): CompletionModel | undefined {
-      return effortModelFor(effort(), mode);
-    }
-
     /** The effort level used for combining: `combineEffort`, medium by default. */
     function combineLevel(): EffortLevel {
       return (
@@ -1209,35 +1217,72 @@ export default Plugin.define({
     }
 
     /**
+     * Whether a request tries external (paid) models before local ones.
+     * Prompt completion is paid-first by default; `paid` overrides that for
+     * one request, when the prompt confirmation asks for paid models (or
+     * declines them) without touching the session effort.
+     */
+    function paidFirstFor(mode: CompletionMode, paid?: boolean): boolean {
+      return paid !== undefined
+        ? paid
+        : mode === "prompt" || effort().paid === true;
+    }
+
+    /** The configured candidates for a level, split into paid and free groups. */
+    function chainGroups(
+      level: EffortLevel,
+      mode: CompletionMode,
+    ): {
+      external: (CompletionModel | undefined)[];
+      local: (CompletionModel | undefined)[];
+    } {
+      const levelModel = effortModelFor(level, mode);
+      const quick = parseModel(quickModel);
+      const smart = parseModel(smartModel);
+      return {
+        external: [
+          levelModel,
+          smart,
+          quick,
+          ...fallbackModels.map((value) => parseModel(value)),
+        ],
+        local: localModels.map((value) => parseModel(value)),
+      };
+    }
+
+    /**
      * The completion fallback order. Word and paragraph completions are cheap
      * and frequent, so a recently successful model and local models (free and
      * private) come first unless the effort level is marked paid. Prompt
      * completion is always the paid mode for complex prompts: the stronger
      * external models go first, and local models become the last resort.
-     * `paid` overrides that order for one request, when the prompt
-     * confirmation asks for paid models (or declines them) without touching
-     * the session effort.
      */
     function modelChain(
       mode: CompletionMode,
       paid?: boolean,
     ): CompletionModel[] {
-      const levelModel = effortModel(mode);
-      const quick = parseModel(quickModel);
-      const smart = parseModel(smartModel);
-      const local = localModels.map((value) => parseModel(value));
-      const external = [
-        levelModel,
-        smart,
-        quick,
-        ...fallbackModels.map((value) => parseModel(value)),
-      ];
-      const paidFirst =
-        paid !== undefined ? paid : mode === "prompt" || effort().paid === true;
+      const { external, local } = chainGroups(effort(), mode);
+      const paidFirst = paidFirstFor(mode, paid);
       return uniqueModels(
         paidFirst
           ? [...external, freshPreferred(mode), ...local]
           : [freshPreferred(mode), ...local, ...external],
+      );
+    }
+
+    /**
+     * The deterministic part of the chain, for the cache key: the same
+     * candidates in the same order without the recently-preferred model.
+     * That model changes after each success, so including it would make
+     * every repeat request a cache miss.
+     */
+    function cacheModelChain(
+      mode: CompletionMode,
+      paidFirst: boolean,
+    ): CompletionModel[] {
+      const { external, local } = chainGroups(effort(), mode);
+      return uniqueModels(
+        paidFirst ? [...external, ...local] : [...local, ...external],
       );
     }
 
@@ -1247,17 +1292,7 @@ export default Plugin.define({
      * local ones when the user turned paid combining on (Alt+P).
      */
     function combineModelChain(mode: CompletionMode): CompletionModel[] {
-      const level = combineLevel();
-      const levelModel = effortModelFor(level, mode);
-      const quick = parseModel(quickModel);
-      const smart = parseModel(smartModel);
-      const local = localModels.map((value) => parseModel(value));
-      const external = [
-        levelModel,
-        smart,
-        quick,
-        ...fallbackModels.map((value) => parseModel(value)),
-      ];
+      const { external, local } = chainGroups(combineLevel(), mode);
       // Only the explicit Alt+P toggle turns paid ordering on: the active
       // effort level's own paid flag must not leak into the combine request.
       const paidFirst = combinePaid();
@@ -1414,7 +1449,7 @@ export default Plugin.define({
         auto && continuous() && previous.length > 0
           ? previous.join("\n---\n")
           : undefined;
-      const settings = cacheSettings(mode, count, hint);
+      const settings = cacheSettings(mode, count, hint, options.paid);
       const key = cacheKey(text, settings);
 
       // This request supersedes everything older: an in-flight completion

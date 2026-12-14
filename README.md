@@ -271,7 +271,11 @@ pick another provider.
   `Esc` keeps the current order, and both run with the chosen count. Neither
   choice changes the session effort. The question comes before the suggestion
   cache, so repeating a completion asks again instead of replaying the last
-  answer. Word and paragraph completions and automatic refreshes never ask.
+  answer. The cache key includes the effective ordered model chain and whether
+  paid models go first, so a batch generated paid-first is never served to a
+  local-first request (or the reverse), while repeating the same choice still
+  hits the cache. Word and paragraph completions and automatic refreshes never
+  ask.
 - Continuous mode (`continuous`, toggled with `Alt+C`) keeps the suggestion in
   step with the prompt: text changes schedule a debounced (`refreshDelay`)
   completion, the newest request interrupts the previous one, and the panel

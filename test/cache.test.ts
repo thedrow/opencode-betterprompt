@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import fc from "fast-check";
 import {
   LruCache,
   cacheKey,
   cacheSettingsKey,
   normalizePrompt,
+  type CacheModel,
 } from "../src/cache.ts";
 
 test("normalizes line endings only", () => {
@@ -64,6 +66,92 @@ test("keys differ when the prompt or any generation setting differs", () => {
       terse: false,
       effort: "low",
       model: { providerID: "subq", modelID: "savant" },
+    }),
+  );
+});
+
+test("keys the effective model chain and paid order", () => {
+  const smart: CacheModel = { providerID: "subq", modelID: "smart" };
+  const quick: CacheModel = { providerID: "subq", modelID: "quick" };
+  const local: CacheModel = { providerID: "ollama", modelID: "tiny" };
+  const key = (chain: CacheModel[], paid: boolean) =>
+    cacheSettingsKey({
+      mode: "prompt",
+      count: 2,
+      terse: false,
+      effort: "high",
+      chain,
+      paid,
+    });
+
+  const paidFirst = key([smart, quick, local], true);
+  // Same chain and flag, even as fresh objects: the same key.
+  assert.equal(paidFirst, key([{ ...smart }, { ...quick }, { ...local }], true));
+  // A different order is a different answer.
+  assert.notEqual(paidFirst, key([local, smart, quick], true));
+  // Membership changes too.
+  assert.notEqual(paidFirst, key([smart, quick], true));
+  assert.notEqual(
+    paidFirst,
+    key([smart, quick, local, { providerID: "subq", modelID: "fallback" }], true),
+  );
+  // The paid-first flag alone changes the key.
+  assert.notEqual(paidFirst, key([smart, quick, local], false));
+  // A variant is a different model.
+  assert.notEqual(
+    paidFirst,
+    key([{ ...smart, variant: "max" }, quick, local], true),
+  );
+});
+
+const anyModel: fc.Arbitrary<CacheModel> = fc.record({
+  providerID: fc.constantFrom("subq", "ollama", "openai"),
+  modelID: fc.constantFrom("smart", "quick", "tiny", "savant"),
+  variant: fc.option(fc.constantFrom("max", "min"), { nil: undefined }),
+});
+
+const modelKey = (model: CacheModel) =>
+  `${model.providerID}/${model.modelID}#${model.variant ?? ""}`;
+
+const anyChain = fc.uniqueArray(anyModel, {
+  maxLength: 6,
+  selector: modelKey,
+});
+
+const chainKey = (chain: CacheModel[], paid: boolean) =>
+  cacheSettingsKey({
+    mode: "prompt",
+    count: 2,
+    terse: false,
+    effort: "high",
+    chain,
+    paid,
+  });
+
+test("property: the same chain and paid flag always key the same", () => {
+  fc.assert(
+    fc.property(anyChain, fc.boolean(), (chain, paid) => {
+      assert.equal(
+        chainKey(chain, paid),
+        chainKey(chain.map((model) => ({ ...model })), paid),
+      );
+    }),
+  );
+});
+
+test("property: reordering the chain changes the key", () => {
+  fc.assert(
+    fc.property(anyChain, fc.boolean(), (chain, paid) => {
+      fc.pre(chain.length >= 2);
+      assert.notEqual(chainKey(chain, paid), chainKey([...chain].reverse(), paid));
+    }),
+  );
+});
+
+test("property: flipping the paid flag changes the key", () => {
+  fc.assert(
+    fc.property(anyChain, fc.boolean(), (chain, paid) => {
+      assert.notEqual(chainKey(chain, paid), chainKey(chain, !paid));
     }),
   );
 });
