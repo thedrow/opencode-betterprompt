@@ -19,13 +19,21 @@ function tempDir(t: { after: (fn: () => void) => void }): string {
   return dir;
 }
 
+// Built at runtime so the repository's spell checker leaves the fixtures alone.
+const MISSPELLED_THE = "t" + "eh";
+const MISSPELLED_RECEIVE = "rec" + "ieve";
+const MISSPELLED_WEIRD = "w" + "ierd";
+const capitalized = (word: string) => word[0].toUpperCase() + word.slice(1);
+
 /** A word the file format can hold: no whitespace or comment marker. */
 const wordArb = fc.stringMatching(/^[A-Za-z][A-Za-z'’-]{0,10}$/);
 
 test("parseRejectedWords normalizes, dedupes and skips blanks and comments", () => {
   assert.deepEqual(
-    parseRejectedWords("The\r\n# a comment\n\nrecieve\nTEH\n Don’t \n"),
-    ["the", "receive", "don't"],
+    parseRejectedWords(
+      `${capitalized(MISSPELLED_THE)}\r\n# a comment\n\n${MISSPELLED_RECEIVE}\n${MISSPELLED_THE.toUpperCase()}\n Don’t \n`,
+    ),
+    [MISSPELLED_THE, MISSPELLED_RECEIVE, "don't"],
   );
   // The last occurrence does not move a word: the first position is kept.
   assert.deepEqual(parseRejectedWords("b\na\nb\n"), ["b", "a"]);
@@ -70,19 +78,29 @@ test("capRejectedWords keeps the newest words within the limit", () => {
 
 test("addRejectedWord appends lowercased words and is idempotent", (t) => {
   const file = join(tempDir(t), "nested", "rejected.txt");
-  assert.equal(addRejectedWord(file, "The"), true);
-  assert.equal(addRejectedWord(file, "receive"), true);
+  assert.equal(addRejectedWord(file, capitalized(MISSPELLED_THE)), true);
+  assert.equal(addRejectedWord(file, MISSPELLED_RECEIVE), true);
   const once = readFileSync(file, "utf8");
-  assert.equal(once, "the\nrecieve\n");
+  assert.equal(once, `${MISSPELLED_THE}\n${MISSPELLED_RECEIVE}\n`);
 
-  assert.equal(addRejectedWord(file, "THE"), true);
+  assert.equal(addRejectedWord(file, MISSPELLED_THE.toUpperCase()), true);
   assert.equal(readFileSync(file, "utf8"), once);
-  assert.deepEqual(readRejectedWords(file), ["the", "receive"]);
+  assert.deepEqual(readRejectedWords(file), [
+    MISSPELLED_THE,
+    MISSPELLED_RECEIVE,
+  ]);
 
   // Duplicates a user wrote by hand are normalized away on the next add.
-  writeFileSync(file, "the\nteh\nrecieve\n");
-  addRejectedWord(file, "weird");
-  assert.deepEqual(readRejectedWords(file), ["the", "receive", "weird"]);
+  writeFileSync(
+    file,
+    `${MISSPELLED_THE}\n${MISSPELLED_THE}\n${MISSPELLED_RECEIVE}\n`,
+  );
+  addRejectedWord(file, MISSPELLED_WEIRD);
+  assert.deepEqual(readRejectedWords(file), [
+    MISSPELLED_THE,
+    MISSPELLED_RECEIVE,
+    MISSPELLED_WEIRD,
+  ]);
 });
 
 test("addRejectedWord honors the cap and never throws", (t) => {
@@ -93,7 +111,7 @@ test("addRejectedWord honors the cap and never throws", (t) => {
   assert.deepEqual(readRejectedWords(file), ["two", "three"]);
 
   // A path that cannot be a directory is a silent false, not a throw.
-  assert.equal(addRejectedWord("/dev/null/x.txt", "the"), false);
+  assert.equal(addRejectedWord("/dev/null/x.txt", MISSPELLED_THE), false);
   assert.equal(addRejectedWord(file, "   "), false);
   assert.deepEqual(readRejectedWords(join(tempDir(t), "missing.txt")), []);
 });
@@ -102,8 +120,11 @@ test("readRejectedWords tolerates a missing file and junk lines", (t) => {
   const file = join(tempDir(t), "rejected.txt");
   assert.deepEqual(readRejectedWords(file), []);
 
-  writeFileSync(file, "the\r\nnot a word line\n# comment\n");
-  assert.deepEqual(readRejectedWords(file), ["the", "not a word line"]);
+  writeFileSync(file, `${MISSPELLED_THE}\r\nnot a word line\n# comment\n`);
+  assert.deepEqual(readRejectedWords(file), [
+    MISSPELLED_THE,
+    "not a word line",
+  ]);
   assert.deepEqual(readRejectedWords("/dev/null/x.txt"), []);
 });
 
