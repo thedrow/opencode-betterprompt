@@ -196,20 +196,23 @@ export function recommendationReason(
  */
 function Logo() {
   return (
-    <span class="betterprompt-logo">
-      <svg viewBox="0 0 24 24" role="img" aria-label="BetterPrompt">
-        <title>BetterPrompt</title>
-        <path d="M3.70 20.30 L8.40 18.50 L14.62 12.27 L11.73 9.38 L5.50 15.60 Z" />
-        <path
-          class="betterprompt-logo-ferrule"
-          d="M10.81 16.09 L11.62 15.28 L8.72 12.38 L7.91 13.19 Z"
-        />
-        <path
-          class="betterprompt-logo-spark"
-          d="M18.60 0.80 L19.52 4.28 L23.00 5.20 L19.52 6.12 L18.60 9.60 L17.68 6.12 L14.20 5.20 L17.68 4.28 Z"
-        />
-      </svg>
-    </span>
+    <>
+      <span class="betterprompt-logo">
+        <svg viewBox="0 0 24 24" role="img" aria-label="BetterPrompt">
+          <title>BetterPrompt</title>
+          <path d="M3.70 20.30 L8.40 18.50 L14.62 12.27 L11.73 9.38 L5.50 15.60 Z" />
+          <path
+            class="betterprompt-logo-ferrule"
+            d="M10.81 16.09 L11.62 15.28 L8.72 12.38 L7.91 13.19 Z"
+          />
+          <path
+            class="betterprompt-logo-spark"
+            d="M18.60 0.80 L19.52 4.28 L23.00 5.20 L19.52 6.12 L18.60 9.60 L17.68 6.12 L14.20 5.20 L17.68 4.28 Z"
+          />
+        </svg>
+      </span>
+      <span class="betterprompt-name">BetterPrompt</span>
+    </>
   );
 }
 
