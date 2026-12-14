@@ -100,6 +100,45 @@ export type CacheStatsOutput = {
   size: number;
 };
 
+/** What the settings page asks the personalizer to do. */
+export type PersonalizeAction = "preview" | "apply" | "reset";
+
+export type PersonalizeInput = {
+  action: PersonalizeAction;
+  /** Candidate models, tried in order until one answers. */
+  models?: CompletionModel[];
+  /** First candidate, kept for older clients of this contract. */
+  model?: CompletionModel;
+  /** Feedback log to learn from; the server's configured default when unset. */
+  feedbackPath?: string;
+  /** Suggestions requested per case. */
+  count?: number;
+  /** Reflection rounds. */
+  epochs?: number;
+};
+
+export type PersonalizeOutput = {
+  action: PersonalizeAction;
+  /** Feedback cases the preview optimized over. */
+  cases?: number;
+  /** Validation score with the guide currently in effect. */
+  before?: number;
+  /** Validation score with the proposed guide. */
+  after?: number;
+  /** The personalized guide currently appended to the completion skill. */
+  current?: string;
+  /** The guide the preview proposes, or the one apply wrote. */
+  proposed?: string;
+  /** Line-level diff between current and proposed. */
+  diff?: Array<{ kind: "same" | "added" | "removed"; text: string }>;
+  /** Whether apply wrote the pending proposal. */
+  applied?: boolean;
+  /** Whether reset removed the personalized guide. */
+  reset?: boolean;
+  /** A user-facing message, e.g. when there is no feedback yet. */
+  notice?: string;
+};
+
 export const Complete = Rpc.define({
   id: "betterprompt.complete",
   methods: {
@@ -300,6 +339,65 @@ export const Complete = Rpc.define({
         type: "object",
         properties: { size: { type: "integer", minimum: 0 } },
         required: ["size"],
+      },
+    },
+    personalize: {
+      input: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["preview", "apply", "reset"] },
+          models: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                providerID: { type: "string" },
+                modelID: { type: "string" },
+                variant: { type: "string" },
+              },
+              required: ["providerID", "modelID"],
+            },
+          },
+          model: {
+            type: "object",
+            properties: {
+              providerID: { type: "string" },
+              modelID: { type: "string" },
+              variant: { type: "string" },
+            },
+            required: ["providerID", "modelID"],
+          },
+          feedbackPath: { type: "string" },
+          count: { type: "integer", minimum: 1, maximum: 6 },
+          epochs: { type: "integer", minimum: 1, maximum: 3 },
+        },
+        required: ["action"],
+      },
+      output: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["preview", "apply", "reset"] },
+          cases: { type: "integer", minimum: 0 },
+          before: { type: "number" },
+          after: { type: "number" },
+          current: { type: "string" },
+          proposed: { type: "string" },
+          diff: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                kind: { type: "string", enum: ["same", "added", "removed"] },
+                text: { type: "string" },
+              },
+              required: ["kind", "text"],
+            },
+          },
+          applied: { type: "boolean" },
+          reset: { type: "boolean" },
+          notice: { type: "string" },
+        },
+        required: ["action"],
       },
     },
   },

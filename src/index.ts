@@ -1,4 +1,10 @@
-import { existsSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Plugin } from "@opencode/plugin";
@@ -12,9 +18,16 @@ import {
   parseSuggestions,
   trailingWord,
 } from "./complete";
+import { defaultFeedbackPath, feedbackCasesFromFile } from "./feedback";
 import { buildHarperRepairPrompt, harperPass, lintHarper } from "./harper";
 import { uniqueModels } from "./models";
 import { ollamaModels, pullOllamaModel, type PullState } from "./ollama";
+import {
+  diffLines,
+  limitCases,
+  optimizeSkill,
+  personalizedSkillPath,
+} from "./optimize";
 import {
   available as proselintAvailable,
   buildRepairPrompt,
@@ -27,6 +40,8 @@ import {
   type CacheGetOutput,
   type CompletionInput,
   type CorrectInput,
+  type PersonalizeInput,
+  type PersonalizeOutput,
 } from "./rpc-def";
 import {
   buildValeRepairPrompt,
@@ -126,6 +141,33 @@ export default Plugin.define({
       typeof ctx.options?.completionSkill === "string"
         ? ctx.options.completionSkill
         : DEFAULT_COMPLETION_SKILL;
+    // The guide learned from feedback in the settings page, kept outside the
+    // plugin so it survives updates. Read at use time: applying a new preview
+    // changes completions without a restart.
+    const skillPath = personalizedSkillPath(process.env);
+    const personalizedGuide = (): string => {
+      try {
+        if (!existsSync(skillPath)) return "";
+        return readFileSync(skillPath, "utf8").trim();
+      } catch {
+        return "";
+      }
+    };
+    const effectiveCompletionSkill = (): string => {
+      const extra = personalizedGuide();
+      return extra ? `${completionSkill}\n\n${extra}` : completionSkill;
+    };
+    // The proposal from the last preview. In memory only: applying it is a
+    // second, explicit click and resetting clears it.
+    let pendingPersonalization:
+      | {
+          current: string;
+          proposed: string;
+          cases: number;
+          before: number;
+          after: number;
+        }
+      | undefined;
     // Prose lint pass over full-prompt suggestions; opt out with proselint: false.
     const proselintEnabled = ctx.options?.proselint !== false;
     // Grammar pass over full-prompt suggestions; opt out with harper: false.
@@ -210,7 +252,7 @@ export default Plugin.define({
           count,
           hint: typeof request.hint === "string" ? request.hint : undefined,
           terse: request.terse === true,
-          skill: completionSkill,
+          skill: effectiveCompletionSkill(),
         });
         const candidates = uniqueModels(
           Array.isArray(request.models) && request.models.length > 0
@@ -473,6 +515,169 @@ export default Plugin.define({
         return { cleared: true };
       },
       cacheStats: async () => ({ size: cacheStore?.size() ?? 0 }),
+      personalize: async (input): Promise<PersonalizeOutput> => {
+        const request = (input ?? {}) as PersonalizeInput;
+        if (request.action === "reset") {
+          pendingPersonalization = undefined;
+          let removed = false;
+          let failed = false;
+          try {
+            if (existsSync(skillPath)) {
+              rmSync(skillPath);
+              removed = true;
+            }
+          } catch {
+            // A read-only state directory: report it, never throw.
+            failed = true;
+          }
+          return {
+            action: "reset",
+            reset: removed,
+            current: "",
+            proposed: "",
+            notice: removed
+              ? `Personalized guide removed from ${skillPath}.`
+              : failed
+                ? `Could not remove ${skillPath}.`
+                : "No personalized guide to remove.",
+          };
+        }
+        if (request.action === "apply") {
+          if (!pendingPersonalization) {
+            return {
+              action: "apply",
+              applied: false,
+              notice: "Run a preview first: there is no pending proposal.",
+            };
+          }
+          const proposal = pendingPersonalization;
+          let applied = false;
+          try {
+            mkdirSync(dirname(skillPath), { recursive: true });
+            writeFileSync(skillPath, `${proposal.proposed.trim()}\n`);
+            applied = true;
+          } catch {
+            // The proposal stays pending so the user can retry after fixing
+            // the directory; the notice explains the failure.
+          }
+          if (applied) pendingPersonalization = undefined;
+          return {
+            action: "apply",
+            applied,
+            cases: proposal.cases,
+            before: proposal.before,
+            after: proposal.after,
+            current: proposal.current,
+            proposed: proposal.proposed,
+            notice: applied
+              ? `Personalized guide saved to ${skillPath}. New completions use it now.`
+              : `Could not write ${skillPath}.`,
+          };
+        }
+
+        // Preview: learn from the feedback log only. The static eval cases
+        // are not shipped with the plugin.
+        const feedbackPath =
+          request.feedbackPath?.trim() ||
+          (typeof ctx.options?.feedbackPath === "string"
+            ? ctx.options.feedbackPath.trim()
+            : "") ||
+          defaultFeedbackPath();
+        const cases = limitCases(feedbackCasesFromFile(feedbackPath));
+        if (cases.length === 0) {
+          return {
+            action: "preview",
+            cases: 0,
+            notice: `No feedback yet at ${feedbackPath}. Use completions first, then personalize.`,
+          };
+        }
+        const candidates = uniqueModels(
+          Array.isArray(request.models) && request.models.length > 0
+            ? request.models
+            : [request.model],
+        );
+        if (candidates.length === 0)
+          throw new Error("No completion model configured.");
+        const count = Math.max(1, Math.min(3, Math.trunc(request.count ?? 2)));
+        const epochs = Math.max(1, Math.min(3, Math.trunc(request.epochs ?? 1)));
+        // One model call per prompt, trying the caller's chain in order so an
+        // exhausted free model hands its turn to the next candidate.
+        const generate = async (prompt: string): Promise<string> => {
+          const failures: string[] = [];
+          for (const candidate of candidates) {
+            try {
+              const result = await ctx.experimental.generate.text({
+                prompt,
+                model: {
+                  id: candidate.modelID,
+                  providerID: candidate.providerID,
+                  variant: candidate.variant,
+                },
+              });
+              return result.text;
+            } catch (error) {
+              failures.push(
+                `${candidate.providerID}/${candidate.modelID}: ${errorMessage(error)}`,
+              );
+            }
+          }
+          throw new Error(
+            `Every personalization model failed. ${failures.join(" | ")}`,
+          );
+        };
+        const current = personalizedGuide();
+        // A failed preview must not leave an older proposal applyable.
+        pendingPersonalization = undefined;
+        try {
+          const result = await optimizeSkill({
+            cases,
+            skill: current,
+            generate,
+            count,
+            epochs,
+            // Score the guide as completions will see it: the base skill
+            // followed by the personalized extra.
+            promptFor: (item, guide) =>
+              buildCompletionPrompt({
+                mode: item.mode,
+                text: item.text,
+                count,
+                skill: guide
+                  ? `${completionSkill}\n\n${guide}`
+                  : completionSkill,
+              }),
+          });
+          const proposed = result.skill;
+          pendingPersonalization = {
+            current,
+            proposed,
+            cases: cases.length,
+            before: result.baseline,
+            after: result.best,
+          };
+          const output: PersonalizeOutput = {
+            action: "preview",
+            cases: cases.length,
+            before: result.baseline,
+            after: result.best,
+            current,
+            proposed,
+            diff: diffLines(current, proposed),
+          };
+          if (proposed === current) {
+            output.notice =
+              "No improving edit was found; the guide is unchanged.";
+          }
+          return output;
+        } catch (error) {
+          return {
+            action: "preview",
+            cases: cases.length,
+            current,
+            notice: `Personalization stopped: ${errorMessage(error)}`,
+          };
+        }
+      },
     });
 
     return async () => {

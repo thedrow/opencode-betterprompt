@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
+import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,9 +21,11 @@ const PLUGIN_FILES = [
   "cache-store.ts",
   "cache.ts",
   "complete.ts",
+  "feedback.ts",
   "harper.ts",
   "models.ts",
   "ollama.ts",
+  "optimize.ts",
   "proselint.ts",
   "rejected.ts",
   "rpc-def.ts",
@@ -274,5 +277,24 @@ test(
     }
     // Without node:sqlite the store declines to open and nothing is cached.
     assert.deepEqual((await call("cacheStats", {})).output, { size: 0 });
+
+    // In-app personalization: no feedback means a notice, not a model call.
+    const emptyPreview = await call("personalize", { action: "preview" });
+    assert.equal(emptyPreview.output?.cases, 0);
+    assert.equal(typeof emptyPreview.output?.notice, "string");
+    assert.ok((emptyPreview.output?.notice as string).length > 0);
+    // Applying without a preview is refused.
+    assert.equal(
+      (await call("personalize", { action: "apply" })).output?.applied,
+      false,
+    );
+    // Reset removes the personalized guide file and clears it.
+    const skillDir = join(dir, "state", "betterprompt");
+    await mkdir(skillDir, { recursive: true });
+    const skillFile = join(skillDir, "skill.md");
+    await writeFile(skillFile, "- Prefer short sentences.\n");
+    const reset = await call("personalize", { action: "reset" });
+    assert.equal(reset.output?.reset, true);
+    assert.equal(existsSync(skillFile), false);
   },
 );

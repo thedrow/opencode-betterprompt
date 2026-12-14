@@ -17,21 +17,12 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { buildCompletionPrompt, parseSuggestions } from "../src/complete.ts";
 import {
   defaultFeedbackPath,
   feedbackCasesFromFile,
   mergeOptimizerCases,
 } from "../src/feedback.ts";
-import {
-  applyEdit,
-  buildReflectionPrompt,
-  parseEdit,
-  scoreSuggestions,
-  splitCases,
-  type EditRecord,
-  type OptimizeCase,
-} from "../src/optimize.ts";
+import { optimizeSkill, type OptimizeCase } from "../src/optimize.ts";
 
 const { values } = parseArgs({
   options: {
@@ -107,93 +98,23 @@ function generate(prompt: string): string {
   return "";
 }
 
-function suggestionsFor(item: OptimizeCase): string[] {
-  const prompt = buildCompletionPrompt({
-    mode: item.mode,
-    text: item.text,
-    count,
-    skill,
-  });
-  return parseSuggestions(generate(prompt), count, item.text);
-}
+console.log(`model ${providerID}/${modelID}#${values.variant}; ${cases.length} cases`);
+console.log("optimizing the guide:");
+const result = await optimizeSkill({
+  cases,
+  skill,
+  generate,
+  count,
+  epochs: values["dry-run"] ? 0 : epochs,
+  validationEvery,
+  onScore: (id, score) => console.log(`  ${id}: ${score.toFixed(2)}`),
+});
 
-function evaluate(items: OptimizeCase[]): {
-  score: number;
-  failures: string[];
-} {
-  let total = 0;
-  const failures: string[] = [];
-  for (const item of items) {
-    const scored = scoreSuggestions(suggestionsFor(item), item.expect);
-    total += scored.score;
-    failures.push(
-      ...scored.failures.map((failure) => `${item.id}: ${failure}`),
-    );
-    console.log(`  ${item.id}: ${scored.score.toFixed(2)}`);
-  }
-  return { score: total / Math.max(1, items.length), failures };
-}
-
-const { train, validation } = splitCases(cases, validationEvery);
-console.log(
-  `model ${providerID}/${modelID}#${values.variant}; ${train.length} train, ${validation.length} validation`,
-);
-console.log(`baseline validation (${validation.length} cases):`);
-const baseline = evaluate(validation);
-let best = baseline.score;
-console.log(`baseline ${best.toFixed(3)}`);
-
-const history: EditRecord[] = [
-  { epoch: 0, score: best, kept: true, edit: null },
-];
-
-if (!values["dry-run"]) {
-  try {
-    for (let epoch = 1; epoch <= epochs; epoch++) {
-      console.log(`\nepoch ${epoch}: scoring train split`);
-      const trainResult = evaluate(train);
-      const raw = generate(buildReflectionPrompt(skill, trainResult.failures));
-      const edit = parseEdit(raw);
-      if (!edit) {
-        console.log("no usable edit proposed, skipping epoch");
-        history.push({ epoch, score: best, kept: false, edit: null });
-        continue;
-      }
-      console.log(`proposed: ${JSON.stringify(edit)}`);
-      const candidate = applyEdit(skill, edit);
-      if (candidate === skill) {
-        console.log("edit did not change the guide, skipping epoch");
-        history.push({ epoch, score: best, kept: false, edit });
-        continue;
-      }
-      console.log("validating the edit:");
-      const scored = evaluate(validation);
-      // Validation gate: keep only strict improvements.
-      const kept = scored.score > best + 0.005;
-      console.log(
-        `validation ${scored.score.toFixed(3)} vs best ${best.toFixed(3)}: ${kept ? "kept" : "rejected"}`,
-      );
-      if (kept) {
-        skill = candidate;
-        best = scored.score;
-      }
-      history.push({ epoch, score: scored.score, kept, edit });
-    }
-  } catch (error) {
-    // Never lose the best guide so far: report once and keep the progress.
-    const message =
-      error instanceof Error
-        ? (error.message.split("\n")[0] ?? error.message)
-        : String(error);
-    notifyOnce(`optimization stopped early (${message})`);
-  }
-}
-
-writeFileSync(values.out, skill);
+writeFileSync(values.out, result.skill);
 writeFileSync(
   `${values.out}.history.json`,
-  `${JSON.stringify(history, null, 2)}\n`,
+  `${JSON.stringify(result.history, null, 2)}\n`,
 );
 console.log(
-  `\nbest validation ${best.toFixed(3)}; guide written to ${values.out}`,
+  `\nbest validation ${result.best.toFixed(3)}; guide written to ${values.out}`,
 );

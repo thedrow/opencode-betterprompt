@@ -56,6 +56,8 @@ import {
   type CompletionModel,
   type CompletionOutput,
   type CorrectOutput,
+  type PersonalizeInput,
+  type PersonalizeOutput,
 } from "./rpc-def";
 
 type PanelState = {
@@ -601,6 +603,23 @@ const CSS = `
 .betterprompt-settings-actions { display: flex; gap: 6px; }
 .betterprompt-progress { height: 6px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, CanvasText 12%, transparent); }
 .betterprompt-progress > span { display: block; height: 100%; background: color-mix(in srgb, CanvasText 55%, transparent); transition: width 0.3s; }
+.betterprompt-diff {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  overflow: auto;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: color-mix(in srgb, CanvasText 4%, transparent);
+}
+.betterprompt-diff-line { padding: 0 3px; border-radius: 3px; }
+.betterprompt-diff-same { opacity: 0.65; }
+.betterprompt-diff-added { color: color-mix(in srgb, #2fbf71 85%, CanvasText); background: color-mix(in srgb, #2fbf71 10%, transparent); }
+.betterprompt-diff-removed { color: color-mix(in srgb, #e5484d 85%, CanvasText); background: color-mix(in srgb, #e5484d 10%, transparent); }
 `;
 
 export default Plugin.define({
@@ -3213,6 +3232,136 @@ export default Plugin.define({
       );
     }
 
+    /**
+     * Settings action for the in-app optimizer.
+     *
+     * A preview spends model calls, so nothing runs until the button is
+     * clicked; the proposal is then applied or reset explicitly. The server
+     * keeps the pending proposal, this row only shows it.
+     */
+    function PersonalizationRow() {
+      const [running, setRunning] = createSignal(false);
+      const [preview, setPreview] = createSignal<PersonalizeOutput | undefined>();
+      const [message, setMessage] = createSignal<string | undefined>();
+
+      const call = async (
+        input: PersonalizeInput,
+      ): Promise<PersonalizeOutput | undefined> => {
+        try {
+          return (await ctx.client.rpc(Complete).personalize(
+            input,
+          )) as PersonalizeOutput;
+        } catch (error) {
+          setMessage(error instanceof Error ? error.message : String(error));
+          return undefined;
+        }
+      };
+
+      const run = async () => {
+        setRunning(true);
+        setMessage(undefined);
+        try {
+          const result = await call({
+            action: "preview",
+            models: modelChain("prompt"),
+            count: 2,
+            feedbackPath: feedbackPath(),
+          });
+          if (!result) return;
+          setPreview(result.cases ? result : undefined);
+          if (result.notice) setMessage(result.notice);
+        } finally {
+          setRunning(false);
+        }
+      };
+
+      const apply = async () => {
+        setRunning(true);
+        try {
+          const result = await call({ action: "apply" });
+          if (result?.notice) setMessage(result.notice);
+        } finally {
+          setRunning(false);
+        }
+      };
+
+      const reset = async () => {
+        setRunning(true);
+        try {
+          const result = await call({ action: "reset" });
+          setPreview(undefined);
+          if (result?.notice) setMessage(result.notice);
+        } finally {
+          setRunning(false);
+        }
+      };
+
+      const score = (value: number | undefined) =>
+        value === undefined ? "?" : value.toFixed(2);
+
+      return (
+        <div class="betterprompt-settings-list">
+          <div>
+            Runs the optimizer over your feedback log and proposes extra style
+            rules. This spends model calls; nothing runs until you click.
+          </div>
+          <div class="betterprompt-settings-actions">
+            <button
+              type="button"
+              class="betterprompt-button"
+              disabled={running()}
+              onClick={() => void run()}
+            >
+              {running() ? "Working…" : "Personalize from my feedback"}
+            </button>
+            <button
+              type="button"
+              class="betterprompt-button"
+              disabled={running() || !preview()}
+              onClick={() => void apply()}
+            >
+              Apply
+            </button>
+            <button
+              type="button"
+              class="betterprompt-button"
+              disabled={running()}
+              onClick={() => void reset()}
+            >
+              Reset
+            </button>
+          </div>
+          <Show when={message()}>{(text) => <div>{text()}</div>}</Show>
+          <Show when={preview()}>
+            {(result) => (
+              <>
+                <div>
+                  {result().cases} feedback cases · before{" "}
+                  {score(result().before)} → after {score(result().after)}
+                </div>
+                <div class="betterprompt-diff">
+                  <For each={result().diff ?? []}>
+                    {(line) => (
+                      <div
+                        class={`betterprompt-diff-line betterprompt-diff-${line.kind}`}
+                      >
+                        {line.kind === "added"
+                          ? "+ "
+                          : line.kind === "removed"
+                            ? "- "
+                            : "  "}
+                        {line.text}
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </>
+            )}
+          </Show>
+        </div>
+      );
+    }
+
     function Settings() {
       const ui = ctx.ui;
       return (
@@ -3479,6 +3628,15 @@ export default Plugin.define({
               <CacheRow />
             </ui.SettingsRow>
           </ui.SettingsSection>
+          <ui.SettingsSection title="Personalization">
+            <ui.SettingsRow
+              id="personalize"
+              title="Personalize from my feedback"
+              description="Runs the optimizer over your feedback log and appends what it learns to the completion style guide. It spends model calls, so it only runs when you click; Apply saves the preview and Reset removes it."
+            >
+              <PersonalizationRow />
+            </ui.SettingsRow>
+          </ui.SettingsSection>
         </ui.SettingsLayout>
       );
     }
@@ -3560,6 +3718,11 @@ export default Plugin.define({
           id: "cache",
           title: "Suggestion cache",
           keywords: "cache ttl clear sqlite lru",
+        },
+        {
+          id: "personalize",
+          title: "Personalize from my feedback",
+          keywords: "personalize optimize skill feedback model calls preview apply reset",
         },
       ],
       render: () => <Settings />,

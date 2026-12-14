@@ -61,6 +61,7 @@ type Behavior = {
   cachePut: Mock;
   cacheClear: Mock;
   cacheStats: Mock;
+  personalize: Mock;
   settings: Mock;
   openExternal: Mock;
   command: (id: string) => CommandItem;
@@ -172,6 +173,11 @@ function createBehavior(
   const cachePut = vi.fn(async () => ({ stored: true }));
   const cacheClear = vi.fn(async () => ({ cleared: true }));
   const cacheStats = vi.fn(async () => ({ size: 0 }));
+  const personalize = vi.fn(async () => ({
+    action: "preview",
+    cases: 0,
+    notice: "No feedback yet",
+  }));
 
   const added: Added[] = [];
   const [focused, setFocused] = createSignal(true);
@@ -225,6 +231,7 @@ function createBehavior(
         cachePut,
         cacheClear,
         cacheStats,
+        personalize,
       }),
     },
     layout: { settings },
@@ -327,6 +334,7 @@ function createBehavior(
     cachePut,
     cacheClear,
     cacheStats,
+    personalize,
     settings,
     openExternal,
     command,
@@ -3226,6 +3234,7 @@ describe("BetterPrompt features", () => {
         "harper",
         "feedback",
         "cache",
+        "personalize",
       ]);
     });
 
@@ -3424,6 +3433,48 @@ describe("BetterPrompt features", () => {
       expect(behavior.cacheClear).toHaveBeenCalled();
       expect(textOf(settings, '[data-id="cache"]')).toContain("Local: 0");
       expect(textOf(settings, '[data-id="cache"]')).toContain("Server: 0");
+    });
+
+    it("personalizes from feedback only after an explicit click", async () => {
+      behavior = createBehavior();
+      behavior.personalize.mockResolvedValueOnce({
+        action: "preview",
+        cases: 4,
+        before: 0.25,
+        after: 0.75,
+        current: "",
+        proposed: "- Prefer short sentences.",
+        diff: [{ kind: "added", text: "- Prefer short sentences." }],
+      });
+      const settings = behavior.renderSettings();
+      await flush();
+
+      // Nothing runs until the user asks: no preview on mount.
+      expect(behavior.personalize).not.toHaveBeenCalled();
+      expect(button(settings, "Apply")?.disabled).toBe(true);
+
+      button(settings, "Personalize from my feedback")?.click();
+      await flush();
+
+      expect(behavior.personalize).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "preview",
+          feedbackPath: expect.any(String),
+        }),
+      );
+      const row = textOf(settings, '[data-id="personalize"]');
+      expect(row).toContain("4 feedback cases");
+      expect(row).toContain("0.25");
+      expect(row).toContain("0.75");
+      expect(row).toContain("- Prefer short sentences.");
+
+      button(settings, "Apply")?.click();
+      await flush();
+      expect(behavior.personalize).toHaveBeenLastCalledWith({ action: "apply" });
+
+      button(settings, "Reset")?.click();
+      await flush();
+      expect(behavior.personalize).toHaveBeenLastCalledWith({ action: "reset" });
     });
 
     it("opens the model galleries", async () => {

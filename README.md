@@ -11,6 +11,8 @@ Typing assistance for [OpenCode](https://opencode.ai) prompts:
   several alternatives.
 - **Hybrid refinement** - while suggestions are open, keep typing and the model
   refines its suggestions around your edits instead of starting over.
+- **Personalization** - the settings page can tune the style guide from your own
+  feedback, with a preview, apply and reset.
 
 Suggestions open in a bar above the composer and can be navigated with the
 mouse or the keyboard.
@@ -171,7 +173,8 @@ header shows this full list and toggles back to the contextual view.
   are tried again.
 - `completionSkill` - extra style guidance appended to every completion
   prompt. `npm run optimize` tunes this text against a rubric and writes the
-  best version to `evals/best_skill.md`.
+  best version to `evals/best_skill.md`. A personalized guide saved from the
+  settings page (see [Personalization](#personalization)) is appended to it.
 - `proselint` - run a prose-lint pass over full-prompt completions when
   `proselint` is installed on the server (default `true`). Each suggestion with
   findings gets one bounded repair call, and the repair is kept only when it
@@ -390,6 +393,30 @@ duplicated by its weight. Pass `--feedback <path>` to read another file, or
 The settings page (**Settings > Extensions > BetterPrompt > Feedback and
 cache**) has a switch that stops recording at runtime and a field for the log
 path. Set `feedback` and `feedbackPath` in `opencode.json` to persist them.
+
+## Personalization
+
+The settings page (**Settings > Extensions > BetterPrompt > Personalization**)
+can tune the completion style guide from your own feedback. **Personalize from
+my feedback** runs the same SkillOpt-style loop as `npm run optimize` over the
+feedback log - score cases, reflect on the failures, keep only edits that
+improve a validation split - without the static eval rubric, because `evals/`
+is not shipped with the plugin.
+
+- It spends model calls, so nothing runs until you click. A preview uses at
+  most the newest 12 feedback cases and one epoch, and calls the models of your
+  current completion chain.
+- The preview shows the case count, the before/after validation scores and a
+  line-level diff of the proposed guide. **Apply** saves the proposal and
+  **Reset** removes it again.
+- With no feedback yet, the action shows a notice and makes no model call.
+- The learned guide is kept in `$XDG_STATE_HOME/betterprompt/skill.md`
+  (`~/.local/state/betterprompt/skill.md` when `XDG_STATE_HOME` is unset) and is
+  appended to the completion skill for every completion. Delete the file, or
+  press Reset, to return to the shipped guide.
+
+The pending proposal lives in the server part's memory: Apply writes the
+preview from the same window, and after a restart you preview again.
 
 ## Suggestion cache
 
