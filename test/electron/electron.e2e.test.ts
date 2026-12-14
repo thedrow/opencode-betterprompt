@@ -90,9 +90,51 @@ test(
       /^BetterPrompt /,
     );
 
+    // Space autocorrect runs through the real DOM capture handler. The
+    // composer starts with the corrected text once the plugin rewrites it.
+    // Built at runtime so the repository's spell checker leaves them alone.
+    const TYPO_THE = "t" + "eh";
+    const TYPO_SPELLING = "spel" + "ing";
+    const expectComposer = (want: string) =>
+      page.waitForFunction(
+        (expected) => {
+          const editor = document.querySelector(
+            '[contenteditable="true"][aria-label="Prompt"]',
+          );
+          return (
+            editor instanceof HTMLElement &&
+            editor.innerText.startsWith(expected)
+          );
+        },
+        want,
+        { timeout: 15_000 },
+      );
+    const retype = async (text: string) => {
+      await composer.click();
+      await page.keyboard.press("Control+a");
+      await page.keyboard.press("Backspace");
+      await page.keyboard.type(text, { delay: 60 });
+    };
+
+    // A word from the local typo map.
+    await retype(`${TYPO_THE} `);
+    await expectComposer("the ");
+
+    // A word only the server's aspell can fix, proving the RPC fallback.
+    if (hasBinary("aspell")) {
+      const corrected = page.waitForResponse(
+        (response) =>
+          response.url().includes("betterprompt.complete/correct") &&
+          response.status() === 200,
+        { timeout: 15_000 },
+      );
+      await retype(`${TYPO_SPELLING} `);
+      await corrected;
+      await expectComposer("spelling ");
+    }
+
     // Ctrl+Space opens the completion panel through the real host keymap.
-    await composer.click();
-    await page.keyboard.type("hello wor");
+    await retype("hello wor");
     await page.keyboard.press("Control+Space");
     const panel = page.locator(".betterprompt-panel");
     await panel.waitFor({ timeout: 30_000 });

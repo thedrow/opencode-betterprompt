@@ -470,6 +470,30 @@ describe("BetterPrompt features", () => {
       expect(behavior.setText).not.toHaveBeenCalled();
     });
 
+    it("corrects when the caret is at the end of a contenteditable editor", () => {
+      behavior = createBehavior();
+      const editor = document.createElement("div");
+      editor.contentEditable = "true";
+      editor.textContent = TYPO_THE;
+      document.body.appendChild(editor);
+      behavior.setActiveElement(editor);
+      // The caret of a contenteditable sits inside its text node, not on the
+      // element boundary the way a naive end-of-editor comparison expects.
+      const node = editor.firstChild as Text;
+      const range = document.createRange();
+      range.setStart(node, TYPO_THE.length);
+      range.collapse(true);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      behavior.setText(TYPO_THE);
+      behavior.setText.mockClear();
+
+      behavior.press(" ");
+
+      expect(behavior.setText).toHaveBeenCalledWith("the ");
+    });
+
     it("leaves a protected URL alone", async () => {
       behavior = createBehavior();
       behavior.setText("see https://example.com/teh");

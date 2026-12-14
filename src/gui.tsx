@@ -2034,9 +2034,13 @@ export default Plugin.define({
       if (!selection.isCollapsed) return false;
       const range = selection.getRangeAt(0);
       if (!active.contains(range.endContainer)) return true;
-      const whole = document.createRange();
-      whole.selectNodeContents(active);
-      return range.compareBoundaryPoints(Range.END_TO_END, whole) === 0;
+      // Compare against the remaining contents, not the editor's end
+      // boundary: in a contenteditable the caret sits inside a text node,
+      // which never compares equal to the element's own end boundary.
+      const rest = document.createRange();
+      rest.selectNodeContents(active);
+      rest.setStart(range.endContainer, range.endOffset);
+      return rest.toString().trim() === "";
     }
 
     const PUNCTUATION = new Set([",", ".", ";", ":", "!", "?"]);
