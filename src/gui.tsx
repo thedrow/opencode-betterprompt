@@ -248,6 +248,7 @@ const CSS = `
   overflow: hidden;
 }
 .betterprompt-head { display: flex; align-items: center; gap: 6px; min-height: 28px; flex: none; }
+.betterprompt-name { flex: none; white-space: nowrap; font-weight: 650; letter-spacing: 0.01em; }
 .betterprompt-logo {
   display: inline-flex;
   align-items: center;
