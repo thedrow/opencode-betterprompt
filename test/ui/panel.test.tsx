@@ -280,6 +280,85 @@ describe("BetterPrompt UI", () => {
     expect(spanY).toBeGreaterThanOrEqual(18);
   });
 
+  it("shows the product name as visible text in the header", async () => {
+    behavior = createBehavior();
+    const style = applyStyles(behavior);
+    try {
+      behavior.setText("We fixed the login bug");
+      await advance(900);
+
+      const name = behavior.container.querySelector(".betterprompt-name");
+      expect(name?.textContent).toBe("BetterPrompt");
+      // Real text in the header, not only the SVG <title>: the mark alone
+      // does not read as a product name.
+      expect(
+        name?.parentElement?.classList.contains("betterprompt-head"),
+      ).toBe(true);
+      expect(name?.getAttribute("aria-hidden")).toBeNull();
+      const box = getComputedStyle(name as Element);
+      expect(box.display).not.toBe("none");
+      expect(box.visibility).not.toBe("hidden");
+      expect(px(box.fontSize)).toBeGreaterThan(0);
+    } finally {
+      style.remove();
+    }
+  });
+
+  it("keeps the header chips inside a narrow panel", async () => {
+    behavior = createBehavior();
+    const style = applyStyles(behavior);
+    try {
+      behavior.complete.mockResolvedValue({
+        suggestions: ["first suggestion", "second suggestion"],
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+
+      const head = behavior.container.querySelector(".betterprompt-head");
+      if (!head) throw new Error("the panel has no header");
+      // Several chips are packed in: badge, autocorrect, counter, model.
+      expect(
+        head.querySelectorAll(".betterprompt-badge, .betterprompt-muted")
+          .length,
+      ).toBeGreaterThanOrEqual(3);
+
+      // The header clips and never wraps, so a narrow window cannot push
+      // the fixed-height panel apart.
+      const headBox = getComputedStyle(head);
+      expect(headBox.overflow).toBe("hidden");
+      expect(px(headBox.minWidth)).toBe(0);
+      expect(headBox.flexWrap).toBe("nowrap");
+
+      const chip = head.querySelector(".betterprompt-badge");
+      if (!chip) throw new Error("the header has no chip");
+      const chipBox = getComputedStyle(chip);
+      expect(chipBox.overflow).toBe("hidden");
+      expect(chipBox.textOverflow).toBe("ellipsis");
+      expect(chipBox.whiteSpace).toBe("nowrap");
+      expect(px(chipBox.minWidth)).toBe(0);
+      expect(chipBox.flexShrink).toBe("1");
+
+      // The name and the actions keep their size; only the chips give way.
+      const name = head.querySelector(".betterprompt-name");
+      const actions = head.querySelector(".betterprompt-actions");
+      if (!name || !actions) throw new Error("the header is incomplete");
+      expect(getComputedStyle(name).flexShrink).toBe("0");
+      expect(getComputedStyle(actions).flexShrink).toBe("0");
+
+      // The spacer takes the leftover room and may shrink to nothing.
+      const grow = head.querySelector(".betterprompt-grow");
+      if (!grow) throw new Error("the header has no spacer");
+      const growBox = getComputedStyle(grow);
+      expect(growBox.flexGrow).toBe("1");
+      expect(px(growBox.flexBasis)).toBe(0);
+      expect(px(growBox.minWidth)).toBe(0);
+    } finally {
+      style.remove();
+    }
+  });
+
   it("accepts a suggestion into the composer from the card", async () => {
     behavior = createBehavior();
     behavior.setText("We fixed the login bug");

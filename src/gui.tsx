@@ -254,8 +254,31 @@ const CSS = `
   height: var(--betterprompt-panel-height, 25vh);
   overflow: hidden;
 }
-.betterprompt-head { display: flex; align-items: center; gap: 6px; min-height: 28px; flex: none; }
+.betterprompt-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  flex: none;
+  /* The header holds many chips plus the actions. On a narrow window it
+     must clip and shrink instead of wrapping and pushing the fixed-height
+     panel apart. */
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
+}
 .betterprompt-name { flex: none; white-space: nowrap; font-weight: 650; letter-spacing: 0.01em; }
+/* Every chip is a shrinkable, ellipsized single line: the name, logo and
+   actions keep their size, the chips give way first. */
+.betterprompt-head > .betterprompt-badge,
+.betterprompt-head > .betterprompt-muted,
+.betterprompt-head > .betterprompt-error {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .betterprompt-logo {
   display: inline-flex;
   align-items: center;
@@ -334,6 +357,7 @@ const CSS = `
 .betterprompt-actions {
   display: inline-flex;
   align-items: center;
+  flex: none;
   gap: 0;
   border-radius: 6px;
   background: color-mix(in srgb, CanvasText 5%, transparent);
@@ -377,6 +401,7 @@ const CSS = `
   background: color-mix(in srgb, AccentColor 15%, transparent);
 }
 .betterprompt-spinner {
+  flex: none;
   width: 9px;
   height: 9px;
   border-radius: 50%;
@@ -387,7 +412,7 @@ const CSS = `
 @keyframes betterprompt-spin {
   to { transform: rotate(360deg); }
 }
-.betterprompt-grow { flex: 1; }
+.betterprompt-grow { flex: 1 1 0; min-width: 0; }
 .betterprompt-button {
   all: unset;
   cursor: pointer;
