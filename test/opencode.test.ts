@@ -941,4 +941,3 @@ test(
 // The composer behaviors below only exist in the desktop app, so they live in
 // test/electron/composer.e2e.test.ts now: the headless `correct` RPC has no UI
 // state and no skip list, and a mock would not test the real thing.
-
