@@ -45,7 +45,7 @@ import {
   readRejectedWords,
 } from "./rejected";
 import { HOTKEYS, legendHotkeys } from "./hotkeys";
-import { parseModel, uniqueModels } from "./models";
+import { modelKey, parseModel, resolveModelRole, uniqueModels } from "./models";
 import type { PullState } from "./ollama";
 import {
   Complete,
@@ -93,7 +93,7 @@ type PanelState = {
 
 type EffortLevel = {
   name: string;
-  /** "quick", "smart", or an explicit `provider/model`. */
+  /** "quick", "smart", "composer", or an explicit `provider/model`. */
   model?: string;
   variant?: string;
   count?: number;
@@ -119,8 +119,8 @@ const DEFAULT_EFFORT: EffortLevel[] = [
 /**
  * The free model completions fall back to when no local model is configured
  * and `quickModel` / `smartModel` are unset. The desktop composer's selection
- * is never used: it may be a paid model, and the auto-fallback plugin can
- * change it mid-request.
+ * is used only when an effort level explicitly names the `composer` role: it
+ * may be a paid model, and the auto-fallback plugin can change it mid-request.
  */
 const DEFAULT_FREE_MODEL = "subq/subq-savant-1.4";
 
@@ -889,6 +889,21 @@ export default Plugin.define({
     const effort = () => effortLevels[effortIndex()] ?? effortLevels[0];
 
     /**
+     * The desktop composer's current model. Only an effort level that names
+     * the `composer` role reads it: the coupling is opt-in, so a level that
+     * does not ask for it never sees this model, not even as a fallback.
+     */
+    function composerModel(): CompletionModel | undefined {
+      const model = composer()?.model();
+      if (!model?.providerID || !model.modelID) return undefined;
+      return {
+        providerID: model.providerID,
+        modelID: model.modelID,
+        variant: model.variant,
+      };
+    }
+
+    /**
      * Whether the routed session belongs to a subagent. The host syncs each
      * session's parent, so a session whose root is not itself was spawned by
      * an agent: its prompt is machine-written, and BetterPrompt must not
@@ -1018,7 +1033,8 @@ export default Plugin.define({
      * and `quickModel` / `smartModel` are unset: the first configured local
      * model (free and private), else the free model. The composer's selection
      * is deliberately not part of this: it can be paid, and the auto-fallback
-     * plugin can switch it while a request is in flight.
+     * plugin can switch it while a request is in flight. Only a level that
+     * names the `composer` role opts into it.
      */
     function defaultCompletionModel(): CompletionModel | undefined {
       return parseModel(localModels[0]) ?? parseModel(freeModel);
@@ -1038,15 +1054,36 @@ export default Plugin.define({
       mode: CompletionMode,
     ): CompletionModel | undefined {
       const role = level.model ?? (mode === "prompt" ? "smart" : "quick");
-      const configured =
-        role === "quick"
-          ? parseModel(quickModel)
-          : role === "smart"
-            ? parseModel(smartModel)
-            : parseModel(role);
-      const base = configured ?? defaultCompletionModel();
+      const base = resolveModelRole(role, {
+        quickModel,
+        smartModel,
+        composerModel: composerModel(),
+        defaultModel: defaultCompletionModel(),
+      });
       if (!base) return undefined;
       return level.variant ? { ...base, variant: level.variant } : base;
+    }
+
+    /**
+     * The resolved model(s) a level will answer with, for the pill. Word and
+     * prompt completion can differ when the level names no role (quick for
+     * words, smart for prompts), so both are shown then.
+     */
+    function levelModelLabel(level: EffortLevel): string {
+      const word = effortModelFor(level, "word");
+      const prompt = effortModelFor(level, "prompt");
+      const wordName = word ? modelKey(word) : "none";
+      const promptName = prompt ? modelKey(prompt) : "none";
+      return wordName === promptName
+        ? wordName
+        : `word ${wordName} · prompt ${promptName}`;
+    }
+
+    /** A level's resolved model for one pill row, marking the composer role. */
+    function levelModelDetail(level: EffortLevel): string {
+      const model = effortModelFor(level, "word");
+      const name = model ? modelKey(model) : "none";
+      return level.model === "composer" ? `composer · ${name}` : name;
     }
 
     /** Everything that changes the model's answer, serialized for the key. */
@@ -1063,8 +1100,9 @@ export default Plugin.define({
         hint,
         terse: terse(),
         effort: effort().name,
-        // The effort level's own model, never the composer's: the composer
-        // can change mid-request when the auto-fallback plugin switches it.
+        // The effort level's own model. The composer's model appears only when
+        // the level names the `composer` role; otherwise it is never part of
+        // the key, since the composer can change mid-request.
         model: effortModelFor(effort(), mode),
         // The effective order this request will try, minus the recently
         // preferred model: that changes after every success, so keying on it
@@ -3756,7 +3794,7 @@ export default Plugin.define({
           text,
         );
         const label = `${level.name}${mode ? ` · ${mode}` : ""}${terse() ? " · terse" : ""}${autocorrectEnabled() ? "" : " · autocorrect off"}`;
-        const title = `BetterPrompt ${level.name}: ${order}${terse() ? ", terse output" : ""}. Autocorrect ${autocorrectEnabled() ? "on" : "off"}. Prompt completion always uses paid models first`;
+        const title = `BetterPrompt ${level.name}: ${order}${terse() ? ", terse output" : ""}. Autocorrect ${autocorrectEnabled() ? "on" : "off"}. Prompt completion always uses paid models first. Models: ${levelModelLabel(level)}`;
         return {
           icon,
           // The host owns the capsule and draws no border we can style, so a
@@ -3768,6 +3806,13 @@ export default Plugin.define({
           // The pill doubles as the effort picker: one row per level.
           rows: effortLevels.map((option, row) => {
             const active = row === index;
+            // The resolved model comes first so the user sees what will
+            // answer; the state markers stay readable after it.
+            const markers = [
+              active ? "active" : undefined,
+              option.paid ? "paid" : undefined,
+            ].filter((marker): marker is string => marker !== undefined);
+            const detail = levelModelDetail(option);
             return {
               id: `effort-${row}`,
               label: option.name,
@@ -3779,13 +3824,10 @@ export default Plugin.define({
                 : active
                   ? ("success" as const)
                   : undefined,
-              detail: active
-                ? option.paid
-                  ? "active · paid"
-                  : "active"
-                : option.paid
-                  ? "paid"
-                  : option.model,
+              detail:
+                markers.length > 0
+                  ? `${detail} · ${markers.join(" · ")}`
+                  : detail,
               run: () => {
                 if (row === index) return;
                 setEffortIndex(row, key);

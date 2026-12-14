@@ -15,6 +15,33 @@ export function modelKey(model: CompletionModel): string {
 }
 
 /**
+ * Resolve an effort level's model role to a concrete model. `quick` and
+ * `smart` name their configured option, `composer` names the desktop
+ * composer's current selection (opt-in only: nothing else reads it), and any
+ * other value is an explicit `provider/model`. A role that resolves to
+ * nothing falls back to the free default.
+ */
+export function resolveModelRole(
+  role: string | undefined,
+  options: {
+    quickModel?: string;
+    smartModel?: string;
+    composerModel?: CompletionModel;
+    defaultModel?: CompletionModel;
+  },
+): CompletionModel | undefined {
+  const configured =
+    role === "quick"
+      ? parseModel(options.quickModel)
+      : role === "smart"
+        ? parseModel(options.smartModel)
+        : role === "composer"
+          ? options.composerModel
+          : parseModel(role);
+  return configured ?? options.defaultModel;
+}
+
+/**
  * Keep the first occurrence of each model. The completion request tries the
  * result in order, so this is also the fallback order.
  */

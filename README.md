@@ -160,7 +160,9 @@ header shows this full list and toggles back to the contextual view.
 - `freeModel` - the free model used when no local model is configured and
   `quickModel` / `smartModel` are unset (default `subq/subq-savant-1.4`). The
   desktop composer's selected model is never used as a completion default: it
-  may be paid, and the `opencode-auto-fallback` plugin can change it mid-request.
+  may be paid, and the `opencode-auto-fallback` plugin can change it
+  mid-request. The one exception is opt-in: an effort level whose `model` is
+  `composer` follows the composer's selection.
 - `fallbackModels` - additional `provider/model` candidates tried in order when
   the first model is rate limited, out of quota or unavailable.
 - `localModels` - `provider/model` entries for a local inference engine. They are
@@ -210,12 +212,17 @@ header shows this full list and toggles back to the contextual view.
   `false`). `Alt+P` toggles it at runtime; it applies to the combine request
   alone and never changes the session's effort level.
 - `effortLevels` - the levels cycled by `Alt+Shift+.` / `Alt+Shift+,`. Each level has a
-  `name`, an optional `model` (`quick`, `smart`, or `provider/model`), an
-  optional model `variant`, an optional suggestion `count`, and an optional
-  `paid` flag that tries external models before local ones. The defaults are
-  low (2 suggestions), medium (3) and high (5, on the smart model, paid). The
-  active level and whether it is paid or local-first show in the pill above
-  the composer, which opens this settings page.
+  `name`, an optional `model` (`quick`, `smart`, `composer`, or
+  `provider/model`), an optional model `variant`, an optional suggestion
+  `count`, and an optional `paid` flag that tries external models before local
+  ones. The defaults are low (2 suggestions), medium (3) and high (5, on the
+  smart model, paid). `composer` is opt-in: that level follows the desktop
+  composer's currently selected model (variant included), while every other
+  level ignores it, so the composer model is never an implicit default or
+  fallback. The active level, whether it is paid or local-first, and the
+  resolved model of each level show in the pill above the composer, which
+  opens this settings page; the pill title names the model that will actually
+  answer.
 
 Use a cheap model for `quickModel` and a strong one for `smartModel`. Some
 deployments reject free models for direct generation (for example with
@@ -248,8 +255,9 @@ pick another provider.
 - Word and paragraph completions are tried in this order: a recently successful
   model (kept for `preferredTTL`), `localModels`, the effort model, the smart
   model, the quick model, and `fallbackModels`. The desktop composer's selected
-  model is never part of the chain, so the `opencode-auto-fallback` plugin
-  cannot change BetterPrompt's model choice mid-request.
+  model is not part of the chain unless an effort level names the `composer`
+  role, so the `opencode-auto-fallback` plugin cannot change BetterPrompt's
+  model choice mid-request for any other level.
   Prompt completion is the paid mode for complex prompts, so it tries the
   external models first and keeps local models as the last resort. A model that
   fails (limit reached, rate limited, engine down, network error) hands its turn

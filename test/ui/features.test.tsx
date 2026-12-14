@@ -3037,6 +3037,64 @@ describe("BetterPrompt features", () => {
       }
     });
 
+    it("resolves a composer-role level in the pill and the request chain", async () => {
+      behavior = createBehavior(
+        {
+          quickModel: "subq/quick",
+          smartModel: "subq/smart",
+          effortLevels: [
+            { name: "low", model: "quick", count: 2 },
+            { name: "composer", model: "composer", count: 2 },
+          ],
+        },
+        fable,
+      );
+      behavior.run("increase-effort");
+
+      const view = behavior.pill();
+      expect(view.label).toContain("composer");
+      const row = view.rows?.find((item) => item.label === "composer");
+      // The row names the real model instead of the raw role token, and the
+      // marker says where it came from.
+      expect(row?.detail).toContain("other/fable#medium");
+      expect(row?.detail).toContain("composer");
+      // The active level's resolved model is visible in the title too.
+      expect(view.title).toContain("other/fable#medium");
+
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+
+      const models = behavior.complete.mock.calls[0][0].models as Array<{
+        providerID: string;
+        modelID: string;
+        variant?: string;
+      }>;
+      expect(models).toContainEqual({
+        providerID: "other",
+        modelID: "fable",
+        variant: "medium",
+      });
+      expect(keys(models)[0]).toBe("other/fable");
+    });
+
+    it("keeps the composer model out of default-level chains", async () => {
+      behavior = createBehavior(
+        { quickModel: "subq/quick", smartModel: "subq/smart" },
+        fable,
+      );
+      for (let level = 0; level < 3; level++) {
+        if (level > 0) behavior.run("increase-effort");
+        behavior.setText(`We fixed the login bug ${level}`);
+        behavior.run("complete-word");
+        await flush();
+        const models = keys(behavior.complete.mock.calls[level][0].models);
+        expect(models).not.toContain("other/fable");
+        expect(models).toContain(level === 2 ? "subq/smart" : "subq/quick");
+        behavior.run("dismiss-suggestion");
+      }
+    });
+
     it("defaults to the first local model before the free model", async () => {
       behavior = createBehavior(
         { localModels: ["ollama/tiny", "ollama/big"] },

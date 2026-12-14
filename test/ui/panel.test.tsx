@@ -709,7 +709,8 @@ describe("BetterPrompt UI", () => {
 
     const rows = pill(behavior).rows ?? [];
     expect(rows.map((row) => row.label)).toEqual(["low", "medium", "high"]);
-    expect(rows[0].detail).toBe("active");
+    // The active row names the resolved model before the state marker.
+    expect(rows[0].detail).toBe("subq/subq-savant-1.4 · active");
 
     rows[2].run?.();
 
