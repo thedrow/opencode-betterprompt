@@ -39,7 +39,7 @@ import {
   normalizePrompt,
   type CacheEntry,
 } from "./cache";
-import { HOTKEYS } from "./hotkeys";
+import { HOTKEYS, legendHotkeys } from "./hotkeys";
 import { parseModel, uniqueModels } from "./models";
 import type { PullState } from "./ollama";
 import {
@@ -2588,6 +2588,18 @@ export default Plugin.define({
           : undefined;
 
       const [tick, setTick] = createSignal(0);
+      // "?" expands the contextual legend to the full list for one look.
+      const [showAllHotkeys, setShowAllHotkeys] = createSignal(false);
+      const legend = () =>
+        legendHotkeys({
+          confirm: panel().confirm === true,
+          confirmPaid: panel().confirmPaid === true,
+          selected: panel().selected.length,
+          suggestions: panel().suggestions.length,
+          loading: panel().loading,
+          error: panel().error !== undefined,
+          showAll: showAllHotkeys(),
+        });
       createEffect(
         on(
           () => panel().loading,
@@ -2692,6 +2704,22 @@ export default Plugin.define({
               </Show>
               <span class="betterprompt-grow" />
               <span class="betterprompt-actions">
+                <button
+                  type="button"
+                  class="betterprompt-button"
+                  tabIndex={-1}
+                  aria-label={
+                    showAllHotkeys() ? "Hide all hotkeys" : "Show all hotkeys"
+                  }
+                  aria-pressed={showAllHotkeys()}
+                  title={
+                    showAllHotkeys() ? "Hide all hotkeys" : "Show all hotkeys"
+                  }
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => setShowAllHotkeys((value) => !value)}
+                >
+                  ?
+                </button>
                 <Show when={panel().suggestions.length > 1}>
                   <button
                     type="button"
@@ -2737,7 +2765,7 @@ export default Plugin.define({
               </span>
             </div>
             <span class="betterprompt-hint">
-              <For each={HOTKEYS}>
+              <For each={legend()}>
                 {(hotkey) => (
                   <span class="betterprompt-key">
                     <For each={hotkey.keys}>{(key) => <kbd>{key}</kbd>}</For>{" "}

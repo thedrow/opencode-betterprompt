@@ -28,6 +28,24 @@ export const HOTKEY_GROUPS: readonly HotkeyGroup[] = [
   "toggle",
 ];
 
+/** The panel state the contextual legend is filtered for. */
+export type LegendState = {
+  /** A prompt completion is waiting for Enter (confirm) or Esc (cancel). */
+  confirm?: boolean;
+  /** The confirm asks whether to use paid models, so it offers a count. */
+  confirmPaid?: boolean;
+  /** How many suggestions are marked for multi-select. */
+  selected?: number;
+  /** How many suggestions are on screen. */
+  suggestions?: number;
+  /** A request is running. */
+  loading?: boolean;
+  /** The last request failed. */
+  error?: boolean;
+  /** The "?" toggle: show the whole list instead of the contextual subset. */
+  showAll?: boolean;
+};
+
 export const HOTKEYS: readonly HotkeyDoc[] = [
   {
     keys: ["Ctrl+Space"],
@@ -145,3 +163,46 @@ export const HOTKEYS: readonly HotkeyDoc[] = [
     group: "toggle",
   },
 ];
+
+/**
+ * Pick the HOTKEYS with these legend labels, in display order.
+ *
+ * The legend label is the identity: the panel already shows it, so the
+ * helper never repeats a key list that HOTKEYS owns.
+ */
+function legendEntries(...labels: string[]): readonly HotkeyDoc[] {
+  return HOTKEYS.filter((hotkey) => labels.includes(hotkey.legend));
+}
+
+/**
+ * The hotkeys that do something in one panel state.
+ *
+ * The panel is small and the full list used to fill half of it, so each
+ * state shows only its own keys: a confirm its Enter/Esc (plus + / - when
+ * the count can change), a multi-selection its combine and mark chords,
+ * open suggestions their navigation keys, a bare spinner retry and close,
+ * and an idle panel the completion chords. `showAll` is the "?" toggle and
+ * always wins.
+ */
+export function legendHotkeys(state: LegendState = {}): readonly HotkeyDoc[] {
+  if (state.showAll) return HOTKEYS;
+  if (state.confirm)
+    return legendEntries(
+      "accept",
+      "close",
+      ...(state.confirmPaid ? ["count"] : []),
+    );
+  if ((state.selected ?? 0) > 0) return legendEntries("accept", "multi-select");
+  if ((state.suggestions ?? 0) > 0)
+    return legendEntries(
+      "next",
+      "select",
+      "page",
+      "accept",
+      "multi-select",
+      "close",
+      "retry",
+    );
+  if (state.loading || state.error) return legendEntries("retry", "close");
+  return HOTKEYS.filter((hotkey) => hotkey.group === "complete");
+}

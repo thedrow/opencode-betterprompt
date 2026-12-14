@@ -1783,6 +1783,12 @@ describe("BetterPrompt features", () => {
       expect(textOf(current.container, ".betterprompt-hint")).toContain(
         "Ctrl+Shift+Enter",
       );
+      // Paid combine is a toggle, so it lives in the full list behind "?".
+      current.container
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Show all hotkeys"]',
+        )
+        ?.click();
       expect(textOf(current.container, ".betterprompt-hint")).toContain(
         "Alt+P",
       );
@@ -2374,6 +2380,12 @@ describe("BetterPrompt features", () => {
 
     it("documents every registered bind in the legend, settings and README", async () => {
       const current = await openPanel();
+      // The legend is contextual; "?" brings the full list back for the check.
+      current.container
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Show all hotkeys"]',
+        )
+        ?.click();
       const legend = textOf(current.container, ".betterprompt-hint");
       const settings = current.renderSettings();
       await flush();
@@ -2409,6 +2421,123 @@ describe("BetterPrompt features", () => {
           expect(readme, `README: ${key}`).toContain(key);
         }
       }
+    });
+
+    it("shows only the keys that apply to the panel state", async () => {
+      const current = await openPanel();
+      const legend = () => textOf(current.container, ".betterprompt-hint");
+
+      // Suggestions are open: navigation keys, not the completion chords.
+      expect(legend()).toContain("Tab");
+      expect(legend()).toContain("Ctrl+.");
+      expect(legend()).toContain("Esc");
+      expect(legend()).not.toContain("Ctrl+Space");
+      expect(legend()).not.toContain("Alt+P");
+
+      // One marked suggestion: combine and mark, not the rest.
+      current.run("toggle-suggestion-selection");
+      expect(legend()).toContain("Enter");
+      expect(legend()).toContain("Ctrl+Shift+Enter");
+      expect(legend()).not.toContain("Tab");
+      expect(legend()).not.toContain("Ctrl+.");
+    });
+
+    it("shows the confirm keys while a prompt confirmation is pending", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-prompt");
+      await flush();
+
+      const hint = () => behavior!.container.querySelector(".betterprompt-hint");
+      const items = () => hint()?.querySelectorAll(".betterprompt-key").length;
+
+      // The free effort level asks whether to use paid models, so the count
+      // can be changed: Enter, Esc, and + / -.
+      expect(items()).toBe(3);
+      expect(textOf(behavior.container, ".betterprompt-hint")).toContain(
+        "count",
+      );
+      expect(textOf(behavior.container, ".betterprompt-hint")).not.toContain(
+        "Ctrl+Space",
+      );
+
+      // The paid effort level confirms the spend instead: there is no count.
+      behavior.run("increase-effort");
+      behavior.run("increase-effort");
+      behavior.run("complete-prompt");
+      await flush();
+
+      expect(items()).toBe(2);
+      expect(textOf(behavior.container, ".betterprompt-hint")).not.toContain(
+        "count",
+      );
+    });
+
+    it("shows retry and close while loading or after an error", async () => {
+      behavior = createBehavior();
+      let release!: () => void;
+      behavior.complete.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = () =>
+              resolve({
+                suggestions: [],
+                model: { providerID: "subq", modelID: "savant" },
+              });
+          }),
+      );
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+
+      expect(textOf(behavior.container, ".betterprompt-hint")).toContain(
+        "Ctrl+.",
+      );
+      expect(textOf(behavior.container, ".betterprompt-hint")).toContain("Esc");
+      expect(textOf(behavior.container, ".betterprompt-hint")).not.toContain(
+        "Ctrl+Space",
+      );
+
+      release();
+      await flush();
+
+      // New text, so the empty batch cached above cannot answer instead of
+      // the failing request.
+      behavior.setText("We fixed another bug");
+      behavior.complete.mockRejectedValueOnce(new Error("boom"));
+      behavior.run("complete-word");
+      await flush();
+      expect(textOf(behavior.container, ".betterprompt-hint")).toContain(
+        "Ctrl+.",
+      );
+      expect(textOf(behavior.container, ".betterprompt-hint")).toContain("Esc");
+    });
+
+    it("shows every hotkey behind ? and toggles back", async () => {
+      const current = await openPanel();
+      const legend = () => textOf(current.container, ".betterprompt-hint");
+      const toggle = (label: string) =>
+        current.container.querySelector<HTMLButtonElement>(
+          `button[aria-label="${label}"]`,
+        );
+
+      expect(toggle("Show all hotkeys")?.getAttribute("aria-pressed")).toBe(
+        "false",
+      );
+      expect(legend()).not.toContain("Ctrl+Space");
+
+      toggle("Show all hotkeys")?.click();
+      for (const hotkey of HOTKEYS) {
+        for (const key of hotkey.keys)
+          expect(legend(), `full legend: ${key}`).toContain(key);
+      }
+      expect(toggle("Hide all hotkeys")?.getAttribute("aria-pressed")).toBe(
+        "true",
+      );
+
+      toggle("Hide all hotkeys")?.click();
+      expect(legend()).not.toContain("Ctrl+Space");
+      expect(toggle("Show all hotkeys")).not.toBeNull();
     });
 
     it("ctrl+space (complete-word command) requests a word completion", async () => {

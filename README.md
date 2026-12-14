@@ -61,6 +61,11 @@ The completion keys are ordinary OpenCode commands, so you can rebind them in
 **Settings > Shortcuts** under the `prompt` section. Space and punctuation
 correction are built into the plugin and are always active in the composer.
 
+The panel's legend is contextual: it lists only the keys that apply to what the
+panel is doing (completion chords when idle, navigation while suggestions are
+open, `Enter`/`Esc` while confirming, and so on). The `?` button in the panel
+header shows this full list and toggles back to the contextual view.
+
 ## Configure
 
 ```jsonc
@@ -246,7 +251,8 @@ pick another provider.
   `ollama pull qwen2.5:0.5b` - completions do not need much juice.
 - `Alt+Shift+.` / `Alt+Shift+,` change the effort level, which selects the model, optional
   variant, and number of suggestions. The current level is shown in the bar, and
-  the bar always lists the active hotkeys at its top, above the suggestions.
+  the bar lists the hotkeys that apply to its current state at the top, above
+  the suggestions; the `?` button in its header shows the full list.
 - Multi-select: `Ctrl+Click` (or `Cmd+Click`) and `Ctrl+Shift+Enter` mark
   suggestions, in the order marked. With two or more marked, `Enter` sends one
   combine request at the `combineEffort` level (default `medium` reasoning) and

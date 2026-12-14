@@ -542,7 +542,7 @@ describe("BetterPrompt UI", () => {
     expect(behavior.container.querySelector(".betterprompt-reason")).toBeNull();
   });
 
-  it("shows the full hotkey legend at the top of the panel", async () => {
+  it("shows the contextual hotkey legend at the top of the panel, with all of it behind ?", async () => {
     behavior = createBehavior();
     behavior.setText("We fixed the login bug");
 
@@ -561,11 +561,21 @@ describe("BetterPrompt UI", () => {
       child.classList.contains("betterprompt-cards"),
     );
     expect(cardsAt).toBeGreaterThan(children.indexOf(legend as Element));
-    expect(
+
+    const readKeys = () =>
       [...(legend?.querySelectorAll("kbd") ?? [])].map(
         (key) => key.textContent,
-      ),
-    ).toEqual(HOTKEYS.flatMap((hotkey) => hotkey.keys));
+      );
+    // Suggestions are open, so only their navigation keys show: the
+    // completion chords are not in the contextual subset.
+    expect(readKeys()).toContain("Tab");
+    expect(readKeys()).not.toContain("Ctrl+Space");
+
+    behavior.container
+      .querySelector<HTMLButtonElement>('button[aria-label="Show all hotkeys"]')
+      ?.click();
+
+    expect(readKeys()).toEqual(HOTKEYS.flatMap((hotkey) => hotkey.keys));
     for (const hotkey of HOTKEYS)
       expect(legend?.textContent).toContain(hotkey.legend);
     // Every hotkey is its own item, with no group wrapper in between.
@@ -574,6 +584,13 @@ describe("BetterPrompt UI", () => {
     expect(
       items.every((item) => item.classList.contains("betterprompt-key")),
     ).toBe(true);
+
+    // "?" toggles back to the contextual subset.
+    behavior.container
+      .querySelector<HTMLButtonElement>('button[aria-label="Hide all hotkeys"]')
+      ?.click();
+    expect(readKeys()).toContain("Tab");
+    expect(readKeys()).not.toContain("Ctrl+Space");
   });
 
   it("lays the hotkey legend out as one grid of hotkey items", async () => {
@@ -583,6 +600,12 @@ describe("BetterPrompt UI", () => {
       behavior.setText("We fixed the login bug");
       behavior.run("complete-word");
       await flush();
+
+      behavior.container
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Show all hotkeys"]',
+        )
+        ?.click();
 
       const legend = behavior.container.querySelector(".betterprompt-hint");
       if (!legend) throw new Error("the panel has no hotkey legend");
