@@ -58,7 +58,7 @@ if (feedbackCases.length > 0) {
   console.log(`${feedbackCases.length} feedback cases from ${feedbackPath}`);
 }
 const skillPath = values.skill;
-let skill = existsSync(skillPath) ? readFileSync(skillPath, "utf8") : "";
+const skill = existsSync(skillPath) ? readFileSync(skillPath, "utf8") : "";
 
 let notified = false;
 
@@ -98,7 +98,9 @@ function generate(prompt: string): string {
   return "";
 }
 
-console.log(`model ${providerID}/${modelID}#${values.variant}; ${cases.length} cases`);
+console.log(
+  `model ${providerID}/${modelID}#${values.variant}; ${cases.length} cases`,
+);
 console.log("optimizing the guide:");
 const result = await optimizeSkill({
   cases,

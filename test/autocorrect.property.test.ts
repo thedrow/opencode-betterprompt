@@ -537,7 +537,10 @@ test("a non-ASCII word is never partially rewritten", () => {
     fc.property(foreignTextArb, (word) => {
       // A hostile dictionary offers a plural for every ASCII fragment it
       // sees ("caf" in "café"), which must not rewrite the word.
-      assert.equal(autocorrectText(word, { suggest: pluralizeEverything }), word);
+      assert.equal(
+        autocorrectText(word, { suggest: pluralizeEverything }),
+        word,
+      );
       // Unrelated ASCII typos next to it are still corrected.
       assert.equal(
         autocorrectText(`teh ${word}`, { suggest: pluralizeEverything }),

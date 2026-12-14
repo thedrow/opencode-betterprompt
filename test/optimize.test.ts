@@ -163,8 +163,18 @@ test("limitCases keeps the newest cases", () => {
 
 test("optimizeSkill keeps only edits that improve validation", async () => {
   const cases: OptimizeCase[] = [
-    { id: "a", mode: "paragraph", text: "one", expect: { mustInclude: ["hello"] } },
-    { id: "b", mode: "paragraph", text: "two", expect: { mustInclude: ["hello"] } },
+    {
+      id: "a",
+      mode: "paragraph",
+      text: "one",
+      expect: { mustInclude: ["hello"] },
+    },
+    {
+      id: "b",
+      mode: "paragraph",
+      text: "two",
+      expect: { mustInclude: ["hello"] },
+    },
     {
       id: "c",
       mode: "paragraph",
@@ -206,7 +216,12 @@ test("optimizeSkill rejects an edit that does not improve validation", async () 
   const cases: OptimizeCase[] = [
     { id: "a", mode: "word", text: "one", expect: { mustInclude: ["hello"] } },
     { id: "b", mode: "word", text: "two", expect: { mustInclude: ["hello"] } },
-    { id: "c", mode: "word", text: "three", expect: { mustInclude: ["hello"] } },
+    {
+      id: "c",
+      mode: "word",
+      text: "three",
+      expect: { mustInclude: ["hello"] },
+    },
   ];
   const result = await optimizeSkill({
     cases,

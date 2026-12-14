@@ -237,7 +237,7 @@ pick another provider.
   the background.
 - Dictionary suggestions are decided per word: a non-ASCII character elsewhere
   on the line no longer disables aspell for the whole line, while a word that is
-  part of a non-ASCII word (the `caf` in `café`) is never partially rewritten.
+  part of a non-ASCII word (the `calf` in `café`) is never partially rewritten.
 - A word rejected with `Backspace` / `Ctrl+Z` is remembered on disk, and both
   the desktop window and the server leave it alone from then on. See
   [Rejected words](#rejected-words).
@@ -461,8 +461,8 @@ window is also left alone on send and after a restart.
 The file is plain text, one lowercased word per line, and you can edit it:
 
 ```text
-recieve
-teh
+receive
+the
 ```
 
 Blank lines and `#` comments are ignored, duplicates are collapsed, and the

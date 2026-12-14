@@ -412,8 +412,7 @@ describe("BetterPrompt features", () => {
       rmSync(stateDir, { recursive: true, force: true });
     });
 
-    const rejectedFile = () =>
-      join(stateDir, "betterprompt", "rejected.txt");
+    const rejectedFile = () => join(stateDir, "betterprompt", "rejected.txt");
 
     it("corrects a mapped typo when space is typed", () => {
       behavior = createBehavior();
@@ -958,7 +957,9 @@ describe("BetterPrompt features", () => {
       expect(textOf(behavior.container, ".betterprompt-preview")).toBe(
         "We fixed the login bug by retrying the request.",
       );
-      expect(behavior.container.querySelector(".betterprompt-error")).toBeNull();
+      expect(
+        behavior.container.querySelector(".betterprompt-error"),
+      ).toBeNull();
     });
 
     it("never lets a late hint overwrite the finished batch", async () => {
@@ -2669,7 +2670,8 @@ describe("BetterPrompt features", () => {
       behavior.run("complete-prompt");
       await flush();
 
-      const hint = () => behavior!.container.querySelector(".betterprompt-hint");
+      const hint = () =>
+        behavior!.container.querySelector(".betterprompt-hint");
       const items = () => hint()?.querySelectorAll(".betterprompt-key").length;
 
       // Every prompt confirmation offers the count: Enter, Esc, and + / -.
@@ -3671,11 +3673,15 @@ describe("BetterPrompt features", () => {
 
       button(settings, "Apply")?.click();
       await flush();
-      expect(behavior.personalize).toHaveBeenLastCalledWith({ action: "apply" });
+      expect(behavior.personalize).toHaveBeenLastCalledWith({
+        action: "apply",
+      });
 
       button(settings, "Reset")?.click();
       await flush();
-      expect(behavior.personalize).toHaveBeenLastCalledWith({ action: "reset" });
+      expect(behavior.personalize).toHaveBeenLastCalledWith({
+        action: "reset",
+      });
     });
 
     it("opens the model galleries", async () => {

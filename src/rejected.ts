@@ -57,8 +57,7 @@ function nodeProcess(): NodeProcess | undefined {
 function nodeFs(): typeof import("node:fs") | undefined {
   try {
     return nodeProcess()?.getBuiltinModule?.("node:fs") as
-      | typeof import("node:fs")
-      | undefined;
+      typeof import("node:fs") | undefined;
   } catch {
     return undefined;
   }

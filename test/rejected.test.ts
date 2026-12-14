@@ -24,8 +24,8 @@ const wordArb = fc.stringMatching(/^[A-Za-z][A-Za-z'’-]{0,10}$/);
 
 test("parseRejectedWords normalizes, dedupes and skips blanks and comments", () => {
   assert.deepEqual(
-    parseRejectedWords("Teh\r\n# a comment\n\nrecieve\nTEH\n Don’t \n"),
-    ["teh", "recieve", "don't"],
+    parseRejectedWords("The\r\n# a comment\n\nrecieve\nTEH\n Don’t \n"),
+    ["the", "receive", "don't"],
   );
   // The last occurrence does not move a word: the first position is kept.
   assert.deepEqual(parseRejectedWords("b\na\nb\n"), ["b", "a"]);
@@ -70,19 +70,19 @@ test("capRejectedWords keeps the newest words within the limit", () => {
 
 test("addRejectedWord appends lowercased words and is idempotent", (t) => {
   const file = join(tempDir(t), "nested", "rejected.txt");
-  assert.equal(addRejectedWord(file, "Teh"), true);
-  assert.equal(addRejectedWord(file, "recieve"), true);
+  assert.equal(addRejectedWord(file, "The"), true);
+  assert.equal(addRejectedWord(file, "receive"), true);
   const once = readFileSync(file, "utf8");
-  assert.equal(once, "teh\nrecieve\n");
+  assert.equal(once, "the\nrecieve\n");
 
-  assert.equal(addRejectedWord(file, "TEH"), true);
+  assert.equal(addRejectedWord(file, "THE"), true);
   assert.equal(readFileSync(file, "utf8"), once);
-  assert.deepEqual(readRejectedWords(file), ["teh", "recieve"]);
+  assert.deepEqual(readRejectedWords(file), ["the", "receive"]);
 
   // Duplicates a user wrote by hand are normalized away on the next add.
-  writeFileSync(file, "teh\nteh\nrecieve\n");
-  addRejectedWord(file, "wierd");
-  assert.deepEqual(readRejectedWords(file), ["teh", "recieve", "wierd"]);
+  writeFileSync(file, "the\nteh\nrecieve\n");
+  addRejectedWord(file, "weird");
+  assert.deepEqual(readRejectedWords(file), ["the", "receive", "weird"]);
 });
 
 test("addRejectedWord honors the cap and never throws", (t) => {
@@ -93,7 +93,7 @@ test("addRejectedWord honors the cap and never throws", (t) => {
   assert.deepEqual(readRejectedWords(file), ["two", "three"]);
 
   // A path that cannot be a directory is a silent false, not a throw.
-  assert.equal(addRejectedWord("/dev/null/x.txt", "teh"), false);
+  assert.equal(addRejectedWord("/dev/null/x.txt", "the"), false);
   assert.equal(addRejectedWord(file, "   "), false);
   assert.deepEqual(readRejectedWords(join(tempDir(t), "missing.txt")), []);
 });
@@ -102,8 +102,8 @@ test("readRejectedWords tolerates a missing file and junk lines", (t) => {
   const file = join(tempDir(t), "rejected.txt");
   assert.deepEqual(readRejectedWords(file), []);
 
-  writeFileSync(file, "teh\r\nnot a word line\n# comment\n");
-  assert.deepEqual(readRejectedWords(file), ["teh", "not a word line"]);
+  writeFileSync(file, "the\r\nnot a word line\n# comment\n");
+  assert.deepEqual(readRejectedWords(file), ["the", "not a word line"]);
   assert.deepEqual(readRejectedWords("/dev/null/x.txt"), []);
 });
 

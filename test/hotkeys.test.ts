@@ -82,7 +82,9 @@ test("property: the contextual list is an ordered subset of HOTKEYS", () => {
 test("property: showAll always returns every entry", () => {
   fc.assert(
     fc.property(anyState, (state) => {
-      assert.deepEqual(legendHotkeys({ ...state, showAll: true }), [...HOTKEYS]);
+      assert.deepEqual(legendHotkeys({ ...state, showAll: true }), [
+        ...HOTKEYS,
+      ]);
     }),
   );
 });

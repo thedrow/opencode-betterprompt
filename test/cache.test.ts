@@ -86,14 +86,20 @@ test("keys the effective model chain and paid order", () => {
 
   const paidFirst = key([smart, quick, local], true);
   // Same chain and flag, even as fresh objects: the same key.
-  assert.equal(paidFirst, key([{ ...smart }, { ...quick }, { ...local }], true));
+  assert.equal(
+    paidFirst,
+    key([{ ...smart }, { ...quick }, { ...local }], true),
+  );
   // A different order is a different answer.
   assert.notEqual(paidFirst, key([local, smart, quick], true));
   // Membership changes too.
   assert.notEqual(paidFirst, key([smart, quick], true));
   assert.notEqual(
     paidFirst,
-    key([smart, quick, local, { providerID: "subq", modelID: "fallback" }], true),
+    key(
+      [smart, quick, local, { providerID: "subq", modelID: "fallback" }],
+      true,
+    ),
   );
   // The paid-first flag alone changes the key.
   assert.notEqual(paidFirst, key([smart, quick, local], false));
@@ -133,7 +139,10 @@ test("property: the same chain and paid flag always key the same", () => {
     fc.property(anyChain, fc.boolean(), (chain, paid) => {
       assert.equal(
         chainKey(chain, paid),
-        chainKey(chain.map((model) => ({ ...model })), paid),
+        chainKey(
+          chain.map((model) => ({ ...model })),
+          paid,
+        ),
       );
     }),
   );
@@ -143,7 +152,10 @@ test("property: reordering the chain changes the key", () => {
   fc.assert(
     fc.property(anyChain, fc.boolean(), (chain, paid) => {
       fc.pre(chain.length >= 2);
-      assert.notEqual(chainKey(chain, paid), chainKey([...chain].reverse(), paid));
+      assert.notEqual(
+        chainKey(chain, paid),
+        chainKey([...chain].reverse(), paid),
+      );
     }),
   );
 });

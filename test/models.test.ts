@@ -57,7 +57,10 @@ test("resolveModelRole maps roles to models, composer only when named", () => {
   });
   // Opt-in only: an unset or unknown role never resolves to the composer.
   assert.deepEqual(resolveModelRole(undefined, options), free);
-  assert.deepEqual(resolveModelRole("quick", { ...options, quickModel: undefined }), free);
+  assert.deepEqual(
+    resolveModelRole("quick", { ...options, quickModel: undefined }),
+    free,
+  );
   assert.deepEqual(
     resolveModelRole("composer", { ...options, composerModel: undefined }),
     free,

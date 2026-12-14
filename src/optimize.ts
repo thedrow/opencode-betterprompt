@@ -286,7 +286,9 @@ export async function optimizeSkill(
   for (let epoch = 1; epoch <= epochs; epoch++) {
     const trainResult = await evaluate(train, skill);
     const edit = parseEdit(
-      await options.generate(buildReflectionPrompt(skill, trainResult.failures)),
+      await options.generate(
+        buildReflectionPrompt(skill, trainResult.failures),
+      ),
     );
     if (!edit) {
       history.push({ epoch, score: best, kept: false, edit: null });

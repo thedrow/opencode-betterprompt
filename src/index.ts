@@ -436,9 +436,7 @@ export default Plugin.define({
        * are dropped by `hintSuggestions`.
        */
       hint: async (input) => {
-        const request = input as
-          | { text?: unknown; lang?: unknown }
-          | undefined;
+        const request = input as { text?: unknown; lang?: unknown } | undefined;
         const text = typeof request?.text === "string" ? request.text : "";
         const hintLang =
           typeof request?.lang === "string" ? request.lang : lang;
@@ -450,8 +448,7 @@ export default Plugin.define({
         const suggester = mapOnly ? undefined : aspellSuggester(hintLang);
         if (!suggester || aspellKnows(word, hintLang) !== false)
           return { suggestions: [] };
-        const dictionary =
-          suggester(line).get(line.length - word.length) ?? [];
+        const dictionary = suggester(line).get(line.length - word.length) ?? [];
         return { suggestions: hintSuggestions(text, dictionary) };
       },
       ollama: async () => {
@@ -625,7 +622,10 @@ export default Plugin.define({
         if (candidates.length === 0)
           throw new Error("No completion model configured.");
         const count = Math.max(1, Math.min(3, Math.trunc(request.count ?? 2)));
-        const epochs = Math.max(1, Math.min(3, Math.trunc(request.epochs ?? 1)));
+        const epochs = Math.max(
+          1,
+          Math.min(3, Math.trunc(request.epochs ?? 1)),
+        );
         // One model call per prompt, trying the caller's chain in order so an
         // exhausted free model hands its turn to the next candidate.
         const generate = async (prompt: string): Promise<string> => {
@@ -652,7 +652,7 @@ export default Plugin.define({
           );
         };
         const current = personalizedGuide();
-        // A failed preview must not leave an older proposal applyable.
+        // A failed preview must not leave an older proposal applicable.
         pendingPersonalization = undefined;
         try {
           const result = await optimizeSkill({

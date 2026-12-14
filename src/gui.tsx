@@ -3358,16 +3358,18 @@ export default Plugin.define({
      */
     function PersonalizationRow() {
       const [running, setRunning] = createSignal(false);
-      const [preview, setPreview] = createSignal<PersonalizeOutput | undefined>();
+      const [preview, setPreview] = createSignal<
+        PersonalizeOutput | undefined
+      >();
       const [message, setMessage] = createSignal<string | undefined>();
 
       const call = async (
         input: PersonalizeInput,
       ): Promise<PersonalizeOutput | undefined> => {
         try {
-          return (await ctx.client.rpc(Complete).personalize(
-            input,
-          )) as PersonalizeOutput;
+          return (await ctx.client
+            .rpc(Complete)
+            .personalize(input)) as PersonalizeOutput;
         } catch (error) {
           setMessage(error instanceof Error ? error.message : String(error));
           return undefined;
@@ -3839,7 +3841,8 @@ export default Plugin.define({
         {
           id: "personalize",
           title: "Personalize from my feedback",
-          keywords: "personalize optimize skill feedback model calls preview apply reset",
+          keywords:
+            "personalize optimize skill feedback model calls preview apply reset",
         },
       ],
       render: () => <Settings />,

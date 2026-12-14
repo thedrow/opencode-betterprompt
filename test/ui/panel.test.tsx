@@ -291,9 +291,9 @@ describe("BetterPrompt UI", () => {
       expect(name?.textContent).toBe("BetterPrompt");
       // Real text in the header, not only the SVG <title>: the mark alone
       // does not read as a product name.
-      expect(
-        name?.parentElement?.classList.contains("betterprompt-head"),
-      ).toBe(true);
+      expect(name?.parentElement?.classList.contains("betterprompt-head")).toBe(
+        true,
+      );
       expect(name?.getAttribute("aria-hidden")).toBeNull();
       const box = getComputedStyle(name as Element);
       expect(box.display).not.toBe("none");
