@@ -4,5 +4,6 @@ extend-exclude = [
   "src/autocorrect.ts",
   "src/technical-words.ts",
   "test/autocorrect.test.ts",
+  "test/autocorrect.property.test.ts",
   "dist/",
 ]
