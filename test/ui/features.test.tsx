@@ -83,10 +83,12 @@ const TYPO_RECEIVE = "rec" + "ieve";
 
 type SettingsProps = Record<string, unknown>;
 
-/** Host state a test can mount: the routed session, and its parent if any. */
+/** Host state a test can mount: the routed session, its parent, its messages. */
 type HostOptions = {
   /** Mount a routed session; `parentID` makes it a subagent's child session. */
   session?: { parentID?: string };
+  /** Synced session messages, oldest first, as the host exposes them. */
+  messages?: Array<Record<string, unknown>>;
 };
 
 /** Minimal stand-ins for the host's settings components. */
@@ -225,6 +227,7 @@ function createBehavior(
         host.session?.parentID !== undefined && id === sessionID
           ? host.session.parentID
           : id,
+      message: { list: () => host.messages ?? [] },
     },
   };
   const base: Record<string, unknown> = {
@@ -902,6 +905,38 @@ describe("BetterPrompt features", () => {
       expect(textOf(behavior.container, ".betterprompt-preview")).toBe(
         "We fixed the login bug by retrying the request.",
       );
+    });
+
+    it("sends the last session message as conversation context", async () => {
+      behavior = createBehavior({}, undefined, {
+        session: {},
+        messages: [
+          { type: "user", text: "Fix the parser" },
+          {
+            type: "assistant",
+            content: [{ type: "text", text: "I fixed the lexer." }],
+          },
+          { type: "system", text: "a notice" },
+        ],
+      });
+      behavior.setText("Now add a test");
+
+      behavior.run("complete-word");
+      await flush();
+
+      expect(behavior.complete.mock.calls[0][0]).toMatchObject({
+        context: { role: "assistant", text: "I fixed the lexer." },
+      });
+    });
+
+    it("omits context when the session has no last message", async () => {
+      behavior = createBehavior({}, undefined, { session: {} });
+      behavior.setText("We fixed the login bug");
+
+      behavior.run("complete-word");
+      await flush();
+
+      expect(behavior.complete.mock.calls[0][0].context).toBeUndefined();
     });
 
     it("shows paragraph completions as ghost text", async () => {

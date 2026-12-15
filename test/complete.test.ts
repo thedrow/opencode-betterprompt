@@ -8,6 +8,7 @@ import {
   DEFAULT_COMPLETION_SKILL,
   detectTone,
   hintSuggestions,
+  lastMessageContext,
   normalizeWordSuggestion,
   parseSuggestions,
   trailingWord,
@@ -287,6 +288,98 @@ test("keeps a hint under 12k and drops a longer or redundant one", () => {
 test("embeds unicode text unchanged in the prompt", () => {
   const text = "Fix the café ☕ parser in don’t.js";
   assert.ok(buildCompletionPrompt({ mode: "prompt", text }).includes(text));
+});
+
+test("includes the last message as conversation context", () => {
+  const prompt = buildCompletionPrompt({
+    mode: "paragraph",
+    text: "Now add a test for it",
+    count: 2,
+    context: { role: "assistant", text: "I fixed the lexer." },
+  });
+  assert.match(
+    prompt,
+    /CONVERSATION CONTEXT \(the last message in this session\)/,
+  );
+  assert.match(prompt, /assistant: I fixed the lexer\./);
+  assert.match(prompt, /Stay consistent with the CONVERSATION CONTEXT/);
+});
+
+test("omits the context section without a message", () => {
+  assert.doesNotMatch(
+    buildCompletionPrompt({ mode: "word", text: "hello wor" }),
+    /CONVERSATION CONTEXT/,
+  );
+  // Whitespace is not a message.
+  assert.doesNotMatch(
+    buildCompletionPrompt({
+      mode: "word",
+      text: "hello wor",
+      context: { text: "   " },
+    }),
+    /CONVERSATION CONTEXT/,
+  );
+  // A context that repeats the text being completed adds nothing.
+  assert.doesNotMatch(
+    buildCompletionPrompt({
+      mode: "word",
+      text: "hello wor",
+      context: { role: "user", text: " hello wor " },
+    }),
+    /CONVERSATION CONTEXT/,
+  );
+});
+
+test("caps conversation context, keeping its start and its end", () => {
+  const message = `start ${"m".repeat(5_000)} end`;
+  const prompt = buildCompletionPrompt({
+    mode: "paragraph",
+    text: "go on",
+    context: { role: "user", text: message },
+  });
+  assert.ok(prompt.includes("start"), "the head survives");
+  assert.ok(prompt.includes("end"), "the tail survives");
+  assert.ok(!prompt.includes("m".repeat(2_000)), "the middle is cut");
+  assert.match(prompt, /\[…\]/);
+});
+
+test("never splits a surrogate pair when capping context", () => {
+  const message = `a${"🌍".repeat(3_000)}`;
+  const prompt = buildCompletionPrompt({
+    mode: "paragraph",
+    text: "go on",
+    context: { role: "user", text: message },
+  });
+  assert.doesNotMatch(prompt, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u);
+  assert.doesNotMatch(prompt, /(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u);
+});
+
+test("takes the last written message as context", () => {
+  const messages = [
+    { type: "user", text: "Fix the parser" },
+    {
+      type: "assistant",
+      content: [
+        { type: "reasoning", text: "thinking" },
+        { type: "tool", state: {} },
+        { type: "text", text: "Done: the lexer was wrong." },
+      ],
+    },
+    { type: "system", text: "a notice" },
+  ];
+  assert.deepEqual(lastMessageContext(messages), {
+    role: "assistant",
+    text: "Done: the lexer was wrong.",
+  });
+  // The draft being edited is not context: the message before it is.
+  assert.deepEqual(lastMessageContext(messages, "Done: the lexer was wrong."), {
+    role: "user",
+    text: "Fix the parser",
+  });
+  // No text at all, or no message list, means no context.
+  assert.equal(lastMessageContext(messages.slice(2)), undefined);
+  assert.equal(lastMessageContext(undefined), undefined);
+  assert.equal(lastMessageContext([]), undefined);
 });
 
 test("parses a JSON array embedded in prose", () => {

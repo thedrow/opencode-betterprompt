@@ -36,6 +36,15 @@ test("the RPC scheme exposes personalization", () => {
   assert.deepEqual(Complete.methods.personalize.input.required, ["action"]);
 });
 
+test("the completion contract carries conversation context", () => {
+  const input = Complete.methods.complete.input;
+  assert.deepEqual(input.properties.context.required, ["text"]);
+  assert.equal(input.properties.context.properties.text.type, "string");
+  assert.equal(input.properties.context.properties.role.type, "string");
+  // It is optional: an older client without session history still completes.
+  assert.ok(!(input.required as readonly string[]).includes("context"));
+});
+
 test("every RPC method in the scheme has a server handler", () => {
   const handlers = registeredHandlers();
   for (const method of Object.keys(Complete.methods)) {

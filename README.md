@@ -293,6 +293,11 @@ pick another provider.
   external models first and keeps local models as the last resort. A model that
   fails (limit reached, rate limited, engine down, network error) hands its turn
   to the next one, and the bar shows which model answered.
+- Completions carry the session's last message as conversation context: the
+  most recent user or assistant text, skipping tool calls, system notices and
+  the draft being edited. It is capped at 2k characters (the start and the end
+  are kept) under a `CONVERSATION CONTEXT` section, so it informs the answer
+  without crowding out the current text.
 - Full-prompt suggestions are linted with `proselint` when it is installed:
   a suggestion with findings gets one bounded repair call, kept only if it has
   strictly fewer findings. Missing proselint, a timeout or a failed repair
@@ -470,6 +475,8 @@ is only ever served for the exact prompt and settings that produced it.
   batch: an older entry is a miss in the in-memory LRU and in the server store.
 - The settings page shows the local and server entry counts, has the TTL field
   and a **Clear cache** button that drops both copies.
+- The conversation context is part of the key: the same prompt completed after
+  a different last message is a different request.
 - Requests whose context is compacted by the model bypass the cache: the
   selected context is only known after the call, so it cannot be part of the
   key. The compaction setting and threshold are part of the key when the option

@@ -290,6 +290,16 @@ export default Plugin.define({
             typeof request.selection === "string" && request.selection.trim()
               ? request.selection
               : undefined,
+          context:
+            request.context && typeof request.context.text === "string"
+              ? {
+                  role:
+                    typeof request.context.role === "string"
+                      ? request.context.role
+                      : undefined,
+                  text: request.context.text,
+                }
+              : undefined,
           terse: request.terse === true,
           skill: effectiveCompletionSkill(),
         });

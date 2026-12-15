@@ -656,6 +656,9 @@ test("the completion RPC validates mode, text and count", async (t) => {
     [{ mode: "word", text: "x", count: 0 }, /greater than or equal to 1/],
     [{ mode: "word", text: "x", count: 99 }, /less than or equal to 6/],
     [{ mode: "word", text: "x", count: 2.5 }, /integer/],
+    [{ mode: "word", text: "x", context: {} }, /text/],
+    [{ mode: "word", text: "x", context: "earlier" }, /object/],
+    [{ mode: "word", text: "x", context: { text: 5 } }, /text/],
   ];
   for (const [input, message] of invalid) {
     const result = await raw("complete", input);
@@ -676,6 +679,16 @@ test("the completion RPC validates mode, text and count", async (t) => {
     assert.equal(result.status, 500, `count ${count}`);
     assert.equal(result.json.type, "rpc.internal");
   }
+
+  // Conversation context is validated like the rest of the contract, and a
+  // valid one reaches the handler (which then fails on the missing model).
+  const contextual = await raw("complete", {
+    mode: "paragraph",
+    text: "hello",
+    context: { role: "user", text: "Fix the parser" },
+  });
+  assert.equal(contextual.status, 500);
+  assert.equal(contextual.json.type, "rpc.internal");
 });
 
 test("long and unicode text are handled at the edge", async (t) => {

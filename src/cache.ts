@@ -36,6 +36,11 @@ export type CacheSettings = {
   harper?: { enabled: boolean };
   proselint?: { enabled: boolean };
   /**
+   * The last message of the session, serialized with its role. It changes the
+   * answer, so two requests with different context are never interchangeable.
+   */
+  context?: string;
+  /**
    * Model-decided context compaction. Only present when the option is on, so
    * a key written with it off is byte-identical to an older key. Requests
    * whose context is actually selected bypass the cache: the selected context
@@ -101,6 +106,10 @@ export function cacheSettingsKey(settings: CacheSettings): string {
       : null,
     settings.harper ? [settings.harper.enabled] : null,
     settings.proselint ? [settings.proselint.enabled] : null,
+    // Null without a message: a request without conversation context keeps a
+    // stable key, and an older serialized key (fewer entries) never collides
+    // with a new one.
+    settings.context ?? null,
     // Appended only when compaction is on: with the option off the serialized
     // key stays byte-identical to the pre-compaction one.
     ...(settings.contextCompaction

@@ -99,6 +99,28 @@ test("keys context compaction only when it is on", () => {
   );
 });
 
+test("keys the conversation context", () => {
+  const base = {
+    mode: "paragraph",
+    count: 2,
+    terse: false,
+    effort: "low",
+  } as const;
+  const none = cacheSettingsKey(base);
+  const user = cacheSettingsKey({ ...base, context: "user: Fix the parser" });
+  const assistant = cacheSettingsKey({
+    ...base,
+    context: "assistant: Fixed the lexer.",
+  });
+  assert.notEqual(none, user, "context changes the answer");
+  assert.notEqual(user, assistant, "the role and text are both keyed");
+  assert.equal(
+    user,
+    cacheSettingsKey({ ...base, context: "user: Fix the parser" }),
+    "the same context keys the same",
+  );
+});
+
 test("keys the effective model chain and paid order", () => {
   const smart: CacheModel = { providerID: "subq", modelID: "smart" };
   const quick: CacheModel = { providerID: "subq", modelID: "quick" };

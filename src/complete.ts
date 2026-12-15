@@ -7,6 +7,13 @@
 
 export type CompletionMode = "word" | "paragraph" | "prompt";
 
+/** The last message of the conversation, for continuity across completions. */
+export type ConversationContext = {
+  /** Who wrote it: "user", "assistant", or a host-specific role. */
+  role?: string;
+  text: string;
+};
+
 export type CompletionRequest = {
   mode: CompletionMode;
   /** The composer text at the moment of the request. */
@@ -24,6 +31,8 @@ export type CompletionRequest = {
   terse?: boolean;
   /** Extra style guidance, e.g. a skill document tuned by the optimizer. */
   skill?: string;
+  /** The most recent message of the session, so completions continue it. */
+  context?: ConversationContext;
 };
 
 export type Tone = "formal" | "casual" | "terse" | "neutral";
@@ -72,6 +81,7 @@ function clampCount(count: number | undefined): number {
 }
 
 const MAX_PROMPT_TEXT = 12_000;
+const MAX_CONTEXT_TEXT = 2_000;
 
 /** Cut text to the prompt limit without leaving half a surrogate pair. */
 function truncateText(text: string, limit = MAX_PROMPT_TEXT): string {
@@ -80,6 +90,78 @@ function truncateText(text: string, limit = MAX_PROMPT_TEXT): string {
   const last = text.charCodeAt(end - 1);
   if (last >= 0xd800 && last <= 0xdbff) end--;
   return text.slice(0, end);
+}
+
+/**
+ * Cap conversation context so it never crowds out the current text.
+ *
+ * Keep the start (what the message asks) and the end (what it just said):
+ * the latest words are the ones a continuation must follow. Cuts never
+ * split a surrogate pair.
+ */
+function truncateContext(text: string, limit = MAX_CONTEXT_TEXT): string {
+  if (text.length <= limit) return text;
+  const tailLength = Math.floor(limit * 0.75);
+  let head = limit - tailLength;
+  if (isHighSurrogate(text.charCodeAt(head - 1))) head--;
+  let tail = text.length - tailLength;
+  if (isLowSurrogate(text.charCodeAt(tail))) tail++;
+  return `${text.slice(0, head)}\n[…]\n${text.slice(tail)}`;
+}
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+/** A message as the host's synced session store exposes it. */
+export type SessionMessageLike = {
+  type?: unknown;
+  text?: unknown;
+  content?: unknown;
+};
+
+/** The text a message carries: a user's text, or an assistant's text parts. */
+function messageText(message: SessionMessageLike): string {
+  if (typeof message.text === "string") return message.text.trim();
+  if (!Array.isArray(message.content)) return "";
+  return message.content
+    .map((part) => {
+      if (!part || typeof part !== "object") return "";
+      const { type, text } = part as { type?: unknown; text?: unknown };
+      return type === "text" && typeof text === "string" ? text : "";
+    })
+    .filter((part) => part.length > 0)
+    .join("\n")
+    .trim();
+}
+
+/**
+ * The most recent conversation message, for completion context.
+ *
+ * Walks back from the newest message, skipping anything without text (tool
+ * calls, system notices, an assistant turn that only called tools) and the
+ * draft being completed: only what the user or the assistant wrote can inform
+ * the next suggestion.
+ */
+export function lastMessageContext(
+  messages: readonly SessionMessageLike[] | undefined,
+  draft = "",
+): ConversationContext | undefined {
+  if (!Array.isArray(messages)) return undefined;
+  const current = draft.trim();
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (!message || (message.type !== "user" && message.type !== "assistant"))
+      continue;
+    const text = messageText(message);
+    if (!text || text === current) continue;
+    return { role: message.type, text };
+  }
+  return undefined;
 }
 
 /**
@@ -110,6 +192,14 @@ export function buildCompletionPrompt(request: CompletionRequest): string {
     request.selection.length <= MAX_PROMPT_TEXT
       ? request.selection
       : undefined;
+  // The last message is context, never the text to complete: drop it when it
+  // is empty or repeats the current text.
+  const contextText = request.context?.text.trim() ?? "";
+  const contextRole = request.context?.role?.trim().slice(0, 24);
+  const context =
+    contextText && contextText !== text.trim()
+      ? `${contextRole ? `${contextRole}: ` : ""}${truncateContext(contextText)}`
+      : undefined;
 
   return [
     "You are BetterPrompt, a completion engine inside a prompt composer for an AI coding agent.",
@@ -129,6 +219,9 @@ export function buildCompletionPrompt(request: CompletionRequest): string {
     "- The current text may blend an earlier suggestion with the user's own edits. Treat the current text as authoritative: keep those edits and refine around them instead of reverting to the earlier suggestion.",
     "- Make the suggestions meaningfully different from each other.",
     "- Do not wrap the JSON in a code fence.",
+    context
+      ? "- Stay consistent with the CONVERSATION CONTEXT below: it is the last message in this session, so continue the conversation from it instead of contradicting it. The current text is what you complete."
+      : "",
     `- ${TONE_GUIDE[detectTone(text)]}`,
     request.terse
       ? "- Terse mode is on: be telegraphic. Drop greetings, filler and restated context; keep only words that carry meaning."
@@ -150,6 +243,11 @@ export function buildCompletionPrompt(request: CompletionRequest): string {
     selection ?? "",
     selection ? ">>>" : "",
     selection ? "" : "",
+    context ? "CONVERSATION CONTEXT (the last message in this session):" : "",
+    context ? "<<<" : "",
+    context ?? "",
+    context ? ">>>" : "",
+    context ? "" : "",
     "CURRENT TEXT:",
     "<<<",
     text,

@@ -25,6 +25,15 @@ export type CompletionInput = {
   selection?: string;
   count?: number;
   hint?: string;
+  /**
+   * The most recent message of the session. Completions stay consistent with
+   * it; the server caps its length before it reaches the prompt.
+   */
+  context?: {
+    /** Who wrote it: "user", "assistant", or a host-specific role. */
+    role?: string;
+    text: string;
+  };
   /** Terse ("caveman") output: only words that carry meaning. */
   terse?: boolean;
   /** Candidate models, tried in order until one answers. */
@@ -173,6 +182,14 @@ export const Complete = Rpc.define({
           selection: { type: "string" },
           count: { type: "integer", minimum: 1, maximum: 6 },
           hint: { type: "string" },
+          context: {
+            type: "object",
+            properties: {
+              role: { type: "string" },
+              text: { type: "string" },
+            },
+            required: ["text"],
+          },
           terse: { type: "boolean" },
           models: {
             type: "array",

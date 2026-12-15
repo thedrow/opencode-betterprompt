@@ -25,7 +25,11 @@ import {
   wordKey,
   type WordChange,
 } from "./autocorrect";
-import { combineSuggestions, completedWord } from "./complete";
+import {
+  combineSuggestions,
+  completedWord,
+  lastMessageContext,
+} from "./complete";
 import {
   DEFAULT_CONTEXT_COMPACTION_THRESHOLD,
   compactionThreshold,
@@ -1615,6 +1619,30 @@ export default Plugin.define({
       return data.session.root(session.id) !== session.id;
     }
 
+    /**
+     * The last message of the routed session, for conversation continuity.
+     *
+     * Reads the host's synced store, so it is synchronous and safe on every
+     * keystroke; a host without session history, a session whose messages are
+     * not loaded yet, or a message API that throws simply yields no context.
+     */
+    function conversationContext(
+      draft: string,
+    ): { role?: string; text: string } | undefined {
+      const session = ctx.sessions.current();
+      if (!session) return undefined;
+      try {
+        const data =
+          ctx.servers?.get?.(session.server.id)?.data ?? session.server?.data;
+        return lastMessageContext(
+          data?.session?.message?.list?.(session.id),
+          draft,
+        );
+      } catch {
+        return undefined;
+      }
+    }
+
     function flash(message: string, settings = false, duration = 1800) {
       setNotice({ text: message, settings });
       if (noticeTimer) clearTimeout(noticeTimer);
@@ -1843,6 +1871,7 @@ export default Plugin.define({
       count: number,
       hint?: string,
       paid?: boolean,
+      context?: { role?: string; text: string },
     ): string {
       const paidFirst = paidFirstFor(mode, paid);
       return cacheSettingsKey({
@@ -1871,6 +1900,11 @@ export default Plugin.define({
         },
         harper: { enabled: harperEnabled() },
         proselint: { enabled: proselintEnabled() },
+        // The conversation context changes the answer, so a batch generated
+        // with another last message is never served.
+        context: context
+          ? `${context.role ? `${context.role}: ` : ""}${context.text}`
+          : undefined,
         // Only on the key when on: with compaction off the serialized
         // settings stay byte-identical to the pre-compaction ones.
         contextCompaction: contextCompactionEnabled()
@@ -1922,7 +1956,10 @@ export default Plugin.define({
       paid?: boolean,
     ): CacheEntry | undefined {
       const { count, hint } = cacheContext(mode, auto);
-      const key = cacheKey(text, cacheSettings(mode, count, hint, paid));
+      const key = cacheKey(
+        text,
+        cacheSettings(mode, count, hint, paid, conversationContext(text)),
+      );
       return freshCacheEntry(key);
     }
 
@@ -2392,7 +2429,8 @@ export default Plugin.define({
         auto && continuous() && previous.length > 0
           ? previous.join("\n---\n")
           : undefined;
-      const settings = cacheSettings(mode, count, hint, options.paid);
+      const context = conversationContext(text);
+      const settings = cacheSettings(mode, count, hint, options.paid, context);
       const key = cacheKey(text, settings);
       // The selected context is decided server-side, so a compacted request
       // cannot be keyed by it: bypass the cache rather than risk serving a
@@ -2470,6 +2508,7 @@ export default Plugin.define({
           selection,
           count,
           hint,
+          context,
           terse: terse(),
           models,
           model: models[0],
@@ -2641,6 +2680,7 @@ export default Plugin.define({
           text: state.base,
           count: 1,
           hint: selected.join("\n---\n"),
+          context: conversationContext(state.base),
           terse: terse(),
           models,
           model: models[0],
