@@ -4806,7 +4806,37 @@ describe("BetterPrompt features", () => {
       expect(document.activeElement).toBe(input);
     });
 
-    it("never takes focus for an automatic hint", async () => {
+    it("keeps the box available while a confirm bar is showing", async () => {
+      behavior = createBehavior();
+      behavior.run("increase-effort");
+      behavior.run("increase-effort");
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-prompt");
+      await flush();
+
+      expect(
+        behavior.container.querySelector(".betterprompt-confirm"),
+      ).not.toBeNull();
+      const input = promptInput(behavior);
+      expect(input).not.toBeNull();
+      expect(input?.value).toBe("We fixed the login bug");
+
+      // Enter in the box serves the confirmation instead of editing.
+      input?.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await flush();
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+      expect(
+        behavior.container.querySelector(".betterprompt-confirm"),
+      ).toBeNull();
+    });
+
+    it("keeps the box visible but unfocused for an automatic hint", async () => {
       behavior = createBehavior({ continuous: true });
       behavior.complete.mockResolvedValue({
         suggestions: ["first suggestion"],
@@ -4818,7 +4848,39 @@ describe("BetterPrompt features", () => {
       expect(
         behavior.container.querySelector(".betterprompt-panel"),
       ).not.toBeNull();
-      expect(promptInput(behavior)).toBeNull();
+      const input = promptInput(behavior);
+      expect(input).not.toBeNull();
+      expect(input?.value).toBe("We fixed the login bug");
+      expect(document.activeElement).not.toBe(input);
+    });
+
+    it("re-syncs the box until the user edits it", async () => {
+      const current = await open();
+      const input = promptInput(current);
+      if (!input) throw new Error("the prompt box did not render");
+
+      // Untouched: a composer change refreshes the draft.
+      current.setText("composer changed");
+      await flush();
+      expect(input.value).toBe("composer changed");
+
+      // A box edit wins over later composer changes.
+      input.value = "typed in the box";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      current.setText("composer changed again");
+      await flush();
+      expect(input.value).toBe("typed in the box");
+
+      // Discarding re-syncs it with the composer.
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await flush();
+      expect(promptInput(current)?.value).toBe("composer changed again");
     });
 
     it("replaces the composer text on accept and never sends", async () => {
@@ -4840,7 +4902,8 @@ describe("BetterPrompt features", () => {
 
       expect(current.setText).toHaveBeenCalledWith("edited prompt");
       expect(current.send).not.toHaveBeenCalled();
-      expect(promptInput(current)).toBeNull();
+      // The panel stays open, so the box stays available with the new text.
+      expect(promptInput(current)?.value).toBe("edited prompt");
       expect(current.focus).toHaveBeenCalled();
     });
 
@@ -4924,7 +4987,8 @@ describe("BetterPrompt features", () => {
       await flush();
 
       expect(current.setText).not.toHaveBeenCalled();
-      expect(promptInput(current)).toBeNull();
+      // The box stays visible and goes back to the composer text.
+      expect(promptInput(current)?.value).toBe("We fixed the login bug");
       expect(current.focus).toHaveBeenCalled();
       expect(
         current.container.querySelector(".betterprompt-panel"),

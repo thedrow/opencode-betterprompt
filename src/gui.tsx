@@ -1219,15 +1219,17 @@ export default Plugin.define({
     const composer = () => ctx.screen.current()?.composer;
     const effort = () => effortLevels[effortIndex()] ?? effortLevels[0];
 
-    // The prompt box: a local editor for the composer text. It is the one
-    // place the panel takes focus, and only for a manual completion: an
-    // automatic hint must never steal focus from typing, and a pending
-    // confirm keeps Enter for itself.
+    // The prompt box: a local editor for the composer text. It shows whenever
+    // the panel is open, but takes focus only when the panel was opened by an
+    // explicit action (or the user clicks it): an automatic hint must never
+    // steal focus from typing.
     type PromptBoxState = {
       /** The text being edited. */
       draft: string;
       /** Earlier drafts, most recent last, for the box's own undo. */
       undo: string[];
+      /** The user typed in the box; composer edits no longer overwrite it. */
+      edited: boolean;
     };
     const [promptBox, setPromptBox] = createSignal<
       PromptBoxState | undefined
@@ -1240,18 +1242,42 @@ export default Plugin.define({
     const [controlMode, setControlMode] = createSignal<CompletionMode>("word");
     /** The prompt editor, used to tell its key events from the composer's. */
     let promptInput: HTMLTextAreaElement | undefined;
+    /** Whether the box should take focus as soon as it is in the document. */
+    let promptFocus = false;
 
-    function openPromptBox() {
-      // A box already open keeps the user's edits: a new request (from a
-      // chord or a control) must not reset the draft under them.
-      if (untrack(promptBox) !== undefined) return;
-      const text = composer()?.text() ?? "";
-      setPromptBox({ draft: text, undo: [] });
+    /** Put the caret at the end of the box and take focus. */
+    function focusPromptInput() {
+      if (!promptInput) return;
+      promptFocus = false;
+      promptInput.focus();
+      const end = promptInput.value.length;
+      promptInput.setSelectionRange(end, end);
     }
 
-    function closePromptBox(focusComposer = true) {
-      setPromptBox(undefined);
-      promptInput = undefined;
+    function openPromptBox(focus = false) {
+      if (focus) promptFocus = true;
+      // A box already open keeps the user's edits: a new request (from a
+      // chord or a control) must not reset the draft under them.
+      if (untrack(promptBox) === undefined) {
+        setPromptBox({
+          draft: composer()?.text() ?? "",
+          undo: [],
+          edited: false,
+        });
+      }
+      if (focus) focusPromptInput();
+    }
+
+    /**
+     * Drop the draft and go back to the composer text. The box stays open
+     * with the panel; focus goes back to the composer.
+     */
+    function resetPromptBox(focusComposer = true) {
+      setPromptBox(
+        untrack(panel).open
+          ? { draft: composer()?.text() ?? "", undo: [], edited: false }
+          : undefined,
+      );
       if (focusComposer) composer()?.focus();
     }
 
@@ -1264,6 +1290,7 @@ export default Plugin.define({
               ...box,
               undo: [...box.undo.slice(-49), box.draft],
               draft: value,
+              edited: true,
             },
       );
     }
@@ -1297,12 +1324,12 @@ export default Plugin.define({
         target.setText(after);
         setReplaced({ before, after });
       }
-      closePromptBox();
+      resetPromptBox();
     }
 
     /** Leave the composer untouched and give focus back. */
     function discardPrompt() {
-      closePromptBox();
+      resetPromptBox();
     }
 
     /** Put back the composer text from before the last replacement. */
@@ -1316,20 +1343,39 @@ export default Plugin.define({
       target.focus();
     }
 
-    // A manual completion opens the box again; closing the panel or asking
-    // for a confirmation takes it away (Enter then belongs to the confirm).
+    // The box belongs to the open panel: it appears with every hint, refresh
+    // and confirmation, and goes away when the panel closes. Only an explicit
+    // request focuses it (see openPromptBox).
     createEffect(
       on(
-        () => [panel().open, panel().confirm] as const,
-        ([open, confirm]) => {
+        () => panel().open,
+        (open) => {
           if (!open) {
             // Closing the panel under the box gives focus back to the prompt.
-            if (promptBox()) composer()?.focus();
+            const hadFocus =
+              promptInput !== undefined &&
+              typeof document !== "undefined" &&
+              document.activeElement === promptInput;
             setPromptBox(undefined);
             promptInput = undefined;
+            promptFocus = false;
+            if (hadFocus) composer()?.focus();
             return;
           }
-          if (confirm && promptBox()) closePromptBox();
+          if (untrack(promptBox) === undefined) openPromptBox();
+        },
+      ),
+    );
+
+    // Keep the box in step with the composer while the user has not touched
+    // it; an edit in the box wins until it is accepted, discarded or reopened.
+    createEffect(
+      on(
+        () => composer()?.text() ?? "",
+        (text) => {
+          const box = untrack(promptBox);
+          if (!box || box.edited || box.draft === text) return;
+          setPromptBox({ ...box, draft: text });
         },
       ),
     );
@@ -1528,6 +1574,24 @@ export default Plugin.define({
       }));
     }
 
+    /** Esc: serve a visible confirmation first, then dismiss the panel. */
+    function dismissFromKey() {
+      const state = untrack(panel);
+      // Esc on the Accept/Discard box discards this suggestion; the panel
+      // stays open with the rest of the batch.
+      if (state.confirmAccept !== undefined) {
+        discardPending();
+        return;
+      }
+      // Esc keeps the current chain for the pending prompt completion but
+      // still runs it with the chosen count; other confirmations cancel.
+      if (state.confirm && state.confirmPaid) {
+        confirmRequest(false);
+        return;
+      }
+      dismissPanel();
+    }
+
     /** The user closed the panel on purpose: continuous mode stays quiet. */
     function dismissPanel() {
       const state = untrack(panel);
@@ -1552,6 +1616,7 @@ export default Plugin.define({
       setPromptBox(undefined);
       setReplaced(undefined);
       promptInput = undefined;
+      promptFocus = false;
       // An in-flight correction belongs to the chat it was asked in.
       correctionGeneration++;
       clearFix();
@@ -2150,7 +2215,7 @@ export default Plugin.define({
 
       // A manual request brings the prompt box up, focused, with the text
       // the request is running on.
-      if (!auto) openPromptBox();
+      if (!auto) openPromptBox(true);
 
       const count = auto ? 1 : (options.count ?? countFor());
       // Continuous mode evolves an existing suggestion: give the model the
@@ -3186,22 +3251,7 @@ export default Plugin.define({
       editable: true,
       hidden: true,
       enabled: panel().open,
-      run: () => {
-        const state = untrack(panel);
-        // Esc on the Accept/Discard box discards this suggestion; the panel
-        // stays open with the rest of the batch.
-        if (state.confirmAccept !== undefined) {
-          discardPending();
-          return;
-        }
-        // Esc keeps the current chain for the pending prompt completion but
-        // still runs it with the chosen count; other confirmations cancel.
-        if (state.confirm && state.confirmPaid) {
-          confirmRequest(false);
-          return;
-        }
-        dismissPanel();
-      },
+      run: () => dismissFromKey(),
     }));
 
     command(() => ({
@@ -3700,7 +3750,8 @@ export default Plugin.define({
               </span>
             </div>
             {/* The prompt box: edit the composer text here and replace it,
-                never send it. Focus goes here once, for a manual completion. */}
+                never send it. It stays available in every panel state; only a
+                manual request (or a click) gives it focus. */}
             <Show when={promptBox()}>
               {(box) => (
                 <div class="betterprompt-prompt">
@@ -3708,12 +3759,12 @@ export default Plugin.define({
                     ref={(element) => {
                       promptInput = element;
                       // The ref runs before the field is in the document;
-                      // focus it once the current render has landed.
+                      // focus it once the current render has landed, and only
+                      // when this box was opened by an explicit action.
+                      if (!promptFocus) return;
                       queueMicrotask(() => {
                         if (promptInput !== element) return;
-                        element.focus();
-                        const end = element.value.length;
-                        element.setSelectionRange(end, end);
+                        focusPromptInput();
                       });
                     }}
                     class="betterprompt-prompt-input"
@@ -3725,25 +3776,29 @@ export default Plugin.define({
                     onKeyDown={(event) => {
                       if (event.isComposing) return;
                       if (event.key === "Enter" && !event.shiftKey) {
+                        event.preventDefault();
+                        event.stopPropagation();
                         // A pending confirm or Accept/Discard box owns Enter.
                         if (
                           panel().confirm ||
                           panel().confirmAccept !== undefined
-                        )
+                        ) {
+                          accept();
                           return;
-                        event.preventDefault();
-                        event.stopPropagation();
+                        }
                         acceptPrompt();
                         return;
                       }
                       if (event.key === "Escape") {
+                        event.preventDefault();
+                        event.stopPropagation();
                         if (
                           panel().confirm ||
                           panel().confirmAccept !== undefined
-                        )
+                        ) {
+                          dismissFromKey();
                           return;
-                        event.preventDefault();
-                        event.stopPropagation();
+                        }
                         discardPrompt();
                         return;
                       }
