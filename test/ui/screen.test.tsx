@@ -80,6 +80,15 @@ function settingsUi() {
         {props.children as never}
       </div>
     ),
+    Button: (props: SettingsProps) => (
+      <button
+        type="button"
+        disabled={props.disabled as boolean}
+        onClick={props.onClick as (event: MouseEvent) => void}
+      >
+        {props.children as never}
+      </button>
+    ),
     Switch: (props: SettingsProps) => (
       <input
         type="checkbox"

@@ -113,6 +113,16 @@ function settingsUi() {
         <div class="ui-row-control">{props.children as never}</div>
       </div>
     ),
+    Button: (props: SettingsProps) => (
+      <button
+        type="button"
+        class={props.class as string}
+        disabled={props.disabled as boolean}
+        onClick={props.onClick as (event: MouseEvent) => void}
+      >
+        {props.children as never}
+      </button>
+    ),
     Switch: (props: SettingsProps) => (
       <input
         type="checkbox"
@@ -4330,7 +4340,7 @@ describe("BetterPrompt features", () => {
       expect(behavior.personalize).not.toHaveBeenCalled();
       expect(button(settings, "Apply")?.disabled).toBe(true);
 
-      button(settings, "Personalize from my feedback")?.click();
+      button(settings, "Preview")?.click();
       await flush();
 
       expect(behavior.personalize).toHaveBeenCalledWith(
@@ -4356,6 +4366,54 @@ describe("BetterPrompt features", () => {
       expect(behavior.personalize).toHaveBeenLastCalledWith({
         action: "reset",
       });
+    });
+
+    it("renders the personalization row as text and real controls", async () => {
+      behavior = createBehavior();
+      const settings = behavior.renderSettings();
+      await flush();
+
+      const row = settings.querySelector<HTMLElement>(
+        '[data-id="personalize"]',
+      );
+      expect(row).toBeTruthy();
+      if (!row) return;
+      expect(row.textContent).not.toContain("[object Object]");
+      expect(row.querySelector(".ui-row-title")?.textContent).toBe(
+        "Personalize from my feedback",
+      );
+      expect(row.querySelector(".ui-row-description")?.textContent).toContain(
+        "Runs the optimizer over your feedback log",
+      );
+      // The long description belongs to the row's text block only: repeating
+      // it in the control slot is what squeezed the text into one word a line.
+      expect(row.querySelector(".ui-row-control")?.textContent).not.toContain(
+        "Runs the optimizer over your feedback log",
+      );
+      expect(button(settings, "Apply")).toBeTruthy();
+      expect(button(settings, "Reset")).toBeTruthy();
+    });
+
+    it("shows an object RPC rejection as its message, not [object Object]", async () => {
+      behavior = createBehavior();
+      behavior.personalize.mockRejectedValueOnce({
+        code: 500,
+        message: "personalization model unavailable",
+      });
+      const settings = behavior.renderSettings();
+      await flush();
+
+      // Click the row's first action (the preview trigger) whichever label it
+      // carries, so the test exercises the rejection path itself.
+      settings
+        .querySelector<HTMLElement>('[data-id="personalize"]')
+        ?.querySelector<HTMLButtonElement>("button")
+        ?.click();
+      await flush();
+
+      const row = textOf(settings, '[data-id="personalize"]');
+      expect(row).not.toContain("[object Object]");
+      expect(row).toContain("personalization model unavailable");
     });
 
     it("opens the model galleries", async () => {

@@ -145,6 +145,32 @@ function visibleIndices(state: PanelState): number[] {
     .filter((index) => !discarded.has(index));
 }
 
+/**
+ * A string for a value that came from the host or an RPC, so a rejected
+ * request or a malformed field never renders as "[object Object]".
+ */
+function textOf(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean")
+    return String(value);
+  if (value instanceof Error) return value.message;
+  if (value && typeof value === "object") {
+    const message = (value as { message?: unknown }).message;
+    if (typeof message === "string" && message.trim()) return message;
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return String(value);
+    }
+  }
+  return String(value);
+}
+
+/** The diff classes the stylesheet knows; anything else renders as unchanged. */
+function diffKind(kind: unknown): "same" | "added" | "removed" {
+  return kind === "added" || kind === "removed" ? kind : "same";
+}
+
 /** Accept a number (percent of the viewport) or a CSS length for the panel cap. */
 function parsePanelHeight(value: unknown): string {
   if (typeof value === "number" && Number.isFinite(value) && value > 0)
@@ -852,7 +878,7 @@ const CSS = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.betterprompt-settings-list { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.betterprompt-settings-list { display: flex; flex-direction: column; gap: 4px; font-size: 12px; min-width: 0; }
 .betterprompt-hotkey-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -864,12 +890,17 @@ const CSS = `
   border-radius: 4px;
   background: color-mix(in srgb, CanvasText 8%, transparent);
 }
-.betterprompt-settings-actions { display: flex; gap: 6px; }
+.betterprompt-settings-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.betterprompt-settings-actions > button { flex: none; white-space: nowrap; }
+.betterprompt-settings-actions-end { justify-content: flex-end; flex: none; }
+.betterprompt-settings-note { min-width: 0; overflow-wrap: anywhere; }
 .betterprompt-progress { height: 6px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, CanvasText 12%, transparent); }
 .betterprompt-progress > span { display: block; height: 100%; background: color-mix(in srgb, CanvasText 55%, transparent); transition: width 0.3s; }
 .betterprompt-diff {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
   max-height: 240px;
   overflow: auto;
   padding: 4px 6px;
@@ -4424,6 +4455,7 @@ export default Plugin.define({
      * keeps the pending proposal, this row only shows it.
      */
     function PersonalizationRow() {
+      const ui = ctx.ui;
       const [running, setRunning] = createSignal(false);
       const [preview, setPreview] = createSignal<
         PersonalizeOutput | undefined
@@ -4438,7 +4470,7 @@ export default Plugin.define({
             .rpc(Complete)
             .personalize(input)) as PersonalizeOutput;
         } catch (error) {
-          setMessage(error instanceof Error ? error.message : String(error));
+          setMessage(textOf(error));
           return undefined;
         }
       };
@@ -4455,7 +4487,7 @@ export default Plugin.define({
           });
           if (!result) return;
           setPreview(result.cases ? result : undefined);
-          if (result.notice) setMessage(result.notice);
+          if (result.notice) setMessage(textOf(result.notice));
         } finally {
           setRunning(false);
         }
@@ -4465,7 +4497,7 @@ export default Plugin.define({
         setRunning(true);
         try {
           const result = await call({ action: "apply" });
-          if (result?.notice) setMessage(result.notice);
+          if (result?.notice) setMessage(textOf(result.notice));
         } finally {
           setRunning(false);
         }
@@ -4476,67 +4508,64 @@ export default Plugin.define({
         try {
           const result = await call({ action: "reset" });
           setPreview(undefined);
-          if (result?.notice) setMessage(result.notice);
+          if (result?.notice) setMessage(textOf(result.notice));
         } finally {
           setRunning(false);
         }
       };
 
-      const score = (value: number | undefined) =>
-        value === undefined ? "?" : value.toFixed(2);
+      const score = (value: unknown) =>
+        typeof value === "number" && Number.isFinite(value)
+          ? value.toFixed(2)
+          : "?";
 
       return (
         <div class="betterprompt-settings-list">
-          <div>
-            Runs the optimizer over your feedback log and proposes extra style
-            rules. This spends model calls; nothing runs until you click.
-          </div>
-          <div class="betterprompt-settings-actions">
-            <button
-              type="button"
-              class="betterprompt-button"
+          <div class="betterprompt-settings-actions betterprompt-settings-actions-end">
+            <ui.Button
+              size="small"
               disabled={running()}
               onClick={() => void run()}
             >
-              {running() ? "Working…" : "Personalize from my feedback"}
-            </button>
-            <button
-              type="button"
-              class="betterprompt-button"
+              {running() ? "Working…" : "Preview"}
+            </ui.Button>
+            <ui.Button
+              size="small"
               disabled={running() || !preview()}
               onClick={() => void apply()}
             >
               Apply
-            </button>
-            <button
-              type="button"
-              class="betterprompt-button"
+            </ui.Button>
+            <ui.Button
+              size="small"
               disabled={running()}
               onClick={() => void reset()}
             >
               Reset
-            </button>
+            </ui.Button>
           </div>
-          <Show when={message()}>{(text) => <div>{text()}</div>}</Show>
+          <Show when={message()}>
+            {(text) => <div class="betterprompt-settings-note">{text()}</div>}
+          </Show>
           <Show when={preview()}>
             {(result) => (
               <>
-                <div>
-                  {result().cases} feedback cases · before{" "}
+                <div class="betterprompt-settings-note">
+                  {textOf(result().cases ?? "?")} feedback cases · before{" "}
                   {score(result().before)} → after {score(result().after)}
                 </div>
                 <div class="betterprompt-diff">
-                  <For each={result().diff ?? []}>
+                  <For each={Array.isArray(result().diff) ? result().diff : []}>
                     {(line) => (
                       <div
-                        class={`betterprompt-diff-line betterprompt-diff-${line.kind}`}
+                        class={`betterprompt-diff-line betterprompt-diff-${diffKind(line?.kind)}`}
                       >
-                        {line.kind === "added"
+                        {diffKind(line?.kind) === "added"
                           ? "+ "
-                          : line.kind === "removed"
+                          : diffKind(line?.kind) === "removed"
                             ? "- "
                             : "  "}
-                        {line.text}
+                        {textOf(line?.text)}
                       </div>
                     )}
                   </For>
