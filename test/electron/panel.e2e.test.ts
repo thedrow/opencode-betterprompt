@@ -70,7 +70,8 @@ test(
     await withHarness(t, skip, harness, async (app) => {
       await app.openChat();
       await app.openCached("empty batch", []);
-      assert.match(await app.panel.innerText(), /No results/);
+      assert.match(await app.panel.innerText(), /No suggestions found/);
+      assert.match(await app.panel.innerText(), /No suggestion to accept/);
       assert.equal(await app.page.locator(".betterprompt-card").count(), 0);
     });
   },
@@ -90,10 +91,18 @@ test(
 
       const cards = app.page.locator(".betterprompt-card");
       assert.equal(await cards.count(), 3);
-      // The counter says the batch came from the cache, not a model call.
+      // The header says the batch came from the cache, not a model call.
       assert.match(
-        await app.page.locator(".betterprompt-muted").first().innerText(),
-        /3 suggestions · cached/,
+        await app.page.locator(".betterprompt-status-line").innerText(),
+        /Cached · \d/,
+      );
+      assert.equal(
+        await app.page.locator(".betterprompt-badge-instant").count(),
+        1,
+      );
+      assert.match(
+        await app.page.locator(".betterprompt-suggestions-head").innerText(),
+        /Suggestions · 3/i,
       );
 
       const geometry = await app.page
@@ -174,25 +183,36 @@ test(
       const suggestions = Array.from({ length: 12 }, (_, i) => `option ${i}`);
       await app.openCached("page through me", suggestions);
 
-      const pageSize = await app.page
-        .locator(".betterprompt-cards")
-        .evaluate((list) => {
-          const height = list.getBoundingClientRect().height;
-          const row =
-            list.querySelector(".betterprompt-card")?.getBoundingClientRect()
-              .height ?? 0;
-          return Math.max(1, Math.floor(height / row));
-        });
-      const counter = () =>
-        app.page.locator(".betterprompt-muted").nth(1).innerText();
-      assert.equal(await counter(), "1/12");
+      // The list shows one page of rows at a time; the page size is however
+      // many 40px rows fit in it.
+      const pageSize = await app.page.locator(".betterprompt-card").count();
+      assert.ok(pageSize >= 1 && pageSize < 12, `page size ${pageSize}`);
+      const pages = Math.ceil(12 / pageSize);
+      const indicator = () =>
+        app.page.locator(".betterprompt-page-indicator").innerText();
+      assert.equal(await indicator(), `Page 1 / ${pages}`);
+      assert.equal(
+        await app.page
+          .locator('button[aria-label="Previous page"]')
+          .isDisabled(),
+        true,
+      );
 
       await app.page.keyboard.press("ArrowRight");
-      assert.equal(await counter(), `${1 + pageSize}/12`);
+      assert.equal(await indicator(), `Page 2 / ${pages}`);
       for (let i = 0; i < 20; i++) await app.page.keyboard.press("ArrowRight");
-      assert.equal(await counter(), "12/12");
+      assert.equal(await indicator(), `Page ${pages} / ${pages}`);
+      assert.equal(
+        await app.page.locator('button[aria-label="Next page"]').isDisabled(),
+        true,
+      );
       await app.page.keyboard.press("ArrowLeft");
-      assert.equal(await counter(), `${Math.max(1, 12 - pageSize)}/12`);
+      assert.equal(await indicator(), `Page ${pages - 1} / ${pages}`);
+      await app.page.locator('button[aria-label="Previous page"]').click();
+      assert.equal(
+        await indicator(),
+        `Page ${Math.max(1, pages - 2)} / ${pages}`,
+      );
     });
   },
 );
@@ -221,7 +241,28 @@ test(
       // Marking alone does not accept: the composer still holds the prompt.
       assert.equal(await app.composer.innerText(), "page me");
 
+      // Enter combines into the plugin's prompt box; the composer waits.
       await app.page.keyboard.press("Enter");
+      await app.page.waitForFunction(
+        () =>
+          document.querySelector<HTMLTextAreaElement>(
+            ".betterprompt-prompt-input",
+          )?.value === "page me one three",
+        undefined,
+        { timeout: 15_000 },
+      );
+      assert.match(await app.panel.innerText(), /combined from 2 suggestions/);
+      assert.match(await app.panel.innerText(), /Combined prompt ready/);
+      assert.equal(
+        await app.page.locator(".betterprompt-card-selected").count(),
+        0,
+      );
+      assert.equal(await app.composer.innerText(), "page me");
+
+      // The explicit Send action hands it to the composer and closes.
+      await app.page
+        .locator('.betterprompt-bar [data-action="primary"]')
+        .click();
       await app.page.waitForFunction(
         () =>
           document.querySelector(
@@ -230,7 +271,7 @@ test(
         undefined,
         { timeout: 15_000 },
       );
-      assert.equal(await app.panel.count(), 0, "the panel closes on accept");
+      assert.equal(await app.panel.count(), 0, "the panel closes on send");
       // The combine went through the real model RPC with both marks as hint;
       // the empty answer falls back to the local distinct-delta merge.
       const combine = app
@@ -252,8 +293,8 @@ test(
       await app.openChat();
       await app.openCached("cache me", ["cached one", "cached two"]);
       assert.match(
-        await app.page.locator(".betterprompt-muted").first().innerText(),
-        /cached/,
+        await app.page.locator(".betterprompt-status-line").innerText(),
+        /Cached/,
       );
       await app.page.keyboard.press("Escape");
       assert.equal(await app.panel.count(), 0);
@@ -264,8 +305,8 @@ test(
       await app.panel.waitFor({ timeout: 30_000 });
       assert.equal(await app.page.locator(".betterprompt-card").count(), 2);
       assert.match(
-        await app.page.locator(".betterprompt-muted").first().innerText(),
-        /cached/,
+        await app.page.locator(".betterprompt-status-line").innerText(),
+        /Cached/,
       );
       assert.equal(
         app.rpcsSince(mark).filter((rpc) => rpc.method === "cacheGet").length,

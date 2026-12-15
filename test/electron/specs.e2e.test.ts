@@ -155,8 +155,8 @@ test(
         .first()
         .waitFor({ timeout: 30_000 });
       assert.match(
-        await app.page.locator(".betterprompt-muted").first().innerText(),
-        /cached/,
+        await app.page.locator(".betterprompt-status-line").innerText(),
+        /Cached/,
       );
       await app.page.keyboard.press("Escape");
       await app.page.waitForFunction(
@@ -190,8 +190,8 @@ test(
         .first()
         .waitFor({ timeout: 30_000 });
       assert.match(
-        await app.page.locator(".betterprompt-muted").first().innerText(),
-        /cached/,
+        await app.page.locator(".betterprompt-status-line").innerText(),
+        /Cached/,
       );
       assert.equal(
         ours(app.rpcsSince(mark)).length,
@@ -315,7 +315,12 @@ test(
     await withHarness(t, skip, harness, async (app) => {
       await app.openChat();
       await app.openCached("legend check", ["one", "two", "three"]);
-      const hint = () => app.page.locator(".betterprompt-hint").innerText();
+      // The keys are drawn as keycaps and the labels are capitalized by the
+      // stylesheet, so read the text the legend holds, not the rendered one.
+      const hint = () =>
+        app.page
+          .locator(".betterprompt-hint")
+          .evaluate((legend) => legend.textContent ?? "");
       const openLegend = await hint();
       for (const hotkey of legendHotkeys({ suggestions: 3 })) {
         assert.ok(

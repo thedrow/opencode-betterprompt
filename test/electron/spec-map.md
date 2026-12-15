@@ -59,6 +59,10 @@ has no model credentials.
 | No recommendation at low effort | SKIP: low effort skips the sqlite cache, so a batch cannot be seeded without a model call; `test/ui/panel.test.tsx` covers the rule |
 | A long suggestion scrolls in the preview | E2E `a long suggestion scrolls inside the fixed panel` (`specs.e2e.test.ts`) |
 | Paging clamps at both ends | E2E `pages through a long batch with the arrow keys and clamps at both ends` (`panel.e2e.test.ts`) |
+| A combined prompt is restored or sent explicitly | E2E `marks suggestions for multi-select and accepts the combined text` covers Send; SKIP for Restore: `test/ui/features.test.tsx` (`panel design > multi-select`) covers Restore, Esc and Ctrl+Z |
+| Enter adds the edit and Undo takes it back | SKIP: not driven in the desktop app yet; `test/ui/features.test.tsx` (`panel design > preview editor`) covers it |
+| Esc discards the edit | SKIP: as above |
+| A refresh leaves the editor focused | SKIP: as above (`panel design > focus`) |
 | Marks are kept in order and combined | E2E `marks suggestions for multi-select and accepts the combined text` (`panel.e2e.test.ts`) |
 | A click outside dismisses | E2E `a click outside dismisses the panel` (`specs.e2e.test.ts`) |
 
