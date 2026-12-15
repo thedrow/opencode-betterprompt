@@ -176,7 +176,7 @@ function parsePanelHeight(value: unknown): string {
   if (typeof value === "number" && Number.isFinite(value) && value > 0)
     return `${Math.min(100, value)}vh`;
   if (typeof value === "string" && value.trim()) return value.trim();
-  return "25vh";
+  return "50vh";
 }
 
 function parseEffortLevels(value: unknown): EffortLevel[] {
@@ -282,28 +282,28 @@ const INITIAL: PanelState = {
 const CSS = `
 .betterprompt-panel {
   width: min(960px, calc(100% - 24px));
-  margin: 0 auto 8px;
-  padding: 7px 9px;
+  margin: 0 auto 10px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 11px;
-  line-height: 1.35;
+  gap: 7px;
+  font-size: 13px;
+  line-height: 1.45;
   color: CanvasText;
   background: color-mix(in srgb, Canvas 92%, transparent);
   border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
-  border-radius: 10px;
+  border-radius: 12px;
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
   backdrop-filter: blur(12px);
   /* Fixed height: the panel never resizes between completions. */
-  height: var(--betterprompt-panel-height, 25vh);
+  height: var(--betterprompt-panel-height, 50vh);
   overflow: hidden;
 }
 .betterprompt-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 28px;
+  gap: 8px;
+  min-height: 32px;
   flex: none;
   /* The header holds many chips plus the actions. On a narrow window it
      must clip and shrink instead of wrapping and pushing the fixed-height
@@ -330,12 +330,12 @@ const CSS = `
   justify-content: center;
   flex: none;
   /* A solid chip with a filled mark, not a tinted outline: the panel is
-     11px, and a hairline glyph at that size read as a smudge. Every color
+     13px, and a hairline glyph at that size read as a smudge. Every color
      is a literal so the mark looks the same on every host theme; a system
      color such as AccentColor follows the OS accent instead. */
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
   opacity: 1;
   color: #ffffff;
   background: #5b5bd6;
@@ -344,8 +344,8 @@ const CSS = `
 }
 .betterprompt-logo svg {
   display: block;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   /* Paint from CSS rather than presentation attributes: any host rule on the
      svg element outranks an attribute and would flood or erase the drawing.
      The paths draw with fills, so a host rule setting svg fill cannot erase
@@ -356,10 +356,10 @@ const CSS = `
 .betterprompt-logo .betterprompt-logo-ferrule { fill: #c7d2fe; }
 .betterprompt-logo .betterprompt-logo-spark { fill: #fcd34d; }
 .betterprompt-badge {
-  padding: 0 6px;
+  padding: 0 7px;
   border-radius: 999px;
   font-weight: 600;
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   background: color-mix(in srgb, CanvasText 10%, transparent);
@@ -369,11 +369,11 @@ const CSS = `
 .betterprompt-confirm {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex: none;
-  padding: 4px 8px;
-  border-radius: 6px;
-  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 13px;
   font-weight: 600;
   color: color-mix(in srgb, #e5a50d 85%, CanvasText);
   background: color-mix(in srgb, #e5a50d 12%, transparent);
@@ -381,22 +381,22 @@ const CSS = `
 }
 .betterprompt-confirm kbd {
   font: inherit;
-  font-size: 11px;
-  padding: 0 5px;
-  border-radius: 4px;
+  font-size: 12px;
+  padding: 0 6px;
+  border-radius: 5px;
   border: 1px solid color-mix(in srgb, CanvasText 30%, transparent);
   background: color-mix(in srgb, CanvasText 8%, transparent);
 }
 .betterprompt-confirm-count {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   margin-left: auto;
 }
 .betterprompt-confirm-count .betterprompt-button {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
-  padding: 0 6px;
+  padding: 0 7px;
   opacity: 1;
 }
 /* The Accept/Discard box: compact, inside the panel, never focuses itself. */
@@ -408,11 +408,11 @@ const CSS = `
 .betterprompt-accept-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   margin-left: auto;
 }
 .betterprompt-accept .betterprompt-button {
-  padding: 0 8px;
+  padding: 0 9px;
   font-weight: 650;
   opacity: 1;
   border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
@@ -432,33 +432,33 @@ const CSS = `
   align-items: center;
   flex: none;
   gap: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: color-mix(in srgb, CanvasText 5%, transparent);
 }
 .betterprompt-hint {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 4px 14px;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 6px 18px;
   align-items: center;
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.65;
   color: color-mix(in srgb, CanvasText 85%, transparent);
   /* Fixed height in every panel state: the legend never resizes between
      states, it scrolls instead. */
   flex: none;
   box-sizing: border-box;
-  height: 6em;
+  height: 7em;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: thin;
-  padding: 3px 0 5px;
+  padding: 4px 0 6px;
 }
 .betterprompt-key {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px 5px;
+  gap: 3px 6px;
   min-width: 0;
 }
 /* A hotkey that does nothing in this state stays on screen, muted and after
@@ -473,11 +473,11 @@ const CSS = `
 }
 .betterprompt-hint kbd {
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
-  line-height: 1.5;
-  padding: 1px 6px;
-  border-radius: 4px;
+  line-height: 1.55;
+  padding: 2px 7px;
+  border-radius: 5px;
   color: AccentColor;
   border: 1px solid color-mix(in srgb, AccentColor 55%, transparent);
   background: color-mix(in srgb, AccentColor 15%, transparent);
@@ -492,10 +492,10 @@ const CSS = `
 .betterprompt-controls {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   flex: none;
   min-width: 0;
-  padding: 2px 0;
+  padding: 3px 0;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
@@ -503,19 +503,19 @@ const CSS = `
 .betterprompt-control {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex: none;
-  min-height: 20px;
+  min-height: 24px;
 }
 .betterprompt-control-label {
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   opacity: 0.5;
 }
 .betterprompt-control-value {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   min-width: 4ch;
   opacity: 0.8;
@@ -523,8 +523,8 @@ const CSS = `
 .betterprompt-slider {
   appearance: none;
   -webkit-appearance: none;
-  width: 84px;
-  height: 18px;
+  width: 96px;
+  height: 20px;
   margin: 0;
   background: transparent;
   cursor: pointer;
@@ -542,9 +542,9 @@ const CSS = `
 .betterprompt-slider::-webkit-slider-thumb {
   appearance: none;
   -webkit-appearance: none;
-  width: 12px;
-  height: 12px;
-  margin-top: -5px;
+  width: 14px;
+  height: 14px;
+  margin-top: -6px;
   border-radius: 50%;
   border: 1px solid color-mix(in srgb, CanvasText 45%, transparent);
   background: Canvas;
@@ -565,8 +565,8 @@ const CSS = `
   background: #4c8dff;
 }
 .betterprompt-slider::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   border: 1px solid color-mix(in srgb, CanvasText 45%, transparent);
   background: Canvas;
@@ -574,58 +574,58 @@ const CSS = `
 .betterprompt-stepper {
   display: inline-flex;
   align-items: center;
-  gap: 1px;
-  border-radius: 4px;
+  gap: 2px;
+  border-radius: 5px;
   background: color-mix(in srgb, CanvasText 6%, transparent);
 }
 .betterprompt-stepper output {
   min-width: 2ch;
   text-align: center;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
 .betterprompt-stepper-button {
   all: unset;
   cursor: pointer;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   display: grid;
   place-items: center;
-  border-radius: 4px;
-  font-size: 12px;
+  border-radius: 5px;
+  font-size: 13px;
   line-height: 1;
 }
 .betterprompt-stepper-button:hover { background: color-mix(in srgb, CanvasText 12%, transparent); }
 .betterprompt-stepper-button:disabled { opacity: 0.35; cursor: default; }
-.betterprompt-toggles { gap: 8px; }
+.betterprompt-toggles { gap: 10px; }
 .betterprompt-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
 }
-.betterprompt-toggle-label { font-size: 10px; opacity: 0.72; }
+.betterprompt-toggle-label { font-size: 11px; opacity: 0.72; }
 .betterprompt-prompt {
   display: flex;
   align-items: flex-end;
-  gap: 6px;
+  gap: 8px;
   flex: none;
   min-width: 0;
 }
 .betterprompt-prompt-input {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 22px;
-  max-height: 44px;
+  min-height: 26px;
+  max-height: 52px;
   resize: none;
   font: inherit;
-  font-size: 12px;
-  line-height: 1.4;
-  padding: 4px 7px;
+  font-size: 13px;
+  line-height: 1.45;
+  padding: 5px 9px;
   color: CanvasText;
   background: color-mix(in srgb, Canvas 65%, transparent);
   border: 1px solid color-mix(in srgb, CanvasText 24%, transparent);
-  border-radius: 6px;
+  border-radius: 7px;
   outline: none;
 }
 .betterprompt-prompt-input:focus {
@@ -635,15 +635,15 @@ const CSS = `
 .betterprompt-prompt-actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   flex: none;
 }
 .betterprompt-prompt-actions .betterprompt-button {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 650;
-  padding: 2px 6px;
+  padding: 3px 8px;
   border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
-  border-radius: 4px;
+  border-radius: 5px;
   opacity: 0.9;
 }
 .betterprompt-prompt-accept {
@@ -657,18 +657,18 @@ const CSS = `
 .betterprompt-replaced { gap: 6px; }
 .betterprompt-replaced-undo { font-weight: 650; }
 .betterprompt-settings-list kbd {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  padding: 0 4px;
-  border-radius: 3px;
+  padding: 0 5px;
+  border-radius: 4px;
   color: AccentColor;
   border: 1px solid color-mix(in srgb, AccentColor 55%, transparent);
   background: color-mix(in srgb, AccentColor 15%, transparent);
 }
 .betterprompt-spinner {
   flex: none;
-  width: 9px;
-  height: 9px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
   border: 2px solid color-mix(in srgb, CanvasText 20%, transparent);
   border-top-color: CanvasText;
@@ -681,30 +681,30 @@ const CSS = `
 .betterprompt-button {
   all: unset;
   cursor: pointer;
-  padding: 1px 5px;
-  border-radius: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
   opacity: 0.75;
-  font-size: 12px;
+  font-size: 13px;
 }
 .betterprompt-button:hover { background: color-mix(in srgb, CanvasText 10%, transparent); opacity: 1; }
 .betterprompt-cards {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   overflow-y: auto;
   min-height: 0;
   flex: 1 1 auto;
-  padding-right: 2px;
+  padding-right: 3px;
 }
 .betterprompt-card {
   all: unset;
   cursor: pointer;
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: flex-start;
   flex: none;
-  padding: 4px 8px;
-  border-radius: 6px;
+  padding: 6px 10px;
+  border-radius: 7px;
   border: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
   background: color-mix(in srgb, CanvasText 3%, transparent);
 }
@@ -722,12 +722,12 @@ const CSS = `
 }
 .betterprompt-check {
   flex: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
   display: grid;
   place-items: center;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   color: #1b1b1b;
   background: #e5a50d;
@@ -749,7 +749,7 @@ const CSS = `
   background: color-mix(in srgb, #e5484d 18%, transparent);
 }
 .betterprompt-fix {
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
   justify-content: center;
   max-width: 72ch;
@@ -758,7 +758,7 @@ const CSS = `
 .betterprompt-fix-pair {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
 }
 /* The original word is the one that was wrong: red and struck through. */
 .betterprompt-fix-from {
@@ -773,16 +773,16 @@ const CSS = `
 .betterprompt-fix-kept {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
   max-width: 40ch;
   color: color-mix(in srgb, CanvasText 65%, transparent);
 }
 .betterprompt-fix-kept-label {
   flex: none;
-  padding: 0 5px;
+  padding: 0 6px;
   border-radius: 999px;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -792,7 +792,7 @@ const CSS = `
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: pre;
-  font-size: 11px;
+  font-size: 12px;
   opacity: 0.8;
 }
 .betterprompt-card-recommended {
@@ -805,9 +805,9 @@ const CSS = `
 .betterprompt-recommended {
   flex: none;
   align-self: flex-start;
-  padding: 0 4px;
+  padding: 0 5px;
   border-radius: 999px;
-  font-size: 8px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -818,18 +818,18 @@ const CSS = `
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10px;
+  font-size: 11px;
   flex: none;
   color: color-mix(in srgb, #2fbf71 70%, CanvasText);
 }
 .betterprompt-index {
   flex: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
   display: grid;
   place-items: center;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   background: color-mix(in srgb, CanvasText 10%, transparent);
 }
@@ -845,26 +845,26 @@ const CSS = `
   max-height: 28%;
   min-height: 0;
   overflow: auto;
-  padding: 4px 6px;
-  border-radius: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
   white-space: pre-wrap;
   word-break: break-word;
   background: color-mix(in srgb, CanvasText 4%, transparent);
   opacity: 0.85;
 }
-.betterprompt-empty { padding: 6px 4px; font-style: italic; }
+.betterprompt-empty { padding: 8px 6px; font-style: italic; }
 .betterprompt-ghost {
   font-style: italic;
   opacity: 0.55;
 }
 .betterprompt-notice {
   width: fit-content;
-  margin: 0 auto 6px;
-  padding: 4px 12px;
+  margin: 0 auto 8px;
+  padding: 5px 14px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
+  gap: 10px;
+  font-size: 13px;
   color: CanvasText;
   background: color-mix(in srgb, Canvas 92%, transparent);
   border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
@@ -878,23 +878,23 @@ const CSS = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.betterprompt-settings-list { display: flex; flex-direction: column; gap: 4px; font-size: 12px; min-width: 0; }
+.betterprompt-settings-list { display: flex; flex-direction: column; gap: 5px; font-size: 13px; min-width: 0; }
 .betterprompt-hotkey-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 4px 18px;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 5px 20px;
 }
 .betterprompt-settings-list code {
-  font-size: 11px;
-  padding: 1px 4px;
-  border-radius: 4px;
+  font-size: 12px;
+  padding: 2px 5px;
+  border-radius: 5px;
   background: color-mix(in srgb, CanvasText 8%, transparent);
 }
-.betterprompt-settings-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.betterprompt-settings-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .betterprompt-settings-actions > button { flex: none; white-space: nowrap; }
 .betterprompt-settings-actions-end { justify-content: flex-end; flex: none; }
 .betterprompt-settings-note { min-width: 0; overflow-wrap: anywhere; }
-.betterprompt-progress { height: 6px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, CanvasText 12%, transparent); }
+.betterprompt-progress { height: 7px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, CanvasText 12%, transparent); }
 .betterprompt-progress > span { display: block; height: 100%; background: color-mix(in srgb, CanvasText 55%, transparent); transition: width 0.3s; }
 .betterprompt-diff {
   display: flex;
@@ -903,15 +903,15 @@ const CSS = `
   max-width: 100%;
   max-height: 240px;
   overflow: auto;
-  padding: 4px 6px;
-  border-radius: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: 12px;
   white-space: pre-wrap;
   word-break: break-word;
   background: color-mix(in srgb, CanvasText 4%, transparent);
 }
-.betterprompt-diff-line { padding: 0 3px; border-radius: 3px; }
+.betterprompt-diff-line { padding: 0 4px; border-radius: 4px; }
 .betterprompt-diff-same { opacity: 0.65; }
 .betterprompt-diff-added { color: color-mix(in srgb, #2fbf71 85%, CanvasText); background: color-mix(in srgb, #2fbf71 10%, transparent); }
 .betterprompt-diff-removed { color: color-mix(in srgb, #e5484d 85%, CanvasText); background: color-mix(in srgb, #e5484d 10%, transparent); }
@@ -4657,11 +4657,11 @@ export default Plugin.define({
             <ui.SettingsRow
               id="panel-height"
               title="Completion panel height"
-              description="Fixed height of the completion panel: 25vh is 25% of the screen, and the preview scrolls inside it. Accepts any CSS length. Set panelHeight in opencode.json to persist."
+              description="Fixed height of the completion panel: 50vh is half the screen, and the preview scrolls inside it. Accepts any CSS length. Set panelHeight in opencode.json to persist."
             >
               <ui.TextInput
                 label="Panel height"
-                placeholder="25vh"
+                placeholder="50vh"
                 value={panelHeight()}
                 onInput={(value) => setPanelHeight(parsePanelHeight(value))}
               />
@@ -4983,7 +4983,7 @@ export default Plugin.define({
         {
           id: "panel-height",
           title: "Completion panel height",
-          keywords: "height size panel screen 25vh",
+          keywords: "height size panel screen 50vh",
         },
         {
           id: "continuous",

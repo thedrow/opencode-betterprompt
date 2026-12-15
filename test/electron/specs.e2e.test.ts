@@ -260,10 +260,10 @@ test(
         geometry.preview.scroll > geometry.preview.client,
         "the long suggestion overflows the preview",
       );
-      // A fixed 25vh panel plus padding and border, not a panel grown by text.
+      // A fixed 50vh panel plus padding and border, not a panel grown by text.
       assert.ok(
-        geometry.height >= geometry.viewport * 0.24 &&
-          geometry.height <= geometry.viewport * 0.32,
+        geometry.height >= geometry.viewport * 0.48 &&
+          geometry.height <= geometry.viewport * 0.58,
         `panel stays fixed (${geometry.height} of ${geometry.viewport})`,
       );
     });

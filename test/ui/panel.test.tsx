@@ -231,14 +231,14 @@ describe("BetterPrompt UI", () => {
       const svg = mark?.querySelector("svg");
       if (!mark || !svg) throw new Error("the panel has no logo");
 
-      // The panel's font-size is 11px, so an em-sized mark rendered at 14px
+      // The panel's font-size is 13px, so an em-sized mark rendered at 14px
       // of hairline stroke and was invisible in the app. Pin it in px.
       const box = getComputedStyle(mark);
       expect(px(box.width)).toBeGreaterThanOrEqual(28);
       expect(px(box.height)).toBeGreaterThanOrEqual(28);
       expect(box.opacity).toBe("1");
       // A solid chip, not a wash over the panel: the mark has to read as a
-      // logo at 11px, and a 16% tint of an unresolved accent color vanished.
+      // logo at 13px, and a 16% tint of an unresolved accent color vanished.
       expect(box.backgroundColor).toBe("#5b5bd6");
       expect(box.color).toBe("#ffffff");
       expect(px(box.borderTopWidth)).toBeGreaterThanOrEqual(1);
@@ -813,7 +813,7 @@ describe("BetterPrompt UI", () => {
     expect(panel?.querySelector(".betterprompt-preview")).not.toBeNull();
   });
 
-  it("defaults the fixed panel height to 25vh", async () => {
+  it("defaults the fixed panel height to 50vh", async () => {
     behavior = createBehavior();
     behavior.setText("We fixed the login bug");
 
@@ -824,7 +824,24 @@ describe("BetterPrompt UI", () => {
       behavior.container
         .querySelector(".betterprompt-panel")
         ?.getAttribute("style"),
-    ).toContain("--betterprompt-panel-height: 25vh");
+    ).toContain("--betterprompt-panel-height: 50vh");
+  });
+
+  it("keeps the 50vh default in the stylesheet and the legend scrollable", () => {
+    behavior = createBehavior();
+    const entry = behavior.added.find((item) => item.component === Style);
+    if (!entry) throw new Error("the plugin did not register its stylesheet");
+    const css = entry.props as string;
+
+    // The CSS fallback covers a panel rendered without the inline height.
+    expect(css).toContain("height: var(--betterprompt-panel-height, 50vh)");
+
+    // The legend stays a fixed-height scroller, so the larger type never
+    // pushes the panel apart: only its content scrolls.
+    const legend = /\.betterprompt-hint\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(legend).toContain("overflow-y: auto");
+    expect(legend).toMatch(/height:\s*[\d.]+em/);
+    expect(legend).toContain("flex: none");
   });
 
   it("closes the panel with the close button", async () => {

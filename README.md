@@ -90,7 +90,7 @@ ordering.
         "autoWordDelay": 900,
         "refreshDelay": 700,
         "count": 2,
-        "panelHeight": "25vh",
+        "panelHeight": "50vh",
         "continuous": false,
         "continuousEffort": "medium",
         "quickModel": "provider/cheap-model",
@@ -151,8 +151,8 @@ ordering.
   you edit (default `700`).
 - `count` - how many alternatives to request (default 2). Each effort level can
   set its own `count`.
-- `panelHeight` - fixed height of the completion panel (default `25vh`, i.e.
-  25% of the screen); the preview scrolls inside it. A number means percent of
+- `panelHeight` - fixed height of the completion panel (default `50vh`, i.e.
+  half the screen); the preview scrolls inside it. A number means percent of
   the viewport height; a string is any CSS length.
 - `continuous` - keep the suggestion in step with the prompt as you type
   (default `false`). Text changes trigger a debounced refresh
