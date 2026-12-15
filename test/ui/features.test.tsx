@@ -382,6 +382,15 @@ function button(container: HTMLElement, label: string | RegExp) {
   );
 }
 
+/**
+ * Accept the active suggestion through the Accept/Discard box: Enter opens
+ * the box, Enter again applies it.
+ */
+function accept(current: Behavior) {
+  current.run("accept-suggestion");
+  current.run("accept-suggestion");
+}
+
 describe("BetterPrompt features", () => {
   let behavior: Behavior | undefined;
 
@@ -1679,8 +1688,100 @@ describe("BetterPrompt features", () => {
         );
       cards[1].click();
 
+      // The card opens the Accept/Discard box; Accept applies it.
+      expect(current.setText).not.toHaveBeenCalledWith("second suggestion");
+      button(current.container, "Accept")?.click();
+
       expect(current.setText).toHaveBeenCalledWith("second suggestion");
       expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
+    });
+
+    it("asks before applying and applies on the next Enter", async () => {
+      const current = await open();
+
+      current.run("accept-suggestion");
+
+      expect(
+        current.container.querySelector(".betterprompt-accept"),
+      ).not.toBeNull();
+      expect(current.setText).not.toHaveBeenCalledWith("first suggestion");
+
+      current.run("accept-suggestion");
+
+      expect(current.setText).toHaveBeenCalledWith("first suggestion");
+      expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
+    });
+
+    it("discards on Esc without inserting and hides the card", async () => {
+      const current = await open();
+
+      current.run("accept-suggestion");
+      current.run("dismiss-suggestion");
+
+      expect(current.setText).not.toHaveBeenCalledWith("first suggestion");
+      expect(
+        current.container.querySelector(".betterprompt-accept"),
+      ).toBeNull();
+      const cards = [
+        ...current.container.querySelectorAll(".betterprompt-card"),
+      ];
+      expect(cards).toHaveLength(1);
+      expect(cards[0].textContent).toContain("second suggestion");
+      // The panel stays open with the rest of the batch.
+      expect(
+        current.container.querySelector(".betterprompt-panel"),
+      ).not.toBeNull();
+    });
+
+    it("discards from the Discard button", async () => {
+      const current = await open();
+
+      current.container
+        .querySelector<HTMLButtonElement>(".betterprompt-card")
+        ?.click();
+      button(current.container, "Discard")?.click();
+
+      expect(current.setText).not.toHaveBeenCalledWith("first suggestion");
+      expect(
+        current.container.querySelectorAll(".betterprompt-card"),
+      ).toHaveLength(1);
+    });
+
+    it("shows the No results state once every suggestion is discarded", async () => {
+      const current = await open();
+
+      for (let i = 0; i < 2; i++) {
+        current.run("accept-suggestion");
+        current.run("dismiss-suggestion");
+      }
+
+      expect(
+        current.container.querySelectorAll(".betterprompt-card"),
+      ).toHaveLength(0);
+      expect(textOf(current.container, ".betterprompt-empty")).toContain(
+        "No results",
+      );
+    });
+
+    it("never lets the Accept/Discard buttons take focus", async () => {
+      const current = await open();
+      current.run("accept-suggestion");
+
+      const buttons = [
+        ...current.container.querySelectorAll<HTMLButtonElement>(
+          ".betterprompt-accept button",
+        ),
+      ];
+      expect(buttons).toHaveLength(2);
+      for (const item of buttons) {
+        expect(item.tabIndex).toBe(-1);
+        const event = new MouseEvent("mousedown", {
+          bubbles: true,
+          cancelable: true,
+        });
+        item.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(true);
+      }
     });
 
     it("regenerates the suggestions", async () => {
@@ -1923,6 +2024,7 @@ describe("BetterPrompt features", () => {
       });
 
       current.run("accept-suggestion");
+      current.run("accept-suggestion");
       await flush();
 
       expect(current.setText).toHaveBeenCalledWith(
@@ -1933,6 +2035,49 @@ describe("BetterPrompt features", () => {
       expect(input.hint).toContain("by retrying the request.");
       expect(input.hint).toContain("with a timeout.");
       expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
+    });
+
+    it("asks once before applying a combined result", async () => {
+      const current = await openMulti([
+        "We fixed the login bug by retrying the request.",
+        "We fixed the login bug with a timeout.",
+      ]);
+      click(current, 0, { ctrlKey: true });
+      click(current, 1, { ctrlKey: true });
+
+      current.run("accept-suggestion");
+
+      expect(
+        current.container.querySelector(".betterprompt-accept"),
+      ).not.toBeNull();
+      // No combine request yet: discarding must not spend a model call.
+      expect(current.complete).toHaveBeenCalledTimes(1);
+      expect(current.setText).not.toHaveBeenCalled();
+
+      current.run("accept-suggestion");
+      await flush();
+
+      expect(current.setText).toHaveBeenCalledWith("combined by the model");
+      expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
+    });
+
+    it("keeps the marks when a combined result is discarded", async () => {
+      const current = await openMulti([
+        "We fixed the login bug by retrying the request.",
+        "We fixed the login bug with a timeout.",
+      ]);
+      click(current, 0, { ctrlKey: true });
+      click(current, 1, { ctrlKey: true });
+
+      current.run("accept-suggestion");
+      current.run("dismiss-suggestion");
+
+      expect(marked(current)).toBe(2);
+      expect(current.setText).not.toHaveBeenCalled();
+      expect(current.complete).toHaveBeenCalledTimes(1);
+      expect(
+        current.container.querySelector(".betterprompt-panel"),
+      ).not.toBeNull();
     });
 
     it("falls back to the distinct-delta merge when combining fails", async () => {
@@ -1947,6 +2092,7 @@ describe("BetterPrompt features", () => {
       click(current, 2, { ctrlKey: true });
       current.complete.mockRejectedValueOnce(new Error("combine failed"));
 
+      current.run("accept-suggestion");
       current.run("accept-suggestion");
       await flush();
 
@@ -1981,6 +2127,7 @@ describe("BetterPrompt features", () => {
       expect(marked(current)).toBe(2);
 
       current.run("accept-suggestion");
+      current.run("accept-suggestion");
       await flush();
 
       expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
@@ -2001,6 +2148,7 @@ describe("BetterPrompt features", () => {
       );
 
       current.run("accept-suggestion");
+      current.run("accept-suggestion");
       await flush();
 
       expect(current.command("toggle-combine-paid").title).toBe(
@@ -2017,6 +2165,7 @@ describe("BetterPrompt features", () => {
       click(current, 0, { ctrlKey: true });
       click(current, 1, { ctrlKey: true });
 
+      current.run("accept-suggestion");
       current.run("accept-suggestion");
       await flush();
 
@@ -2042,6 +2191,7 @@ describe("BetterPrompt features", () => {
       click(current, 1, { ctrlKey: true });
       current.complete.mockRejectedValueOnce(new Error("combine failed"));
 
+      current.run("accept-suggestion");
       current.run("accept-suggestion");
       await flush();
 
@@ -2095,6 +2245,7 @@ describe("BetterPrompt features", () => {
         "first suggestion",
       );
       current.run("accept-suggestion");
+      current.run("accept-suggestion");
 
       expect(current.setText).toHaveBeenCalledWith("first suggestion");
       expect(current.complete).toHaveBeenCalledTimes(1);
@@ -2108,6 +2259,7 @@ describe("BetterPrompt features", () => {
       click(current, 0, { ctrlKey: true });
       click(current, 1, { ctrlKey: true });
 
+      current.run("accept-suggestion");
       current.run("accept-suggestion");
       await flush();
 
@@ -2131,6 +2283,7 @@ describe("BetterPrompt features", () => {
       click(current, 0, { ctrlKey: true });
       click(current, 1, { ctrlKey: true });
 
+      current.run("accept-suggestion");
       current.run("accept-suggestion");
       await flush();
 
@@ -2157,6 +2310,7 @@ describe("BetterPrompt features", () => {
       click(off, 0, { ctrlKey: true });
       click(off, 1, { ctrlKey: true });
       off.run("accept-suggestion");
+      off.run("accept-suggestion");
       await flush();
 
       const normal = keys(off.complete.mock.calls[1][0].models);
@@ -2177,6 +2331,7 @@ describe("BetterPrompt features", () => {
       expect(textOf(paid.container, ".betterprompt-badge-paid")).toContain(
         "combine · paid",
       );
+      paid.run("accept-suggestion");
       paid.run("accept-suggestion");
       await flush();
 
@@ -3109,7 +3264,7 @@ describe("BetterPrompt features", () => {
     it("enter (accept-suggestion command) accepts into the composer", async () => {
       const current = await openPanel();
 
-      current.run("accept-suggestion");
+      accept(current);
 
       expect(current.setText).toHaveBeenCalledWith("first suggestion");
       expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
@@ -4317,7 +4472,7 @@ describe("BetterPrompt features", () => {
     it("records an accepted suggestion as a positive event", async () => {
       const current = await open();
 
-      current.run("accept-suggestion");
+      accept(current);
 
       expect(events()).toHaveLength(1);
       expect(events()[0]).toMatchObject({
@@ -4346,6 +4501,7 @@ describe("BetterPrompt features", () => {
         model: { providerID: "subq", modelID: "savant" },
       });
 
+      current.run("accept-suggestion");
       current.run("accept-suggestion");
       await flush();
 
@@ -4376,6 +4532,41 @@ describe("BetterPrompt features", () => {
       const current = await open();
       current.run("next-suggestion");
 
+      current.run("dismiss-suggestion");
+
+      expect(events()).toHaveLength(1);
+      expect(events()[0]).toMatchObject({
+        action: "skip",
+        index: 1,
+        recommended: false,
+        suggestion: "second suggestion",
+        weight: 1,
+      });
+    });
+
+    it("records a discarded suggestion as a skip and hides it", async () => {
+      const current = await open();
+
+      current.run("accept-suggestion");
+      current.run("dismiss-suggestion");
+
+      expect(events()).toHaveLength(1);
+      expect(events()[0]).toMatchObject({
+        action: "skip",
+        index: 0,
+        recommended: true,
+        suggestion: "first suggestion",
+        weight: 3,
+      });
+      expect(cards(current)).toHaveLength(1);
+      expect(current.setText).not.toHaveBeenCalledWith("first suggestion");
+    });
+
+    it("records a discarded second suggestion with the ordinary weight", async () => {
+      const current = await open();
+      current.run("next-suggestion");
+
+      current.run("accept-suggestion");
       current.run("dismiss-suggestion");
 
       expect(events()).toHaveLength(1);
@@ -4424,7 +4615,7 @@ describe("BetterPrompt features", () => {
     it("records nothing when feedback is disabled", async () => {
       const current = await open(undefined, { feedback: false });
 
-      current.run("accept-suggestion");
+      accept(current);
 
       expect(events()).toEqual([]);
     });
@@ -4442,7 +4633,7 @@ describe("BetterPrompt features", () => {
       toggle.checked = false;
       toggle.dispatchEvent(new Event("change", { bubbles: true }));
 
-      current.run("accept-suggestion");
+      accept(current);
 
       expect(events()).toEqual([]);
     });
@@ -4463,7 +4654,7 @@ describe("BetterPrompt features", () => {
       input.value = changed;
       input.dispatchEvent(new Event("input", { bubbles: true }));
 
-      current.run("accept-suggestion");
+      accept(current);
 
       expect(readFileSync(changed, "utf8")).toContain('"action":"accept"');
       expect(existsSync(configured)).toBe(false);

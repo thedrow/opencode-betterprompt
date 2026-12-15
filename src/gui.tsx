@@ -91,6 +91,12 @@ type PanelState = {
   confirm?: boolean;
   /** The confirm asks whether to use paid models for this prompt. */
   confirmPaid?: boolean;
+  /** A suggestion is waiting for the Accept/Discard box, by batch index. */
+  confirmAccept?: number;
+  /** The Accept/Discard box is for a multi-select combine. */
+  confirmCombine?: boolean;
+  /** Batch indices discarded in this panel: hidden and not offered again. */
+  discarded: number[];
 };
 
 type EffortLevel = {
@@ -128,6 +134,16 @@ const DEFAULT_FREE_MODEL = "subq/subq-savant-1.4";
 
 /** Suggestions per page when the cards list cannot be measured. */
 const PAGE_SIZE = 5;
+
+/** The suggestion indices still on screen: everything not discarded. */
+function visibleIndices(state: PanelState): number[] {
+  if (state.discarded.length === 0)
+    return state.suggestions.map((_, index) => index);
+  const discarded = new Set(state.discarded);
+  return state.suggestions
+    .map((_, index) => index)
+    .filter((index) => !discarded.has(index));
+}
 
 /** Accept a number (percent of the viewport) or a CSS length for the panel cap. */
 function parsePanelHeight(value: unknown): string {
@@ -234,6 +250,7 @@ const INITIAL: PanelState = {
   index: 0,
   selected: [],
   base: "",
+  discarded: [],
 };
 
 const CSS = `
@@ -355,6 +372,34 @@ const CSS = `
   font-weight: 700;
   padding: 0 6px;
   opacity: 1;
+}
+/* The Accept/Discard box: compact, inside the panel, never focuses itself. */
+.betterprompt-accept {
+  color: color-mix(in srgb, #4c8dff 85%, CanvasText);
+  background: color-mix(in srgb, #4c8dff 10%, transparent);
+  border-color: color-mix(in srgb, #4c8dff 45%, transparent);
+}
+.betterprompt-accept-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.betterprompt-accept .betterprompt-button {
+  padding: 0 8px;
+  font-weight: 650;
+  opacity: 1;
+  border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
+}
+.betterprompt-accept-yes {
+  color: color-mix(in srgb, #2fbf71 85%, CanvasText);
+  border-color: color-mix(in srgb, #2fbf71 55%, transparent) !important;
+  background: color-mix(in srgb, #2fbf71 14%, transparent);
+}
+.betterprompt-accept-no {
+  color: color-mix(in srgb, #e5484d 85%, CanvasText);
+  border-color: color-mix(in srgb, #e5484d 45%, transparent) !important;
+  background: color-mix(in srgb, #e5484d 10%, transparent);
 }
 .betterprompt-actions {
   display: inline-flex;
@@ -1133,16 +1178,22 @@ export default Plugin.define({
         selected: [],
         cached: false,
         confirm: false,
+        confirmAccept: undefined,
+        confirmCombine: false,
+        discarded: [],
       }));
     }
 
     /** The user closed the panel on purpose: continuous mode stays quiet. */
     function dismissPanel() {
       const state = untrack(panel);
+      const visible = visibleIndices(state);
+      const index = visible.includes(state.index) ? state.index : visible[0];
       recordFeedback(
         "skip",
         state,
-        state.suggestions[state.index] ?? state.suggestions[0],
+        index !== undefined ? state.suggestions[index] : undefined,
+        index,
       );
       dismissed = true;
       closePanel();
@@ -1345,6 +1396,7 @@ export default Plugin.define({
         duration: undefined,
         cached: true,
         confirm: false,
+        discarded: [],
       }));
       if (entry.notice) flash(entry.notice, true, 6000);
       return true;
@@ -1742,6 +1794,7 @@ export default Plugin.define({
           base: text,
           confirm: true,
           confirmPaid: !paid,
+          discarded: [],
         });
         return;
       }
@@ -1803,6 +1856,7 @@ export default Plugin.define({
         eta: estimate(mode),
         duration: undefined,
         cached: false,
+        discarded: [],
       });
 
       // Word mode gets an instant dictionary hint: aspell answers in
@@ -1945,6 +1999,9 @@ export default Plugin.define({
           index: 0,
           cached: false,
           confirm: false,
+          confirmAccept: undefined,
+          confirmCombine: false,
+          discarded: [],
         }));
       };
       const models = combineModelChain(state.mode);
@@ -2038,22 +2095,40 @@ export default Plugin.define({
       });
     }
 
-    function accept(index = untrack(panel).index) {
+    /**
+     * Open the Accept/Discard box for a suggestion. Nothing is applied until
+     * the box is accepted, so a stray Enter or click cannot rewrite the
+     * prompt. A multi-selection confirms the combined result instead.
+     */
+    function openConfirm(index: number) {
       const state = untrack(panel);
-      if (state.confirm) {
-        confirmRequest(state.confirmPaid ? true : undefined);
+      if (!state.suggestions[index] || state.discarded.includes(index)) return;
+      setPanel((now) => ({
+        ...now,
+        index,
+        confirmAccept: index,
+        confirmCombine: now.selected.length > 1,
+      }));
+    }
+
+    /** Apply what the Accept/Discard box is asking about. */
+    function applyPending() {
+      const state = untrack(panel);
+      const index = state.confirmAccept;
+      if (index === undefined) return;
+      const target = composer();
+      if (!target) return;
+      if (state.confirmCombine) {
+        setPanel((now) => ({
+          ...now,
+          confirmAccept: undefined,
+          confirmCombine: false,
+        }));
+        void acceptCombined(state, target);
         return;
       }
       const suggestion = state.suggestions[index];
       if (!suggestion) return;
-      const target = composer();
-      if (!target) return;
-      // Zero or one mark keeps the single-select behavior: accept the active
-      // card. Two or more marks are merged into one combined text.
-      if (state.selected.length > 1) {
-        void acceptCombined(state, target);
-        return;
-      }
       recordFeedback("accept", state, suggestion, index);
       suppressText = suggestion;
       target.setText(suggestion);
@@ -2061,31 +2136,87 @@ export default Plugin.define({
       closePanel();
     }
 
+    /**
+     * Drop the pending suggestion: record the skip, hide the card for the rest
+     * of the batch and move the active card to the next one on screen. The
+     * panel stays open; an emptied batch shows the No results state.
+     */
+    function discardPending() {
+      const state = untrack(panel);
+      const index = state.confirmAccept;
+      if (index === undefined) return;
+      // Discarding a combined result keeps the marks and the cards: the box
+      // only asked whether to apply the merge, so nothing else is cleared.
+      if (state.confirmCombine) {
+        setPanel((now) => ({
+          ...now,
+          confirmAccept: undefined,
+          confirmCombine: false,
+        }));
+        return;
+      }
+      recordFeedback("skip", state, state.suggestions[index], index);
+      setPanel((now) => {
+        const remaining = visibleIndices(now).filter((item) => item !== index);
+        const next =
+          remaining.find((item) => item > index) ??
+          remaining[remaining.length - 1] ??
+          0;
+        return {
+          ...now,
+          confirmAccept: undefined,
+          confirmCombine: false,
+          discarded: [...now.discarded, index],
+          selected: now.selected.filter((item) => item !== index),
+          index: next,
+        };
+      });
+    }
+
+    function accept(index = untrack(panel).index) {
+      const state = untrack(panel);
+      if (state.confirm) {
+        confirmRequest(state.confirmPaid ? true : undefined);
+        return;
+      }
+      // Enter on the open box applies it; the box is the only way through.
+      if (state.confirmAccept !== undefined) {
+        applyPending();
+        return;
+      }
+      const suggestion = state.suggestions[index];
+      if (!suggestion) return;
+      if (!composer()) return;
+      openConfirm(index);
+    }
+
     function select(index: number) {
       setPanel((state) => ({ ...state, index }));
     }
 
     function cycle(delta: number) {
-      setPanel((state) =>
-        state.suggestions.length > 0
-          ? {
-              ...state,
-              index:
-                (state.index + delta + state.suggestions.length) %
-                state.suggestions.length,
-            }
-          : state,
-      );
+      setPanel((state) => {
+        const visible = visibleIndices(state);
+        if (visible.length === 0) return state;
+        const at = visible.indexOf(state.index);
+        const position = at >= 0 ? at : 0;
+        const index =
+          visible[(position + delta + visible.length) % visible.length];
+        return { ...state, index };
+      });
     }
 
     /** Move the selection by `delta`, clamped to the first and last suggestion. */
     function move(delta: number) {
       setPanel((state) => {
-        if (state.suggestions.length === 0) return state;
-        const index = Math.max(
+        const visible = visibleIndices(state);
+        if (visible.length === 0) return state;
+        const at = visible.indexOf(state.index);
+        const position = Math.max(
           0,
-          Math.min(state.suggestions.length - 1, state.index + delta),
+          Math.min(visible.length - 1, (at >= 0 ? at : 0) + delta),
         );
+        const index = visible[position];
         return index === state.index ? state : { ...state, index };
       });
       revealSelected();
@@ -2538,7 +2669,12 @@ export default Plugin.define({
           key === "ArrowRight")
       ) {
         const state = untrack(panel);
-        if (!state.open || state.confirm || state.suggestions.length === 0)
+        if (
+          !state.open ||
+          state.confirm ||
+          state.confirmAccept !== undefined ||
+          state.suggestions.length === 0
+        )
           return;
         const target = composer();
         if (!target || !composerIsActive(target)) return;
@@ -2627,7 +2763,10 @@ export default Plugin.define({
       bind: "tab",
       editable: true,
       hidden: true,
-      enabled: panel().open && panel().suggestions.length > 0,
+      enabled:
+        panel().open &&
+        panel().confirmAccept === undefined &&
+        panel().suggestions.length > 0,
       run: () => cycle(1),
     }));
 
@@ -2638,7 +2777,10 @@ export default Plugin.define({
       bind: "shift+tab",
       editable: true,
       hidden: true,
-      enabled: panel().open && panel().suggestions.length > 0,
+      enabled:
+        panel().open &&
+        panel().confirmAccept === undefined &&
+        panel().suggestions.length > 0,
       run: () => cycle(-1),
     }));
 
@@ -2651,7 +2793,9 @@ export default Plugin.define({
       hidden: true,
       enabled:
         panel().open &&
-        (panel().suggestions.length > 0 || panel().confirm === true),
+        (panel().confirmAccept !== undefined ||
+          panel().confirm === true ||
+          visibleIndices(panel()).length > 0),
       run: () => accept(),
     }));
 
@@ -2662,7 +2806,10 @@ export default Plugin.define({
       bind: "ctrl+shift+enter",
       editable: true,
       hidden: true,
-      enabled: panel().open && panel().suggestions.length > 0,
+      enabled:
+        panel().open &&
+        panel().confirmAccept === undefined &&
+        panel().suggestions.length > 0,
       run: () => {
         if (Date.now() - toggleHandledAt < 250) return;
         toggleSelected();
@@ -2679,6 +2826,12 @@ export default Plugin.define({
       enabled: panel().open,
       run: () => {
         const state = untrack(panel);
+        // Esc on the Accept/Discard box discards this suggestion; the panel
+        // stays open with the rest of the batch.
+        if (state.confirmAccept !== undefined) {
+          discardPending();
+          return;
+        }
         // Esc keeps the current chain for the pending prompt completion but
         // still runs it with the chosen count; other confirmations cancel.
         if (state.confirm && state.confirmPaid) {
@@ -2976,23 +3129,24 @@ export default Plugin.define({
           </>
         );
       };
-      const recommendedReason = () =>
-        panel().suggestions.length > 0
-          ? recommendationReason(
-              effort().name,
-              panel().suggestions.length,
-              panel().base,
-            )
+      const recommendedReason = () => {
+        const indices = visible();
+        return indices.length > 0 && indices[0] === 0
+          ? recommendationReason(effort().name, indices.length, panel().base)
           : undefined;
+      };
 
       const [tick, setTick] = createSignal(0);
+      // The cards still on screen: discarded ones are hidden for this batch.
+      const visible = () => visibleIndices(panel());
       // "?" expands the contextual legend to the full list for one look.
       const [showAllHotkeys, setShowAllHotkeys] = createSignal(false);
       const legend = () =>
         legendHotkeys({
           confirm: panel().confirm === true,
+          accept: panel().confirmAccept !== undefined,
           selected: panel().selected.length,
-          suggestions: panel().suggestions.length,
+          suggestions: visible().length,
           loading: panel().loading,
           error: panel().error !== undefined,
           showAll: showAllHotkeys(),
@@ -3024,7 +3178,7 @@ export default Plugin.define({
             return `${(elapsedMs / 1000).toFixed(1)}s · slower than usual`;
           return `${(elapsedMs / 1000).toFixed(1)}s / ~${(Math.max(eta, elapsedMs) / 1000).toFixed(1)}s`;
         }
-        const count = state.suggestions.length;
+        const count = visibleIndices(state).length;
         if (state.cached)
           return `${count} suggestion${count === 1 ? "" : "s"} · cached`;
         if (state.error !== undefined || state.duration === undefined)
@@ -3074,11 +3228,12 @@ export default Plugin.define({
                 when={
                   !panel().loading &&
                   panel().error === undefined &&
-                  panel().suggestions.length > 0
+                  visible().length > 0
                 }
               >
                 <span class="betterprompt-muted">
-                  {panel().index + 1}/{panel().suggestions.length}
+                  {Math.max(1, visible().indexOf(panel().index) + 1)}/
+                  {visible().length}
                 </span>
               </Show>
               <Show when={combinePaid()}>
@@ -3217,6 +3372,46 @@ export default Plugin.define({
                 </span>
               </div>
             </Show>
+            <Show when={panel().confirmAccept !== undefined}>
+              <div
+                class="betterprompt-confirm betterprompt-accept"
+                role="dialog"
+                aria-label={
+                  panel().confirmCombine
+                    ? "Apply the combined suggestion?"
+                    : "Apply this suggestion?"
+                }
+              >
+                <span>
+                  {panel().confirmCombine
+                    ? "Apply combined suggestion?"
+                    : "Apply this suggestion?"}
+                </span>
+                <span class="betterprompt-accept-actions">
+                  <button
+                    type="button"
+                    class="betterprompt-button betterprompt-accept-yes"
+                    tabIndex={-1}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => applyPending()}
+                  >
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    class="betterprompt-button betterprompt-accept-no"
+                    tabIndex={-1}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => discardPending()}
+                  >
+                    Discard
+                  </button>
+                </span>
+                <span class="betterprompt-muted">
+                  <kbd>Enter</kbd> accept · <kbd>Esc</kbd> discard
+                </span>
+              </div>
+            </Show>
             <Show
               when={
                 panel().error !== undefined && panel().suggestions.length === 0
@@ -3233,39 +3428,45 @@ export default Plugin.define({
             >
               <For each={panel().suggestions}>
                 {(suggestion, index) => (
-                  <button
-                    type="button"
-                    class="betterprompt-card"
-                    classList={{
-                      "betterprompt-card-active": index() === panel().index,
-                      "betterprompt-card-selected": isSelected(index()),
-                      "betterprompt-card-recommended":
-                        index() === 0 && recommendedReason() !== undefined,
-                    }}
-                    tabIndex={-1}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={(event) => {
-                      // Ctrl/Cmd+click marks a card instead of accepting it.
-                      if (event.ctrlKey || event.metaKey) {
-                        toggleSelected(index());
-                        return;
-                      }
-                      accept(index());
-                    }}
-                    onMouseEnter={() => select(index())}
-                    title={suggestion}
-                  >
-                    <span class="betterprompt-index">{index() + 1}</span>
-                    <Show when={isSelected(index())}>
-                      <span class="betterprompt-check" aria-hidden="true">
-                        ✓
+                  <Show when={!panel().discarded.includes(index())}>
+                    <button
+                      type="button"
+                      class="betterprompt-card"
+                      classList={{
+                        "betterprompt-card-active": index() === panel().index,
+                        "betterprompt-card-selected": isSelected(index()),
+                        "betterprompt-card-recommended":
+                          index() === 0 && recommendedReason() !== undefined,
+                      }}
+                      tabIndex={-1}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={(event) => {
+                        // Ctrl/Cmd+click marks a card instead of accepting it.
+                        if (event.ctrlKey || event.metaKey) {
+                          toggleSelected(index());
+                          return;
+                        }
+                        openConfirm(index());
+                      }}
+                      onMouseEnter={() => select(index())}
+                      title={suggestion}
+                    >
+                      <span class="betterprompt-index">{index() + 1}</span>
+                      <Show when={isSelected(index())}>
+                        <span class="betterprompt-check" aria-hidden="true">
+                          ✓
+                        </span>
+                      </Show>
+                      <span class="betterprompt-text">
+                        {display(suggestion)}
                       </span>
-                    </Show>
-                    <span class="betterprompt-text">{display(suggestion)}</span>
-                    <Show when={index() === 0 && recommendedReason()}>
-                      <span class="betterprompt-recommended">Recommended</span>
-                    </Show>
-                  </button>
+                      <Show when={index() === 0 && recommendedReason()}>
+                        <span class="betterprompt-recommended">
+                          Recommended
+                        </span>
+                      </Show>
+                    </button>
+                  </Show>
                 )}
               </For>
               <Show
@@ -3273,7 +3474,7 @@ export default Plugin.define({
                   !panel().loading &&
                   !panel().confirm &&
                   panel().error === undefined &&
-                  panel().suggestions.length === 0
+                  visible().length === 0
                 }
               >
                 <div class="betterprompt-empty betterprompt-muted">

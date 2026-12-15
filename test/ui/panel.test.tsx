@@ -371,6 +371,14 @@ describe("BetterPrompt UI", () => {
     expect(card).not.toBeNull();
     card?.click();
 
+    // The card opens the Accept/Discard box; nothing is inserted yet.
+    expect(behavior.setText).not.toHaveBeenCalledWith(
+      "We fixed the login bug by retrying the request.",
+    );
+    behavior.container
+      .querySelector<HTMLButtonElement>(".betterprompt-accept-yes")
+      ?.click();
+
     expect(behavior.setText).toHaveBeenCalledWith(
       "We fixed the login bug by retrying the request.",
     );
@@ -418,6 +426,9 @@ describe("BetterPrompt UI", () => {
 
     behavior.container
       .querySelector<HTMLButtonElement>(".betterprompt-card")
+      ?.click();
+    behavior.container
+      .querySelector<HTMLButtonElement>(".betterprompt-accept-yes")
       ?.click();
 
     expect(behavior.setText).toHaveBeenCalledWith("I receive");

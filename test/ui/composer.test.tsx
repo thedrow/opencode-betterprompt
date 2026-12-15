@@ -130,6 +130,10 @@ describe("BetterPrompt composer", () => {
     behavior.container
       .querySelector<HTMLButtonElement>(".betterprompt-card")
       ?.click();
+    // Applying now goes through the Accept/Discard box.
+    behavior.container
+      .querySelector<HTMLButtonElement>(".betterprompt-accept-yes")
+      ?.click();
 
     // Accepting writes the full completed text into the composer.
     expect(behavior.setText).toHaveBeenCalledWith(

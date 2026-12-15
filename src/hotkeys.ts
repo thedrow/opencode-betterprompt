@@ -32,6 +32,8 @@ export const HOTKEY_GROUPS: readonly HotkeyGroup[] = [
 export type LegendState = {
   /** A prompt completion is waiting for Enter (confirm) or Esc (cancel). */
   confirm?: boolean;
+  /** The Accept/Discard box is open for a suggestion. */
+  accept?: boolean;
   /** How many suggestions are marked for multi-select. */
   selected?: number;
   /** How many suggestions are on screen. */
@@ -184,6 +186,7 @@ function legendEntries(...labels: string[]): readonly HotkeyDoc[] {
  */
 export function legendHotkeys(state: LegendState = {}): readonly HotkeyDoc[] {
   if (state.showAll) return HOTKEYS;
+  if (state.accept) return legendEntries("accept", "close");
   if (state.confirm) return legendEntries("accept", "close", "count");
   if ((state.selected ?? 0) > 0) return legendEntries("accept", "multi-select");
   if ((state.suggestions ?? 0) > 0)
