@@ -6,7 +6,7 @@ Name every BetterPrompt binding once and show the applicable subset in the panel
 
 ## Requirements
 ### Requirement: The panel legend is contextual
-The panel SHALL list only the keys that apply to its current state: the completion chords when idle, navigation/accept/multi-select/page/retry/close while suggestions are open, accept/close/count while confirming, accept/multi-select while a multi-selection exists, and retry/close while loading or after an error.
+The panel legend SHALL always list every key and SHALL put the keys that apply to its current state first, with the rest muted: the completion chords when idle, navigation/accept/multi-select/page/retry/close while suggestions are open (plus edit once a suggestion is previewed), accept/close/count while confirming, accept/multi-select while one suggestion is marked (plus close and count once two are), accept/newline/close in the preview editor, accept/close/undo while a combined or added prompt is ready, and retry/close while loading or after an error.
 
 #### Scenario: The open suggestion legend shows navigation
 - **WHEN** a batch of suggestions is open
@@ -17,7 +17,7 @@ The panel SHALL list only the keys that apply to its current state: the completi
 - **THEN** the legend shows accept, close and count keys only.
 
 ### Requirement: The question mark toggles the full list
-The header SHALL have a `?` button that shows the whole hotkey list regardless of state and toggles back to the contextual view, with `aria-pressed` reflecting the state.
+The legend SHALL have a `?` button that marks the whole hotkey list as relevant regardless of state and toggles back to the contextual view, with `aria-pressed` reflecting the state.
 
 #### Scenario: The question mark shows every hotkey
 - **WHEN** the user clicks `?`

@@ -7,41 +7,49 @@ Show the state of a completion, make a batch readable, pageable, markable and co
 ## Requirements
 ### Requirement: The panel reports loading, results, empty and error states
 The suggestions panel SHALL stay open for a manual request and SHALL show, in
-order of possibility: a spinner with elapsed time and an ETA while a batch runs,
-one full-width card per suggestion, a `No results` row for an empty batch, and
-the error text with a retry/close legend when a request fails.
+order of possibility: skeleton rows and a spinner with elapsed time and an ETA
+while a batch runs, one full-width row per suggestion, a `No suggestions found`
+state with Change mode and Retry actions for an empty batch, and a
+`Generation failed` state with the error text and Change model and Retry
+actions when a request fails. A bar under the panel SHALL name what Enter and
+Esc do in the current state and offer the same two actions as buttons.
 
 #### Scenario: Loading shows a spinner, elapsed time and an ETA
 - **WHEN** a completion request is running
-- **THEN** the panel shows a spinner and an elapsed / estimated time readout
-- **AND** the legend offers retry and close.
+- **THEN** the panel shows skeleton rows, a spinner and an elapsed / estimated time readout
+- **AND** the legend offers retry and close
+- **AND** the bar offers Cancel, which closes the panel, and Stop, which keeps it open.
 
 #### Scenario: An empty batch keeps the panel open
 - **WHEN** the batch contains no suggestions
-- **THEN** the panel shows a `No results` row and no cards.
+- **THEN** the panel shows the `No suggestions found` state and no rows
+- **AND** Retry asks the model again and Change mode asks with the next completion mode.
 
 #### Scenario: A failed request shows its error
 - **WHEN** the completion request fails
-- **THEN** the panel shows the error and points at `quickModel` / `smartModel` or `Ctrl+.` to retry.
+- **THEN** the panel shows the error and points at `quickModel` / `smartModel` or `Ctrl+.` to retry
+- **AND** Change model opens the plugin's settings page.
 
 ### Requirement: Suggestions are readable rows with a recommendation
-The system SHALL lay suggestions out as full-width rows in one column, SHALL
-show a position counter and, when the batch came from the cache, a `cached`
-label. At medium and high effort it SHALL mark the first card as recommended
+The system SHALL lay suggestions out as full-width rows in one column, one
+page at a time, SHALL show the suggestion count and a `Page <n> / <total>`
+indicator with previous and next page controls and, when the batch came from
+the cache, an `Instant` chip and a `Cached` status. At medium and high effort it SHALL mark the first card as recommended
 with a reason; at low effort it SHALL not.
 
 #### Scenario: Cards stack as full-width rows
 - **WHEN** a batch of suggestions is shown
 - **THEN** every card spans the list width and sits below the previous one
-- **AND** the counter reads `1/<total>` and the recommended card is marked once.
+- **AND** the indicator reads `Page 1 / <total>` and the recommended card is marked once.
 
 #### Scenario: No recommendation at low effort
 - **WHEN** the batch is opened at the low effort level
 - **THEN** no card is marked recommended and no reason is shown.
 
 ### Requirement: Long suggestions stay inside the fixed-height panel
-The panel SHALL keep a fixed height and SHALL scroll overflowing content inside
-the card list and the preview instead of growing past it.
+The panel SHALL keep a fixed height. Rows SHALL keep a fixed height and clamp
+what they draw, the list SHALL page instead of growing, and the preview SHALL
+scroll overflowing content.
 
 #### Scenario: A long suggestion scrolls in the preview
 - **WHEN** the active suggestion is much longer than the preview can show
@@ -50,17 +58,49 @@ the card list and the preview instead of growing past it.
 
 ### Requirement: The keyboard pages and marks suggestions
 The system SHALL page the list with `←` / `→` (clamped at both ends), move with
-`↑` / `↓`, and multi-select with `Ctrl/Cmd+Click` or `Ctrl+Shift+Enter` in the
-order marked.
+`↑` / `↓` within and across pages, and multi-select with `Ctrl/Cmd+Click` or
+`Ctrl+Shift+Enter` in the order marked. The page size SHALL be the number of
+rows that fit in the list, and three where the list cannot be measured.
 
 #### Scenario: Paging clamps at both ends
 - **WHEN** the user pages forward past the last suggestion and back past the first
-- **THEN** the counter stops at the last and first page.
+- **THEN** the indicator stops at the last and first page.
 
 #### Scenario: Marks are kept in order and combined
 - **WHEN** two suggestions are marked and Enter is pressed
 - **THEN** one combine request carries the marked suggestions in the marked order
-- **AND** the combined answer is inserted, falling back to the local distinct-delta merge when the model cannot answer.
+- **AND** the combined answer lands in the prompt box with a `combined from <n> suggestions` note, falling back to the local distinct-delta merge when the model cannot answer
+- **AND** the marks clear, paid combining turns off, and the bar reads `Combined prompt ready` with Restore and Send actions.
+
+#### Scenario: A combined prompt is restored or sent explicitly
+- **WHEN** a combined prompt is ready
+- **THEN** Restore, Esc or Ctrl+Z puts back the prompt box text from before the combine
+- **AND** Send, or Enter, replaces the composer text with the prompt box text and closes the panel
+- **AND** the plugin never submits the composer: the user's own Enter there sends the prompt.
+
+### Requirement: The preview opens an editor
+Clicking the preview SHALL open the previewed suggestion in a focused, editable
+text box over the dimmed suggestion list. Enter SHALL add the edited text to
+the prompt box, Shift+Enter SHALL insert a newline, and Esc SHALL discard the
+edit with an `Edit discarded · prompt unchanged` notice that offers Undo.
+
+#### Scenario: Enter adds the edit and Undo takes it back
+- **WHEN** the user edits the previewed suggestion and presses Enter
+- **THEN** the prompt box holds the edited text and the bar reads `Added to prompt`
+- **AND** Undo or Ctrl+Z restores the previous prompt box text.
+
+#### Scenario: Esc discards the edit
+- **WHEN** the user presses Esc in the editor
+- **THEN** the prompt box is unchanged and the notice offers Undo
+- **AND** Undo reopens the editor with the discarded text.
+
+### Requirement: Automatic updates never take focus
+A panel update the user did not ask for (an automatic hint, a refresh after an
+edit, a combine answering) SHALL NOT move keyboard focus.
+
+#### Scenario: A refresh leaves the editor focused
+- **WHEN** the batch refreshes by itself while the preview editor has focus
+- **THEN** the editor keeps its text and its focus.
 
 ### Requirement: Dismissing the panel
 The system SHALL close the panel with Esc, the close button, or a click outside
