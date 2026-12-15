@@ -321,11 +321,13 @@ describe("BetterPrompt suggestion cache", () => {
     await flush();
     expect(behavior.complete).toHaveBeenCalledTimes(1);
 
-    // Close the panel (an empty prompt does it without feedback), let the
-    // entry age past the ttl, then retype: the stale entry is regenerated.
-    behavior.setText("");
-    await flush();
+    // Close the panel (the panel is sticky, so an empty prompt no longer does
+    // it), let the entry age past the ttl, then retype: the stale entry is
+    // regenerated. The text goes through a space first because setting the
+    // same value again would not notify the plugin.
+    behavior.run("dismiss-suggestion");
     await advance(1_200);
+    behavior.setText("We fixed the login bug ");
     behavior.setText("We fixed the login bug");
     await advance(1_200);
 

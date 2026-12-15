@@ -844,6 +844,30 @@ describe("BetterPrompt UI", () => {
     expect(legend).toContain("flex: none");
   });
 
+  it("animates the panel entrance and disables it for reduced motion", () => {
+    behavior = createBehavior();
+    const entry = behavior.added.find((item) => item.component === Style);
+    if (!entry) throw new Error("the plugin did not register its stylesheet");
+    const css = entry.props as string;
+
+    const panel = /\.betterprompt-panel\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(panel).toContain("animation: betterprompt-panel-in");
+    // The fixed height is untouched by the entrance.
+    expect(panel).toContain("height: var(--betterprompt-panel-height, 50vh)");
+
+    const frames =
+      /@keyframes betterprompt-panel-in\s*\{([\s\S]*?)\}\s*\}/.exec(css)?.[1] ??
+      "";
+    expect(frames).toContain("opacity");
+    expect(frames).toContain("transform");
+    // Only opacity and transform: animating the height would resize it.
+    expect(frames).not.toContain("height");
+
+    expect(css).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.betterprompt-panel\s*\{\s*animation:\s*none/,
+    );
+  });
+
   it("closes the panel with the close button", async () => {
     behavior = createBehavior();
     behavior.setText("We fixed the login bug");

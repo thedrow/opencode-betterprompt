@@ -1031,7 +1031,7 @@ describe("BetterPrompt features", () => {
       expect(behavior.complete).toHaveBeenCalledTimes(1);
     });
 
-    it("closes an automatic panel when a space ends the word", async () => {
+    it("keeps an automatic panel open when a space ends the word", async () => {
       behavior = createBehavior();
       behavior.setText("We fixed the login bug");
       await advance(900);
@@ -1042,9 +1042,67 @@ describe("BetterPrompt features", () => {
       behavior.setText("We fixed the login bug ");
       await flush();
 
+      // The panel is sticky: a finished word neither closes it nor clears it.
       expect(
         behavior.container.querySelector(".betterprompt-panel"),
-      ).toBeNull();
+      ).not.toBeNull();
+      expect(
+        behavior.container.querySelector(".betterprompt-card"),
+      ).not.toBeNull();
+    });
+
+    it("keeps the panel open in continuous mode across spaces", async () => {
+      behavior = createBehavior({ continuous: true });
+      behavior.setText("We fixed the login bug");
+      await advance(1_200);
+      expect(
+        behavior.container.querySelector(".betterprompt-panel"),
+      ).not.toBeNull();
+
+      behavior.setText("We fixed the login bug ");
+      await flush();
+
+      expect(
+        behavior.container.querySelector(".betterprompt-panel"),
+      ).not.toBeNull();
+    });
+
+    it("keeps the panel open when the composer is emptied", async () => {
+      behavior = createBehavior();
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+      expect(
+        behavior.container.querySelector(".betterprompt-panel"),
+      ).not.toBeNull();
+
+      behavior.setText("");
+      await flush();
+
+      // Nothing is auto-closed: only the close button, Esc or an accept does.
+      expect(
+        behavior.container.querySelector(".betterprompt-panel"),
+      ).not.toBeNull();
+    });
+
+    it("keeps the panel open when an automatic request fails", async () => {
+      behavior = createBehavior({ continuous: true });
+      behavior.complete.mockRejectedValue(new Error("model exploded"));
+      behavior.setText("We fixed the login bug");
+      await advance(1_200);
+      expect(
+        behavior.container.querySelector(".betterprompt-panel"),
+      ).not.toBeNull();
+
+      behavior.setText("We fixed the login bug again");
+      await advance(2_400);
+
+      expect(
+        behavior.container.querySelector(".betterprompt-panel"),
+      ).not.toBeNull();
+      expect(textOf(behavior.container, ".betterprompt-error")).toBe(
+        "model exploded",
+      );
     });
 
     it("refreshes an open panel when the text is edited", async () => {
@@ -5000,6 +5058,42 @@ describe("BetterPrompt features", () => {
       expect(input).not.toBeNull();
       expect(input?.value).toBe("We fixed the login bug");
       expect(document.activeElement).not.toBe(input);
+    });
+
+    it("re-asserts the box focus when the host moves it to the composer", async () => {
+      const current = await open();
+      const input = promptInput(current);
+      if (!input) throw new Error("the prompt box did not render");
+      expect(document.activeElement).toBe(input);
+
+      // The host focuses the composer right after the slot mounts.
+      const composerInput = document.createElement("textarea");
+      document.body.appendChild(composerInput);
+      composerInput.focus();
+      expect(document.activeElement).toBe(composerInput);
+
+      // A retry frame puts the focus back in the box.
+      await advance(50);
+
+      expect(document.activeElement).toBe(input);
+    });
+
+    it("stops re-focusing once the user clicks elsewhere", async () => {
+      const current = await open();
+      const input = promptInput(current);
+      if (!input) throw new Error("the prompt box did not render");
+
+      const composerInput = document.createElement("textarea");
+      document.body.appendChild(composerInput);
+      composerInput.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true }),
+      );
+      composerInput.focus();
+
+      await advance(100);
+
+      // The click cancelled the retries: focus stays where the user put it.
+      expect(document.activeElement).toBe(composerInput);
     });
 
     it("re-syncs the box until the user edits it", async () => {

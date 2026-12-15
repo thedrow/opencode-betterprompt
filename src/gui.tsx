@@ -308,6 +308,16 @@ const CSS = `
   /* Fixed height: the panel never resizes between completions. */
   height: var(--betterprompt-panel-height, 50vh);
   overflow: hidden;
+  /* Entrance: a short fade and lift. Only opacity and transform animate, so
+     the fixed height never changes while the panel comes in. */
+  animation: betterprompt-panel-in 150ms ease-out;
+}
+@keyframes betterprompt-panel-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .betterprompt-panel { animation: none; }
 }
 .betterprompt-head {
   display: flex;
@@ -1333,13 +1343,19 @@ export default Plugin.define({
     const [controlMode, setControlMode] = createSignal<CompletionMode>("word");
     /** The prompt editor, used to tell its key events from the composer's. */
     let promptInput: HTMLTextAreaElement | undefined;
-    /** Whether the box should take focus as soon as it is in the document. */
+    /**
+     * The user asked for the box to take focus and the retries have not
+     * settled yet. The host re-focuses the composer when the slot mounts, so
+     * one focus call is not enough.
+     */
     let promptFocus = false;
+    /** Bumped to cancel the focus retries when the panel closes or the user moves on. */
+    let focusToken = 0;
+    let focusFrame: number | undefined;
 
     /** Put the caret at the end of the box and take focus. */
     function focusPromptInput() {
       if (!promptInput) return;
-      promptFocus = false;
       promptInput.focus();
       // A hotkey pressed with text selected must keep that selection: it is
       // the span the completion is about.
@@ -1350,8 +1366,43 @@ export default Plugin.define({
       promptInput.setSelectionRange(caret, caret);
     }
 
+    /** Stop the pending focus retries; the box keeps whatever focus it has. */
+    function stopPromptFocus() {
+      focusToken++;
+      promptFocus = false;
+      if (focusFrame !== undefined) {
+        if (typeof cancelAnimationFrame === "function")
+          cancelAnimationFrame(focusFrame);
+        focusFrame = undefined;
+      }
+    }
+
+    /**
+     * Focus the box now and over the next frames. The box can mount a render
+     * after the request that opened it, and the host moves focus back to the
+     * composer when the slot mounts, so the focus is re-asserted until it
+     * sticks, the retries run out, or the user interacts. Only an explicit
+     * user action calls this: an automatic hint never steals focus.
+     */
+    function requestPromptFocus(attempts = 6) {
+      promptFocus = true;
+      const token = ++focusToken;
+      let left = attempts;
+      const attempt = () => {
+        if (token !== focusToken || !promptFocus) return;
+        if (promptInput && focusedElement() !== promptInput) focusPromptInput();
+        if (left-- <= 0) {
+          promptFocus = false;
+          return;
+        }
+        if (typeof requestAnimationFrame === "function")
+          focusFrame = requestAnimationFrame(attempt);
+        else queueMicrotask(attempt);
+      };
+      attempt();
+    }
+
     function openPromptBox(focus = false) {
-      if (focus) promptFocus = true;
       // A box already open keeps the user's edits: a new request (from a
       // chord or a control) must not reset the draft under them.
       if (untrack(promptBox) === undefined) {
@@ -1363,7 +1414,7 @@ export default Plugin.define({
           selection: { start: draft.length, end: draft.length },
         });
       }
-      if (focus) focusPromptInput();
+      if (focus) requestPromptFocus();
     }
 
     /**
@@ -1513,7 +1564,7 @@ export default Plugin.define({
               document.activeElement === promptInput;
             setPromptBox(undefined);
             promptInput = undefined;
-            promptFocus = false;
+            stopPromptFocus();
             if (hadFocus) composer()?.focus();
             return;
           }
@@ -1795,7 +1846,7 @@ export default Plugin.define({
       setPromptBox(undefined);
       setReplaced(undefined);
       promptInput = undefined;
-      promptFocus = false;
+      stopPromptFocus();
       // An in-flight correction belongs to the chat it was asked in.
       correctionGeneration++;
       clearFix();
@@ -2290,7 +2341,13 @@ export default Plugin.define({
         );
       }
       if (auto) {
-        closePanel();
+        // A background failure never closes the panel: it shows the error in
+        // place when the panel is open, and stays quiet when it is not.
+        setPanel((state) =>
+          state.open
+            ? { ...state, loading: false, error: message }
+            : { ...state, loading: false },
+        );
       } else {
         setPanel((state) => ({ ...state, loading: false, error: message }));
       }
@@ -2384,6 +2441,11 @@ export default Plugin.define({
         }
       }
 
+      // A manual request brings the prompt box up, focused, with the text
+      // the request is running on. It comes before the confirmation so the
+      // box is focused there too: Enter and Esc in it serve the confirm.
+      if (!auto) openPromptBox(true);
+
       // A manual prompt completion rewrites the whole prompt, so ask first:
       // a paid level confirms the spend, a free level offers paid models for
       // this one request. Both let the user pick the batch size.
@@ -2416,10 +2478,6 @@ export default Plugin.define({
         });
         return;
       }
-
-      // A manual request brings the prompt box up, focused, with the text
-      // the request is running on.
-      if (!auto) openPromptBox(true);
 
       const count = auto ? 1 : (options.count ?? countFor());
       // Continuous mode evolves an existing suggestion: give the model the
@@ -3140,7 +3198,8 @@ export default Plugin.define({
         };
         showFix(wordChanges(text, corrected), after, keptCode(text));
         target.setText(after);
-        closePanel();
+        // The panel is sticky: a correction does not close it. The next edit
+        // refreshes the batch if it is still open.
         return;
       }
       if (!word) return;
@@ -3257,6 +3316,9 @@ export default Plugin.define({
         promptInput.contains(event.target)
       )
         return;
+      // A key outside the box means the user moved on: stop trying to give it
+      // focus. The key that launches the box starts fresh retries below.
+      if (promptFocus) stopPromptFocus();
       const key = event.key;
       // While a prompt confirmation asks for a batch size, + and - change
       // it without touching the composer text.
@@ -3393,6 +3455,8 @@ export default Plugin.define({
      * as skipped. Clicks inside the panel keep it open.
      */
     function onPointerDown(event: PointerEvent) {
+      // A click is the user choosing where focus belongs: stop the retries.
+      stopPromptFocus();
       const state = untrack(panel);
       if (!state.open || state.suggestions.length === 0) return;
       const target = event.target;
@@ -3631,7 +3695,17 @@ export default Plugin.define({
             const state = untrack(panel);
             if (!text) {
               dismissed = false;
-              if (state.open) closePanel();
+              // The panel is sticky: emptying the composer never closes it.
+              // Stop the in-flight request for the text that is gone, but keep
+              // the batch and the box on screen until the user closes them.
+              if (state.open) {
+                sequence++;
+                inFlight?.abort();
+                inFlight = undefined;
+                setPanel((now) =>
+                  now.loading ? { ...now, loading: false } : now,
+                );
+              }
               return;
             }
 
@@ -3640,11 +3714,9 @@ export default Plugin.define({
 
             // A space or a fence means the current word is done; drop an
             // automatic word hint instead of refreshing it. Continuous mode
-            // keeps the suggestion evolving through spaces and fences.
-            if (/[\s`]$/.test(text) && !continuous()) {
-              if (state.open && state.auto) closePanel();
-              return;
-            }
+            // keeps the suggestion evolving through spaces and fences. The
+            // panel itself stays open either way: only the user closes it.
+            if (/[\s`]$/.test(text) && !continuous()) return;
 
             if (state.open) {
               // A cached batch for the new text answers immediately, even
@@ -3703,6 +3775,7 @@ export default Plugin.define({
         if (timer) clearTimeout(timer);
         if (noticeTimer) clearTimeout(noticeTimer);
         if (fixTimer) clearTimeout(fixTimer);
+        stopPromptFocus();
       });
 
       return (
@@ -4037,10 +4110,12 @@ export default Plugin.define({
                         promptInput = element;
                         // The ref runs before the field is in the document;
                         // focus it once the current render has landed, and only
-                        // when this box was opened by an explicit action.
+                        // when this box was opened by an explicit action. The
+                        // retries in requestPromptFocus keep re-asserting it if
+                        // the host moves focus back to the composer.
                         if (!promptFocus) return;
                         queueMicrotask(() => {
-                          if (promptInput !== element) return;
+                          if (promptInput !== element || !promptFocus) return;
                           focusPromptInput();
                         });
                       }}
