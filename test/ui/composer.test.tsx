@@ -38,6 +38,34 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
       variant: "max",
     }),
   };
+  // The host UI kit stand-ins the panel's control strip renders.
+  const ui = {
+    Select: (props: Record<string, unknown>) => (
+      <select
+        value={props.value as string}
+        onChange={(event) =>
+          (props.onChange as (value: string) => void)(event.currentTarget.value)
+        }
+      >
+        {(props.options as Array<{ value: string; label: string }>).map(
+          (option) => (
+            <option value={option.value}>{option.label}</option>
+          ),
+        )}
+      </select>
+    ),
+    Switch: (props: Record<string, unknown>) => (
+      <input
+        type="checkbox"
+        checked={props.checked as boolean}
+        onChange={(event) =>
+          (props.onChange as (checked: boolean) => void)(
+            event.currentTarget.checked,
+          )
+        }
+      />
+    ),
+  };
   const base: Record<string, unknown> = {
     id: "betterprompt",
     options,
@@ -55,6 +83,7 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
     },
     layout: { settings: vi.fn() },
     system: { openExternal: vi.fn() },
+    ui,
   };
   // Any other host API the setup touches becomes a harmless stub.
   const ctx = new Proxy(base, {

@@ -38,6 +38,34 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
       variant: "max",
     }),
   };
+  // The host UI kit stand-ins the panel's control strip renders.
+  const ui = {
+    Select: (props: Record<string, unknown>) => (
+      <select
+        value={props.value as string}
+        onChange={(event) =>
+          (props.onChange as (value: string) => void)(event.currentTarget.value)
+        }
+      >
+        {(props.options as Array<{ value: string; label: string }>).map(
+          (option) => (
+            <option value={option.value}>{option.label}</option>
+          ),
+        )}
+      </select>
+    ),
+    Switch: (props: Record<string, unknown>) => (
+      <input
+        type="checkbox"
+        checked={props.checked as boolean}
+        onChange={(event) =>
+          (props.onChange as (checked: boolean) => void)(
+            event.currentTarget.checked,
+          )
+        }
+      />
+    ),
+  };
   const base: Record<string, unknown> = {
     id: "betterprompt",
     options,
@@ -55,6 +83,7 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
     },
     layout: { settings },
     system: { openExternal: vi.fn() },
+    ui,
   };
   // Any other host API the setup touches becomes a harmless stub.
   const ctx = new Proxy(base, {
@@ -641,16 +670,27 @@ describe("BetterPrompt UI", () => {
 
     const legend = behavior.container.querySelector(".betterprompt-hint");
     expect(legend).not.toBeNull();
-    // The legend sits directly under the header, above the cards and preview,
-    // so a result arriving never pushes it down.
+    // The legend still sits above the cards and preview, so a result arriving
+    // never pushes it down; the prompt box and control strip come before it.
     const panel = behavior.container.querySelector(".betterprompt-panel");
     const children = [...(panel?.children ?? [])];
     expect(children[0]?.classList.contains("betterprompt-head")).toBe(true);
-    expect(children[1]?.classList.contains("betterprompt-hint")).toBe(true);
+    const legendAt = children.indexOf(legend as Element);
+    expect(legendAt).toBeGreaterThan(0);
+    expect(
+      children
+        .slice(0, legendAt)
+        .some((child) => child.classList.contains("betterprompt-prompt")),
+    ).toBe(true);
+    expect(
+      children
+        .slice(0, legendAt)
+        .some((child) => child.classList.contains("betterprompt-controls")),
+    ).toBe(true);
     const cardsAt = children.findIndex((child) =>
       child.classList.contains("betterprompt-cards"),
     );
-    expect(cardsAt).toBeGreaterThan(children.indexOf(legend as Element));
+    expect(cardsAt).toBeGreaterThan(legendAt);
 
     const readKeys = () =>
       [...(legend?.querySelectorAll("kbd") ?? [])].map(

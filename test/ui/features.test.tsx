@@ -46,6 +46,10 @@ type Behavior = {
   added: Added[];
   setText: Mock & ((value: string) => void);
   text: () => string;
+  /** The composer's focus call: the prompt box gives focus back through it. */
+  focus: Mock;
+  /** The composer's send call: the prompt box must never use it. */
+  send: Mock;
   press: (
     key: string,
     init?: KeyboardEventInit,
@@ -189,6 +193,7 @@ function createBehavior(
     focused,
     setText,
     focus: vi.fn(),
+    send: vi.fn(),
     model: composerModel,
   };
   // The routed session the host mounts, when a test asks for one. Its synced
@@ -326,6 +331,8 @@ function createBehavior(
     added,
     setText,
     text,
+    focus: composer.focus,
+    send: composer.send,
     press,
     setFocused,
     setActiveElement,
@@ -1321,8 +1328,12 @@ describe("BetterPrompt features", () => {
       expect(row()).toContain("3 suggestions");
       behavior.press("-");
       expect(row()).toContain("2 suggestions");
-      // The buttons do the same as the keys.
-      button(behavior.container, "+")?.click();
+      // The buttons do the same as the keys; scope to the confirm bar, the
+      // panel's own stepper has a + too.
+      const confirmBar = behavior.container.querySelector(
+        ".betterprompt-confirm",
+      ) as HTMLElement;
+      button(confirmBar, "+")?.click();
       expect(row()).toContain("3 suggestions");
 
       // Word and paragraph completions never ask.
@@ -1591,12 +1602,16 @@ describe("BetterPrompt features", () => {
         textOf(behavior!.container, ".betterprompt-confirm-count");
       expect(count()).toContain("5 suggestions");
 
-      // Keys and buttons both adjust it.
+      // Keys and buttons both adjust it; scope the buttons to the confirm
+      // bar, the panel's own stepper has a − too.
       behavior.press("+");
       behavior.press("+");
       expect(count()).toContain("6 suggestions");
-      button(behavior.container, "−")?.click();
-      button(behavior.container, "−")?.click();
+      const confirmBar = behavior.container.querySelector(
+        ".betterprompt-confirm",
+      ) as HTMLElement;
+      button(confirmBar, "−")?.click();
+      button(confirmBar, "−")?.click();
       expect(count()).toContain("4 suggestions");
 
       behavior.run("accept-suggestion");
@@ -1690,7 +1705,10 @@ describe("BetterPrompt features", () => {
 
       // The card opens the Accept/Discard box; Accept applies it.
       expect(current.setText).not.toHaveBeenCalledWith("second suggestion");
-      button(current.container, "Accept")?.click();
+      const acceptBox = current.container.querySelector(
+        ".betterprompt-accept",
+      ) as HTMLElement;
+      button(acceptBox, "Accept")?.click();
 
       expect(current.setText).toHaveBeenCalledWith("second suggestion");
       expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
@@ -1739,7 +1757,10 @@ describe("BetterPrompt features", () => {
       current.container
         .querySelector<HTMLButtonElement>(".betterprompt-card")
         ?.click();
-      button(current.container, "Discard")?.click();
+      const acceptBox = current.container.querySelector(
+        ".betterprompt-accept",
+      ) as HTMLElement;
+      button(acceptBox, "Discard")?.click();
 
       expect(current.setText).not.toHaveBeenCalledWith("first suggestion");
       expect(
@@ -1899,6 +1920,11 @@ describe("BetterPrompt features", () => {
     it("ignores the arrows when the composer is not focused", async () => {
       const current = await open(["one", "two"]);
       current.setFocused(false);
+      // The prompt box took the DOM focus when the panel opened; a test that
+      // models the composer losing focus blurs it too.
+      current.container
+        .querySelector<HTMLElement>(".betterprompt-prompt-input")
+        ?.blur();
 
       current.press("ArrowDown");
 
@@ -4658,6 +4684,270 @@ describe("BetterPrompt features", () => {
 
       expect(readFileSync(changed, "utf8")).toContain('"action":"accept"');
       expect(existsSync(configured)).toBe(false);
+    });
+  });
+
+  describe("panel controls and prompt box", () => {
+    async function open(
+      suggestions = ["first suggestion", "second suggestion"],
+    ) {
+      behavior = createBehavior();
+      behavior.complete.mockResolvedValue({
+        suggestions,
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-word");
+      await flush();
+      return behavior;
+    }
+
+    const promptInput = (current: Behavior) =>
+      current.container.querySelector<HTMLTextAreaElement>(
+        ".betterprompt-prompt-input",
+      );
+
+    const controls = (current: Behavior) =>
+      current.container.querySelector<HTMLElement>(".betterprompt-controls");
+
+    it("renders a widget for every value hotkey", async () => {
+      const current = await open();
+      const strip = controls(current);
+      expect(strip).not.toBeNull();
+
+      // effort -> slider, over the three default levels
+      const slider = strip?.querySelector<HTMLInputElement>(
+        'input[type="range"]',
+      );
+      expect(slider).not.toBeNull();
+      expect(slider?.max).toBe("2");
+      expect(slider?.value).toBe("0");
+
+      // completion mode -> select box
+      const select = strip?.querySelector<HTMLSelectElement>("select");
+      expect(select).not.toBeNull();
+      expect([...(select?.options ?? [])].map((item) => item.value)).toEqual([
+        "word",
+        "paragraph",
+        "prompt",
+      ]);
+
+      // suggestion count -> stepper
+      expect(
+        strip?.querySelector(".betterprompt-stepper output")?.textContent,
+      ).toBe("2");
+
+      // terse, continuous, autocorrect, paid combine, context compaction
+      expect(strip?.querySelectorAll('input[type="checkbox"]')).toHaveLength(5);
+    });
+
+    it("changes the effort from the slider and asks again", async () => {
+      const current = await open();
+      const slider = current.container.querySelector<HTMLInputElement>(
+        'input[type="range"]',
+      );
+      if (!slider) throw new Error("the effort slider did not render");
+      slider.value = "2";
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      slider.dispatchEvent(new Event("change", { bubbles: true }));
+      await flush();
+
+      expect(textOf(current.container, ".betterprompt-head")).toContain("high");
+      expect(current.complete.mock.calls.length).toBeGreaterThan(1);
+    });
+
+    it("changes the completion mode from the select", async () => {
+      const current = await open();
+      const select =
+        current.container.querySelector<HTMLSelectElement>("select");
+      if (!select) throw new Error("the mode select did not render");
+      select.value = "paragraph";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      await flush();
+
+      const calls = current.complete.mock.calls as unknown[][];
+      const last = calls[calls.length - 1]?.[0] as { mode?: string };
+      expect(last.mode).toBe("paragraph");
+    });
+
+    it("flips the switches and the count stepper", async () => {
+      const current = await open();
+      const boxes = [
+        ...current.container.querySelectorAll<HTMLInputElement>(
+          '.betterprompt-controls input[type="checkbox"]',
+        ),
+      ];
+      // terse, continuous, autocorrect, paid combine, compaction
+      const flip = (box: HTMLInputElement) => {
+        box.checked = !box.checked;
+        box.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      flip(boxes[0]);
+      expect(current.pill().label).toContain("terse");
+      flip(boxes[2]);
+      expect(textOf(current.container, ".betterprompt-autocorrect")).toContain(
+        "off",
+      );
+      const plus = current.container.querySelector<HTMLButtonElement>(
+        '.betterprompt-stepper-button[aria-label="More suggestions"]',
+      );
+      plus?.click();
+      expect(
+        current.container.querySelector(".betterprompt-stepper output")
+          ?.textContent,
+      ).toBe("3");
+    });
+
+    it("opens a focused prompt box with the composer text", async () => {
+      const current = await open();
+      const input = promptInput(current);
+      expect(input).not.toBeNull();
+      expect(input?.value).toBe("We fixed the login bug");
+      expect(document.activeElement).toBe(input);
+    });
+
+    it("never takes focus for an automatic hint", async () => {
+      behavior = createBehavior({ continuous: true });
+      behavior.complete.mockResolvedValue({
+        suggestions: ["first suggestion"],
+        model: { providerID: "subq", modelID: "savant" },
+      });
+      behavior.setText("We fixed the login bug");
+      await advance(1_200);
+
+      expect(
+        behavior.container.querySelector(".betterprompt-panel"),
+      ).not.toBeNull();
+      expect(promptInput(behavior)).toBeNull();
+    });
+
+    it("replaces the composer text on accept and never sends", async () => {
+      const current = await open();
+      const input = promptInput(current);
+      if (!input) throw new Error("the prompt box did not render");
+      input.value = "edited prompt";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      current.setText.mockClear();
+
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await flush();
+
+      expect(current.setText).toHaveBeenCalledWith("edited prompt");
+      expect(current.send).not.toHaveBeenCalled();
+      expect(promptInput(current)).toBeNull();
+      expect(current.focus).toHaveBeenCalled();
+    });
+
+    it("undoes the replacement until the composer is edited", async () => {
+      const current = await open();
+      const input = promptInput(current);
+      if (!input) throw new Error("the prompt box did not render");
+      input.value = "edited prompt";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await flush();
+      expect(current.text()).toBe("edited prompt");
+
+      const undo = current.container.querySelector<HTMLButtonElement>(
+        ".betterprompt-replaced-undo",
+      );
+      expect(undo).not.toBeNull();
+      undo?.click();
+
+      expect(current.setText).toHaveBeenLastCalledWith(
+        "We fixed the login bug",
+      );
+      expect(
+        current.container.querySelector(".betterprompt-replaced"),
+      ).toBeNull();
+
+      // A later edit drops the undo for good.
+      current.setText("typed after");
+      await flush();
+      expect(
+        current.container.querySelector(".betterprompt-replaced"),
+      ).toBeNull();
+    });
+
+    it("steps back through edits with Ctrl+Z in the box", async () => {
+      const current = await open();
+      const input = promptInput(current);
+      if (!input) throw new Error("the prompt box did not render");
+      current.setText.mockClear();
+      for (const value of ["first edit", "second edit"]) {
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      const undo = () =>
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "z",
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      undo();
+      expect(input.value).toBe("first edit");
+      undo();
+      expect(input.value).toBe("We fixed the login bug");
+      // Undoing the box never touches the composer.
+      expect(current.setText).not.toHaveBeenCalled();
+    });
+
+    it("discards on Esc without touching the composer", async () => {
+      const current = await open();
+      const input = promptInput(current);
+      if (!input) throw new Error("the prompt box did not render");
+      current.setText.mockClear();
+      input.value = "edited prompt";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await flush();
+
+      expect(current.setText).not.toHaveBeenCalled();
+      expect(promptInput(current)).toBeNull();
+      expect(current.focus).toHaveBeenCalled();
+      expect(
+        current.container.querySelector(".betterprompt-panel"),
+      ).not.toBeNull();
+    });
+
+    it("lets the arrows edit the prompt instead of navigating suggestions", async () => {
+      const current = await open();
+      const input = promptInput(current);
+      if (!input) throw new Error("the prompt box did not render");
+      const event = new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        bubbles: true,
+        cancelable: true,
+      });
+      input.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(false);
+      const active = current.container.querySelectorAll(
+        ".betterprompt-card-active",
+      );
+      expect(active).toHaveLength(1);
+      expect(active[0].textContent).toContain("first suggestion");
     });
   });
 });

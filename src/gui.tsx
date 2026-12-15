@@ -438,6 +438,180 @@ const CSS = `
   border: 1px solid color-mix(in srgb, AccentColor 55%, transparent);
   background: color-mix(in srgb, AccentColor 15%, transparent);
 }
+/* The controls strip follows Spectrum's visual language (flat 2px tracks,
+   pill handles, 4px radii and quiet gray fills) while taking its colors from
+   the host theme, so it reads as part of the panel in light and dark. No
+   Spectrum package runs here: @adobe/react-spectrum is React-only, and
+   @spectrum-web-components ships lit custom elements with shadow DOM and its
+   own theme, which would bypass the host theme; @spectrum-css is only the
+   visual language, which is what this borrows. */
+.betterprompt-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  min-width: 0;
+  padding: 2px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.betterprompt-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  min-height: 20px;
+}
+.betterprompt-control-label {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.5;
+}
+.betterprompt-control-value {
+  font-size: 10px;
+  font-weight: 600;
+  min-width: 4ch;
+  opacity: 0.8;
+}
+.betterprompt-slider {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 84px;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.betterprompt-slider:disabled { opacity: 0.4; cursor: default; }
+.betterprompt-slider::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    #4c8dff var(--betterprompt-fill, 0%),
+    color-mix(in srgb, CanvasText 22%, transparent) var(--betterprompt-fill, 0%)
+  );
+}
+.betterprompt-slider::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -5px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, CanvasText 45%, transparent);
+  background: Canvas;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+}
+.betterprompt-slider:focus-visible::-webkit-slider-thumb {
+  border-color: #4c8dff;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #4c8dff 35%, transparent);
+}
+.betterprompt-slider::-moz-range-track {
+  height: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, CanvasText 22%, transparent);
+}
+.betterprompt-slider::-moz-range-progress {
+  height: 2px;
+  border-radius: 999px;
+  background: #4c8dff;
+}
+.betterprompt-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, CanvasText 45%, transparent);
+  background: Canvas;
+}
+.betterprompt-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  border-radius: 4px;
+  background: color-mix(in srgb, CanvasText 6%, transparent);
+}
+.betterprompt-stepper output {
+  min-width: 2ch;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.betterprompt-stepper-button {
+  all: unset;
+  cursor: pointer;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1;
+}
+.betterprompt-stepper-button:hover { background: color-mix(in srgb, CanvasText 12%, transparent); }
+.betterprompt-stepper-button:disabled { opacity: 0.35; cursor: default; }
+.betterprompt-toggles { gap: 8px; }
+.betterprompt-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.betterprompt-toggle-label { font-size: 10px; opacity: 0.72; }
+.betterprompt-prompt {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  flex: none;
+  min-width: 0;
+}
+.betterprompt-prompt-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 22px;
+  max-height: 44px;
+  resize: none;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 4px 7px;
+  color: CanvasText;
+  background: color-mix(in srgb, Canvas 65%, transparent);
+  border: 1px solid color-mix(in srgb, CanvasText 24%, transparent);
+  border-radius: 6px;
+  outline: none;
+}
+.betterprompt-prompt-input:focus {
+  border-color: #4c8dff;
+  box-shadow: 0 0 0 1px #4c8dff;
+}
+.betterprompt-prompt-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.betterprompt-prompt-actions .betterprompt-button {
+  font-size: 10px;
+  font-weight: 650;
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
+  border-radius: 4px;
+  opacity: 0.9;
+}
+.betterprompt-prompt-accept {
+  color: #ffffff;
+  background: #4c8dff;
+  border-color: #4c8dff !important;
+}
+.betterprompt-prompt-accept:hover { background: #3b7ce5; }
+.betterprompt-button:disabled { opacity: 0.35; cursor: default; }
+.betterprompt-button:disabled:hover { background: none; }
+.betterprompt-replaced { gap: 6px; }
+.betterprompt-replaced-undo { font-weight: 650; }
 .betterprompt-settings-list kbd {
   font-size: 10px;
   font-weight: 600;
@@ -1045,6 +1219,176 @@ export default Plugin.define({
     const composer = () => ctx.screen.current()?.composer;
     const effort = () => effortLevels[effortIndex()] ?? effortLevels[0];
 
+    // The prompt box: a local editor for the composer text. It is the one
+    // place the panel takes focus, and only for a manual completion: an
+    // automatic hint must never steal focus from typing, and a pending
+    // confirm keeps Enter for itself.
+    type PromptBoxState = {
+      /** The text being edited. */
+      draft: string;
+      /** Earlier drafts, most recent last, for the box's own undo. */
+      undo: string[];
+    };
+    const [promptBox, setPromptBox] = createSignal<
+      PromptBoxState | undefined
+    >();
+    /** The last accepted replacement, undoable until the composer text changes. */
+    const [replaced, setReplaced] = createSignal<
+      { before: string; after: string } | undefined
+    >();
+    /** The mode the controls strip asks for while the panel is closed. */
+    const [controlMode, setControlMode] = createSignal<CompletionMode>("word");
+    /** The prompt editor, used to tell its key events from the composer's. */
+    let promptInput: HTMLTextAreaElement | undefined;
+
+    function openPromptBox() {
+      // A box already open keeps the user's edits: a new request (from a
+      // chord or a control) must not reset the draft under them.
+      if (untrack(promptBox) !== undefined) return;
+      const text = composer()?.text() ?? "";
+      setPromptBox({ draft: text, undo: [] });
+    }
+
+    function closePromptBox(focusComposer = true) {
+      setPromptBox(undefined);
+      promptInput = undefined;
+      if (focusComposer) composer()?.focus();
+    }
+
+    /** Edit the draft, keeping one undo step per change. */
+    function editPrompt(value: string) {
+      setPromptBox((box) =>
+        box === undefined
+          ? box
+          : {
+              ...box,
+              undo: [...box.undo.slice(-49), box.draft],
+              draft: value,
+            },
+      );
+    }
+
+    /** Step back through the draft's own history (Ctrl+Z in the box). */
+    function undoPromptEdit() {
+      const box = untrack(promptBox);
+      if (!box || box.undo.length === 0) return;
+      const previous = box.undo[box.undo.length - 1];
+      setPromptBox({ ...box, draft: previous, undo: box.undo.slice(0, -1) });
+      // The DOM value updates after this handler; move the caret once it has.
+      queueMicrotask(() => {
+        const end = previous.length;
+        promptInput?.setSelectionRange(end, end);
+      });
+    }
+
+    /**
+     * Replace the composer text with the draft. This never sends: the
+     * composer only gets the new text, and the previous text stays one Undo
+     * away until the composer is edited again.
+     */
+    function acceptPrompt() {
+      const box = untrack(promptBox);
+      const target = composer();
+      if (!box || !target) return;
+      const before = target.text();
+      const after = box.draft;
+      if (after !== before) {
+        suppressText = after;
+        target.setText(after);
+        setReplaced({ before, after });
+      }
+      closePromptBox();
+    }
+
+    /** Leave the composer untouched and give focus back. */
+    function discardPrompt() {
+      closePromptBox();
+    }
+
+    /** Put back the composer text from before the last replacement. */
+    function undoReplacement() {
+      const entry = untrack(replaced);
+      const target = composer();
+      if (!entry || !target) return;
+      setReplaced(undefined);
+      suppressText = entry.before;
+      target.setText(entry.before);
+      target.focus();
+    }
+
+    // A manual completion opens the box again; closing the panel or asking
+    // for a confirmation takes it away (Enter then belongs to the confirm).
+    createEffect(
+      on(
+        () => [panel().open, panel().confirm] as const,
+        ([open, confirm]) => {
+          if (!open) {
+            // Closing the panel under the box gives focus back to the prompt.
+            if (promptBox()) composer()?.focus();
+            setPromptBox(undefined);
+            promptInput = undefined;
+            return;
+          }
+          if (confirm && promptBox()) closePromptBox();
+        },
+      ),
+    );
+
+    /**
+     * The effort slider: dragging previews the level, releasing asks again
+     * with the new one (the same follow-up the effort hotkey does).
+     */
+    function previewEffort(index: number) {
+      const clamped = Math.max(0, Math.min(effortLevels.length - 1, index));
+      if (clamped === effortIndex()) return;
+      setEffortTouched(true);
+      setEffortIndex(clamped);
+    }
+
+    function commitEffort(index: number) {
+      const clamped = Math.max(0, Math.min(effortLevels.length - 1, index));
+      if (clamped !== effortIndex()) previewEffort(clamped);
+      clearCache();
+      // The desired model changed, so forget which fallback answered last.
+      for (const mode of Object.keys(preferred) as CompletionMode[])
+        delete preferred[mode];
+      flash(`Effort: ${effortLevels[clamped].name}`);
+      const state = untrack(panel);
+      if (state.open && !state.confirm && state.confirmAccept === undefined)
+        void request(state.mode, { auto: state.auto });
+    }
+
+    /** The count stepper: the same 1..6 batch size the settings field edits. */
+    function stepCount(delta: number) {
+      const next = Math.max(1, Math.min(6, countFor() + delta));
+      if (next === countFor()) return;
+      setCountOverride(next);
+      clearCache();
+      const state = untrack(panel);
+      if (state.open && !state.confirm && state.confirmAccept === undefined)
+        void request(state.mode, { auto: state.auto });
+    }
+
+    /** The completion-mode select: pick the mode for the next request. */
+    function changeMode(mode: CompletionMode) {
+      setControlMode(mode);
+      const state = untrack(panel);
+      if (
+        !state.open ||
+        state.confirm ||
+        state.confirmAccept !== undefined ||
+        mode === state.mode
+      )
+        return;
+      void request(mode, { auto: state.auto });
+    }
+
+    /** The context-compaction switch, shared with the settings row. */
+    function toggleContextCompaction() {
+      setContextCompactionEnabled(!contextCompactionEnabled());
+      clearCache();
+    }
+
     /**
      * The desktop composer's current model. Only an effort level that names
      * the `composer` role reads it: the coupling is opt-in, so a level that
@@ -1204,6 +1548,10 @@ export default Plugin.define({
       dismissed = false;
       suppressText = undefined;
       pendingCorrection = undefined;
+      // The prompt box and its undo belong to the chat they were opened in.
+      setPromptBox(undefined);
+      setReplaced(undefined);
+      promptInput = undefined;
       // An in-flight correction belongs to the chat it was asked in.
       correctionGeneration++;
       clearFix();
@@ -1746,6 +2094,7 @@ export default Plugin.define({
       if (!text.trim()) return;
 
       const auto = options.auto === true;
+      setControlMode(mode);
       if (auto && inBackoff()) return;
       // A new batch supersedes a combine request still in flight.
       combineToken++;
@@ -1798,6 +2147,10 @@ export default Plugin.define({
         });
         return;
       }
+
+      // A manual request brings the prompt box up, focused, with the text
+      // the request is running on.
+      if (!auto) openPromptBox();
 
       const count = auto ? 1 : (options.count ?? countFor());
       // Continuous mode evolves an existing suggestion: give the model the
@@ -2574,6 +2927,15 @@ export default Plugin.define({
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229)
         return;
+      // Keys typed in the prompt box belong to it: arrows move its caret,
+      // Enter replaces the prompt and Esc discards it (its own handler does
+      // that). Never navigate suggestions from inside the box.
+      if (
+        promptInput !== undefined &&
+        event.target instanceof Node &&
+        promptInput.contains(event.target)
+      )
+        return;
       const key = event.key;
       // While a prompt confirmation asks for a batch size, + and - change
       // it without touching the composer text.
@@ -2945,6 +3307,10 @@ export default Plugin.define({
               routed = route;
               resetChat();
             }
+            // The replaced-prompt Undo lasts until the composer is edited.
+            const replacement = untrack(replaced);
+            if (replacement && text !== replacement.after)
+              setReplaced(undefined);
             // A subagent's session has no user composer: never hint, refresh
             // or open a panel there.
             if (subagentSession()) return;
@@ -3082,12 +3448,29 @@ export default Plugin.define({
               </div>
             )}
           </Show>
+          <Show when={replaced()}>
+            <div
+              class="betterprompt-notice betterprompt-replaced"
+              role="status"
+            >
+              <span>Prompt replaced</span>
+              <button
+                type="button"
+                class="betterprompt-button betterprompt-replaced-undo"
+                onClick={() => undoReplacement()}
+                title="Restore the previous prompt"
+              >
+                Undo
+              </button>
+            </div>
+          </Show>
           <Panel />
         </>
       );
     }
 
     function Panel() {
+      const ui = ctx.ui;
       const current = () => panel().suggestions[panel().index];
       const label = () =>
         panel().mode === "word"
@@ -3314,6 +3697,243 @@ export default Plugin.define({
                 >
                   ×
                 </button>
+              </span>
+            </div>
+            {/* The prompt box: edit the composer text here and replace it,
+                never send it. Focus goes here once, for a manual completion. */}
+            <Show when={promptBox()}>
+              {(box) => (
+                <div class="betterprompt-prompt">
+                  <textarea
+                    ref={(element) => {
+                      promptInput = element;
+                      // The ref runs before the field is in the document;
+                      // focus it once the current render has landed.
+                      queueMicrotask(() => {
+                        if (promptInput !== element) return;
+                        element.focus();
+                        const end = element.value.length;
+                        element.setSelectionRange(end, end);
+                      });
+                    }}
+                    class="betterprompt-prompt-input"
+                    aria-label="Edit prompt before replacing the composer text"
+                    rows={2}
+                    spellcheck={false}
+                    value={box().draft}
+                    onInput={(event) => editPrompt(event.currentTarget.value)}
+                    onKeyDown={(event) => {
+                      if (event.isComposing) return;
+                      if (event.key === "Enter" && !event.shiftKey) {
+                        // A pending confirm or Accept/Discard box owns Enter.
+                        if (
+                          panel().confirm ||
+                          panel().confirmAccept !== undefined
+                        )
+                          return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        acceptPrompt();
+                        return;
+                      }
+                      if (event.key === "Escape") {
+                        if (
+                          panel().confirm ||
+                          panel().confirmAccept !== undefined
+                        )
+                          return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        discardPrompt();
+                        return;
+                      }
+                      if (
+                        (event.ctrlKey || event.metaKey) &&
+                        !event.shiftKey &&
+                        !event.altKey &&
+                        event.key.toLowerCase() === "z"
+                      ) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        undoPromptEdit();
+                      }
+                    }}
+                  />
+                  <span class="betterprompt-prompt-actions">
+                    <button
+                      type="button"
+                      class="betterprompt-button betterprompt-prompt-accept"
+                      tabIndex={-1}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => acceptPrompt()}
+                      title="Replace the prompt with this text (Enter)"
+                    >
+                      Accept
+                    </button>
+                    <button
+                      type="button"
+                      class="betterprompt-button"
+                      tabIndex={-1}
+                      disabled={box().undo.length === 0}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => undoPromptEdit()}
+                      title="Undo the last edit (Ctrl+Z)"
+                    >
+                      Undo
+                    </button>
+                    <button
+                      type="button"
+                      class="betterprompt-button"
+                      tabIndex={-1}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => discardPrompt()}
+                      title="Keep the composer text (Esc)"
+                    >
+                      Discard
+                    </button>
+                  </span>
+                </div>
+              )}
+            </Show>
+            {/* One compact strip: every hotkey that has a value gets a
+                widget. It scrolls sideways instead of wrapping so the fixed
+                panel height never changes. */}
+            <div
+              class="betterprompt-controls"
+              role="toolbar"
+              aria-label="BetterPrompt controls"
+            >
+              <span
+                class="betterprompt-control"
+                title="Completion mode (Ctrl+Space, Ctrl+Shift+Space, Ctrl+Alt+Space)"
+              >
+                <span class="betterprompt-control-label">mode</span>
+                <ui.Select
+                  class="betterprompt-select"
+                  label="Completion mode"
+                  options={[
+                    { value: "word", label: "Word" },
+                    { value: "paragraph", label: "Paragraph" },
+                    { value: "prompt", label: "Prompt" },
+                  ]}
+                  value={panel().open ? panel().mode : controlMode()}
+                  onChange={(value) => changeMode(value as CompletionMode)}
+                />
+              </span>
+              <span
+                class="betterprompt-control"
+                title="Effort level (Alt+Shift+. / Alt+Shift+,)"
+              >
+                <span class="betterprompt-control-label">effort</span>
+                <input
+                  type="range"
+                  class="betterprompt-slider"
+                  aria-label="Effort"
+                  min={0}
+                  max={Math.max(0, effortLevels.length - 1)}
+                  step={1}
+                  value={effortIndex()}
+                  disabled={effortLevels.length < 2}
+                  style={`--betterprompt-fill: ${
+                    effortLevels.length > 1
+                      ? (effortIndex() / (effortLevels.length - 1)) * 100
+                      : 100
+                  }%;`}
+                  onInput={(event) =>
+                    previewEffort(Number(event.currentTarget.value))
+                  }
+                  onChange={(event) =>
+                    commitEffort(Number(event.currentTarget.value))
+                  }
+                />
+                <span class="betterprompt-control-value">{effort().name}</span>
+              </span>
+              <span
+                class="betterprompt-control"
+                title="Suggestions per request, 1-6"
+              >
+                <span class="betterprompt-control-label">count</span>
+                <span class="betterprompt-stepper">
+                  <button
+                    type="button"
+                    class="betterprompt-stepper-button"
+                    aria-label="Fewer suggestions"
+                    title="Fewer suggestions"
+                    disabled={countFor() <= 1}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => stepCount(-1)}
+                  >
+                    −
+                  </button>
+                  <output aria-live="polite">{countFor()}</output>
+                  <button
+                    type="button"
+                    class="betterprompt-stepper-button"
+                    aria-label="More suggestions"
+                    title="More suggestions"
+                    disabled={countFor() >= 6}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => stepCount(1)}
+                  >
+                    +
+                  </button>
+                </span>
+              </span>
+              <span class="betterprompt-control betterprompt-toggles">
+                <span class="betterprompt-toggle" title="Terse mode (Alt+T)">
+                  <ui.Switch
+                    hideLabel
+                    label="Terse mode"
+                    checked={terse()}
+                    onChange={() => toggleTerse()}
+                  />
+                  <span class="betterprompt-toggle-label">terse</span>
+                </span>
+                <span
+                  class="betterprompt-toggle"
+                  title="Continuous mode (Alt+C)"
+                >
+                  <ui.Switch
+                    hideLabel
+                    label="Continuous mode"
+                    checked={continuous()}
+                    onChange={() => toggleContinuous()}
+                  />
+                  <span class="betterprompt-toggle-label">continuous</span>
+                </span>
+                <span class="betterprompt-toggle" title="Autocorrect (Alt+A)">
+                  <ui.Switch
+                    hideLabel
+                    label="Autocorrect"
+                    checked={autocorrectEnabled()}
+                    onChange={() => toggleAutocorrect()}
+                  />
+                  <span class="betterprompt-toggle-label">autocorrect</span>
+                </span>
+                <span
+                  class="betterprompt-toggle"
+                  title="Paid models for combining (Alt+P)"
+                >
+                  <ui.Switch
+                    hideLabel
+                    label="Paid models for combining"
+                    checked={combinePaid()}
+                    onChange={() => toggleCombinePaid()}
+                  />
+                  <span class="betterprompt-toggle-label">paid</span>
+                </span>
+                <span
+                  class="betterprompt-toggle"
+                  title="Compact long context with the model"
+                >
+                  <ui.Switch
+                    hideLabel
+                    label="Context compaction"
+                    checked={contextCompactionEnabled()}
+                    onChange={() => toggleContextCompaction()}
+                  />
+                  <span class="betterprompt-toggle-label">compact</span>
+                </span>
               </span>
             </div>
             <span class="betterprompt-hint">
