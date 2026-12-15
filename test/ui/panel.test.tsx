@@ -234,15 +234,15 @@ describe("BetterPrompt UI", () => {
       const svg = mark?.querySelector("svg");
       if (!mark || !svg) throw new Error("the panel has no logo");
 
-      // The panel's font-size is 13px, so an em-sized mark rendered at 14px
-      // of hairline stroke and was invisible in the app. Pin it in px.
+      // An em-sized mark rendered at 14px of hairline stroke and was
+      // invisible in the app. Pin it in px: the design's 28px logo mark.
       const box = getComputedStyle(mark);
       expect(px(box.width)).toBeGreaterThanOrEqual(28);
       expect(px(box.height)).toBeGreaterThanOrEqual(28);
       expect(box.opacity).toBe("1");
       // A solid chip, not a wash over the panel: the mark has to read as a
       // logo at 13px, and a 16% tint of an unresolved accent color vanished.
-      expect(box.backgroundColor).toBe("#5b5bd6");
+      expect(box.backgroundColor).toBe("#6c7cff");
       expect(box.color).toBe("#ffffff");
       expect(px(box.borderTopWidth)).toBeGreaterThanOrEqual(1);
       expect(box.display).toBe("inline-flex");
@@ -323,9 +323,13 @@ describe("BetterPrompt UI", () => {
       expect(name?.textContent).toBe("BetterPrompt");
       // Real text in the header, not only the SVG <title>: the mark alone
       // does not read as a product name.
-      expect(name?.parentElement?.classList.contains("betterprompt-head")).toBe(
-        true,
-      );
+      expect(name?.closest(".betterprompt-head")).not.toBeNull();
+      // The title block stacks the name over the mode and state chips.
+      const title = name?.parentElement;
+      expect(title?.classList.contains("betterprompt-title")).toBe(true);
+      expect(
+        title?.querySelector(".betterprompt-meta .betterprompt-badge"),
+      ).not.toBeNull();
       expect(name?.getAttribute("aria-hidden")).toBeNull();
       const box = getComputedStyle(name as Element);
       expect(box.display).not.toBe("none");
@@ -466,7 +470,7 @@ describe("BetterPrompt UI", () => {
     expect(behavior.setText).toHaveBeenCalledWith("I receive");
   });
 
-  it("cycles suggestions with the next button", async () => {
+  it("cycles suggestions with the bar's Next button and Tab", async () => {
     behavior = createBehavior();
     behavior.complete.mockResolvedValue({
       suggestions: ["first suggestion", "second suggestion"],
@@ -477,37 +481,39 @@ describe("BetterPrompt UI", () => {
     behavior.run("complete-word");
     await flush();
 
-    // A fresh batch: no counter and no active card yet.
-    expect(
-      [...behavior.container.querySelectorAll(".betterprompt-muted")].some(
-        (element) => element.textContent?.includes("1/2"),
-      ),
-    ).toBe(false);
+    // A fresh batch: no position and no active card yet.
+    const bar = () => text(behavior!.container, ".betterprompt-bar-title");
+    expect(bar()).toBe("2 suggestions ready");
     expect(
       behavior.container.querySelector(".betterprompt-card-active"),
     ).toBeNull();
 
+    // The bar's primary action is Next until a card is active.
     const next = behavior.container.querySelector<HTMLButtonElement>(
-      'button[title="Next suggestion (Tab)"]',
+      '.betterprompt-bar button[title="Select the next suggestion (Tab)"]',
     );
+    expect(next?.textContent).toBe("Next");
     next?.click();
-    expect(
-      [...behavior.container.querySelectorAll(".betterprompt-muted")].some(
-        (element) => element.textContent?.includes("1/2"),
-      ),
-    ).toBe(true);
+    expect(bar()).toBe("Suggestion 1 of 2 selected");
     expect(
       behavior.container.querySelector(".betterprompt-card-active")
         ?.textContent,
     ).toContain("first suggestion");
-    next?.click();
+    // With a card active the same button accepts; Tab moves on.
+    expect(
+      behavior.container.querySelector<HTMLButtonElement>(
+        '.betterprompt-bar [data-action="primary"]',
+      )?.textContent,
+    ).toBe("Accept");
+    behavior.run("next-suggestion");
+    expect(bar()).toBe("Suggestion 2 of 2 selected");
     expect(
       behavior.container.querySelector(".betterprompt-card-active")
         ?.textContent,
     ).toContain("second suggestion");
   });
 
-  it("keeps the panel open with a No results row for an empty manual result", async () => {
+  it("keeps the panel open with the no-results state for an empty manual result", async () => {
     behavior = createBehavior();
     behavior.complete.mockResolvedValue({
       suggestions: [],
@@ -522,8 +528,11 @@ describe("BetterPrompt UI", () => {
       behavior.container.querySelector(".betterprompt-panel"),
     ).not.toBeNull();
     expect(text(behavior.container, ".betterprompt-empty")).toContain(
-      "No results",
+      "No suggestions found",
     );
+    expect(
+      behavior.container.querySelectorAll(".betterprompt-card"),
+    ).toHaveLength(0);
   });
 
   it("lists suggestions as full-width rows", async () => {
@@ -543,7 +552,7 @@ describe("BetterPrompt UI", () => {
     expect(card?.tabIndex).toBe(-1);
   });
 
-  it("shows a long suggestion in full and scrolls the list", async () => {
+  it("keeps a long suggestion inside its row and shows it in full in the preview", async () => {
     behavior = createBehavior();
     const style = applyStyles(behavior);
     try {
@@ -560,22 +569,35 @@ describe("BetterPrompt UI", () => {
       behavior.run("complete-word");
       await flush();
 
-      const textElement =
-        behavior.container.querySelector(".betterprompt-text");
+      const card = behavior.container.querySelector(".betterprompt-card");
+      const textElement = card?.querySelector(".betterprompt-text");
       expect(textElement).not.toBeNull();
-      // The whole suggestion reaches the card, not just the first lines.
+      // The whole suggestion reaches the row; the row clamps what it draws
+      // so every row keeps the height the page size is counted from, and
+      // the tooltip carries the full text.
       expect(textElement?.textContent).toBe(long);
+      expect(card?.getAttribute("title")).toBe(long);
       const box = getComputedStyle(textElement as Element);
-      expect(box.display).not.toBe("-webkit-box");
-      const clamp = box.getPropertyValue("-webkit-line-clamp");
-      expect(clamp === "" || clamp === "none").toBe(true);
-      expect(box.overflow).not.toBe("hidden");
+      expect(box.overflow).toBe("hidden");
+      const css = behavior.added.find((item) => item.component === Style)
+        ?.props as string;
+      const rule = /\.betterprompt-text\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+      expect(rule).toContain("-webkit-line-clamp: 2");
+      const row = /\.betterprompt-card\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+      expect(row).toContain("height: var(--bp-row-height)");
+      expect(css).toContain("--bp-row-height: 40px");
 
-      // The panel keeps its fixed height; the card list takes the scroll.
+      // The list pages instead of scrolling, inside the fixed-height panel.
       const list = behavior.container.querySelector(".betterprompt-cards");
-      expect(getComputedStyle(list as Element).overflowY).toBe("auto");
+      expect(getComputedStyle(list as Element).overflow).toBe("hidden");
       const panel = behavior.container.querySelector(".betterprompt-panel");
       expect(getComputedStyle(panel as Element).overflow).toBe("hidden");
+
+      // The preview shows the active suggestion in full and scrolls.
+      behavior.run("next-suggestion");
+      const preview = behavior.container.querySelector(".betterprompt-preview");
+      expect(preview?.textContent).toBe(long);
+      expect(getComputedStyle(preview as Element).overflow).toBe("auto");
     } finally {
       style.remove();
     }
@@ -679,7 +701,7 @@ describe("BetterPrompt UI", () => {
     expect(behavior.container.querySelector(".betterprompt-reason")).toBeNull();
   });
 
-  it("shows the hotkey legend at the top of the panel with every key, relevant first", async () => {
+  it("shows the hotkey legend under the suggestions with every key, relevant first", async () => {
     behavior = createBehavior();
     behavior.setText("We fixed the login bug");
 
@@ -688,27 +710,39 @@ describe("BetterPrompt UI", () => {
 
     const legend = behavior.container.querySelector(".betterprompt-hint");
     expect(legend).not.toBeNull();
-    // The legend still sits above the cards and preview, so a result arriving
-    // never pushes it down; the prompt box and control strip come before it.
+    // The design's order: header, composer row (prompt box and control
+    // strip), suggestions, utility row (legend and preview), confirm bar.
+    // The suggestions region has a fixed share of the fixed-height panel, so
+    // a result arriving never moves the legend.
     const panel = behavior.container.querySelector(".betterprompt-panel");
-    const children = [...(panel?.children ?? [])];
-    expect(children[0]?.classList.contains("betterprompt-head")).toBe(true);
-    const legendAt = children.indexOf(legend as Element);
-    expect(legendAt).toBeGreaterThan(0);
-    expect(
-      children
-        .slice(0, legendAt)
-        .some((child) => child.classList.contains("betterprompt-prompt")),
-    ).toBe(true);
-    expect(
-      children
-        .slice(0, legendAt)
-        .some((child) => child.classList.contains("betterprompt-controls")),
-    ).toBe(true);
-    const cardsAt = children.findIndex((child) =>
-      child.classList.contains("betterprompt-cards"),
+    const order = [...(panel?.children ?? [])].map(
+      (child) => child.classList[0],
     );
-    expect(cardsAt).toBeGreaterThan(legendAt);
+    expect(order).toEqual([
+      "betterprompt-head",
+      "betterprompt-composer",
+      "betterprompt-suggestions",
+      "betterprompt-utility",
+      "betterprompt-bar",
+    ]);
+    const composer = panel?.querySelector(".betterprompt-composer");
+    expect(composer?.querySelector(".betterprompt-prompt")).not.toBeNull();
+    expect(composer?.querySelector(".betterprompt-controls")).not.toBeNull();
+    expect(
+      panel?.querySelector(".betterprompt-suggestions .betterprompt-cards"),
+    ).not.toBeNull();
+    const utility = panel?.querySelector(".betterprompt-utility");
+    expect(utility?.contains(legend)).toBe(true);
+    expect(
+      utility?.querySelector(".betterprompt-preview-section"),
+    ).not.toBeNull();
+    // Every key is drawn as keycaps: one per part of the chord.
+    const word = legend?.querySelector('[data-hotkey="word"] kbd');
+    expect(
+      [...(word?.querySelectorAll(".betterprompt-keycap") ?? [])].map(
+        (cap) => cap.textContent,
+      ),
+    ).toEqual(["Ctrl", "Space"]);
 
     const readKeys = () =>
       [...(legend?.querySelectorAll("kbd") ?? [])].map(
@@ -776,7 +810,7 @@ describe("BetterPrompt UI", () => {
     );
   });
 
-  it("lays the hotkey legend out as one fixed-height scrolling grid", async () => {
+  it("lays the hotkey legend out as one fixed-height scrolling strip", async () => {
     behavior = createBehavior();
     const style = applyStyles(behavior);
     try {
@@ -793,8 +827,9 @@ describe("BetterPrompt UI", () => {
       const legend = behavior.container.querySelector(".betterprompt-hint");
       if (!legend) throw new Error("the panel has no hotkey legend");
       const box = getComputedStyle(legend);
-      expect(box.display).toBe("grid");
-      expect(box.gridTemplateColumns).toContain("auto-fill");
+      // One wrapping strip of keys, the relevant ones on the first line.
+      expect(box.display).toBe("flex");
+      expect(box.flexWrap).toBe("wrap");
       // The strip is a fixed-height scroller, so the panel never resizes
       // between states and the full list is reachable by scrolling.
       expect(box.overflowY).toBe("auto");
@@ -802,13 +837,13 @@ describe("BetterPrompt UI", () => {
       expect(box.height).not.toBe("auto");
       const height = box.height;
 
-      // A confirm adds a row to the panel, not to the legend.
+      // A confirm changes the bar under the panel, not the legend.
       behavior.run("complete-prompt");
       await flush();
       expect(getComputedStyle(legend).height).toBe(height);
 
       // The old grouped markup added separators that could start a row with a
-      // stray "|"; the grid has no group wrappers at all.
+      // stray "|"; the strip has no group wrappers at all.
       expect(legend.querySelector(".betterprompt-key-group")).toBeNull();
       expect(legend.children).toHaveLength(HOTKEYS.length);
     } finally {

@@ -38,6 +38,12 @@ export type LegendState = {
   selected?: number;
   /** How many suggestions are on screen. */
   suggestions?: number;
+  /** A suggestion is active, so the preview shows it and can be edited. */
+  active?: boolean;
+  /** The preview editor is open. */
+  editor?: boolean;
+  /** A combined or added prompt is ready to send, restore or undo. */
+  ready?: boolean;
   /** A request is running. */
   loading?: boolean;
   /** The last request failed. */
@@ -94,7 +100,14 @@ export const HOTKEYS: readonly HotkeyDoc[] = [
     keys: ["Enter"],
     binds: ["enter"],
     legend: "accept",
-    settings: "accept the selected suggestion, or combine the multi-selection",
+    settings:
+      "accept the selected suggestion, combine the multi-selection, add the edited preview to the prompt box, or move a ready prompt to the composer",
+    group: "navigate",
+  },
+  {
+    keys: ["Shift+Enter"],
+    legend: "newline",
+    settings: "insert a newline in the prompt box or the preview editor",
     group: "navigate",
   },
   {
@@ -105,10 +118,25 @@ export const HOTKEYS: readonly HotkeyDoc[] = [
     group: "navigate",
   },
   {
+    keys: ["Click preview"],
+    legend: "edit",
+    settings:
+      "open the previewed suggestion in an editor before adding it to the prompt box",
+    group: "navigate",
+  },
+  {
     keys: ["Esc"],
     binds: ["escape"],
     legend: "close",
-    settings: "dismiss",
+    settings:
+      "dismiss, clear the multi-selection, discard the preview edit, or restore the prompt box",
+    group: "navigate",
+  },
+  {
+    keys: ["Ctrl+Z"],
+    legend: "undo",
+    settings:
+      "undo the last prompt box change: an edit, a combined prompt or text added from the preview editor",
     group: "navigate",
   },
   {
@@ -162,7 +190,8 @@ export const HOTKEYS: readonly HotkeyDoc[] = [
   {
     keys: ["+", "-"],
     legend: "count",
-    settings: "more / fewer suggestions while confirming a prompt",
+    settings:
+      "more / fewer suggestions while confirming a prompt, or more / fewer marked suggestions in a multi-selection",
     group: "toggle",
   },
 ];
@@ -180,17 +209,23 @@ function hotkeysWithLabels(...labels: string[]): readonly HotkeyDoc[] {
 /**
  * The hotkeys that do something in one panel state, most important first.
  *
- * Each state prioritizes its own keys: a confirm its Enter/Esc and + / -
- * count, a multi-selection its combine and mark chords, open suggestions
- * their navigation keys, a bare spinner retry and close, and an idle panel
- * the completion chords. `showAll` is the "?" toggle and always wins.
+ * Each state prioritizes its own keys: the preview editor its add, newline
+ * and discard keys, a confirm its Enter/Esc and + / - count, a multi-selection
+ * its combine and mark chords (plus clear and + / - once two are marked), a
+ * ready prompt its send, restore and undo keys, open suggestions their
+ * navigation keys, a bare spinner retry and close, and an idle panel the
+ * completion chords. `showAll` is the "?" toggle and always wins.
  */
 export function legendHotkeys(state: LegendState = {}): readonly HotkeyDoc[] {
   if (state.showAll) return HOTKEYS;
+  if (state.editor) return hotkeysWithLabels("accept", "newline", "close");
   if (state.accept) return hotkeysWithLabels("accept", "close");
   if (state.confirm) return hotkeysWithLabels("accept", "close", "count");
+  if ((state.selected ?? 0) > 1)
+    return hotkeysWithLabels("accept", "multi-select", "close", "count");
   if ((state.selected ?? 0) > 0)
     return hotkeysWithLabels("accept", "multi-select");
+  if (state.ready) return hotkeysWithLabels("accept", "close", "undo");
   if ((state.suggestions ?? 0) > 0)
     return hotkeysWithLabels(
       "next",
@@ -198,6 +233,7 @@ export function legendHotkeys(state: LegendState = {}): readonly HotkeyDoc[] {
       "page",
       "accept",
       "multi-select",
+      ...(state.active ? ["edit"] : []),
       "close",
       "retry",
     );

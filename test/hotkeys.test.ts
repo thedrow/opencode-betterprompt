@@ -18,6 +18,9 @@ const anyState: fc.Arbitrary<LegendState> = fc.record({
   confirm: fc.boolean(),
   selected: fc.nat({ max: 6 }),
   suggestions: fc.nat({ max: 6 }),
+  active: fc.boolean(),
+  editor: fc.boolean(),
+  ready: fc.boolean(),
   loading: fc.boolean(),
   error: fc.boolean(),
 });
@@ -46,6 +49,51 @@ test("lists combine and mark keys for a multi-selection", () => {
     "accept",
     "multi-select",
   ]);
+});
+
+test("adds clear and count once two suggestions are marked", () => {
+  assert.deepEqual(labels({ suggestions: 3, selected: 2 }), [
+    "accept",
+    "multi-select",
+    "close",
+    "count",
+  ]);
+});
+
+test("offers the preview editor once a suggestion is active", () => {
+  assert.deepEqual(labels({ suggestions: 2, active: true }), [
+    "next",
+    "select",
+    "page",
+    "accept",
+    "multi-select",
+    "edit",
+    "close",
+    "retry",
+  ]);
+});
+
+test("lists add, newline and discard in the preview editor", () => {
+  assert.deepEqual(labels({ suggestions: 2, active: true, editor: true }), [
+    "accept",
+    "newline",
+    "close",
+  ]);
+});
+
+test("lists send, restore and undo while a prompt is ready", () => {
+  assert.deepEqual(labels({ suggestions: 2, ready: true }), [
+    "accept",
+    "close",
+    "undo",
+  ]);
+});
+
+test("every legend label and key list is unique", () => {
+  const names = HOTKEYS.map((hotkey) => hotkey.legend);
+  assert.equal(new Set(names).size, names.length);
+  const keys = HOTKEYS.map((hotkey) => hotkey.keys.join(" "));
+  assert.equal(new Set(keys).size, keys.length);
 });
 
 test("lists the confirm keys, including the count control", () => {

@@ -11,6 +11,7 @@ import {
   For,
   Show,
   createEffect,
+  createMemo,
   createSignal,
   on,
   onCleanup,
@@ -104,8 +105,12 @@ type PanelState = {
   confirmPaid?: boolean;
   /** A suggestion is waiting for the Accept/Discard box, by batch index. */
   confirmAccept?: number;
-  /** The Accept/Discard box is for a multi-select combine. */
-  confirmCombine?: boolean;
+  /** The last finished request took longer than usual for its mode. */
+  slow?: boolean;
+  /** The user stopped the request before it answered. */
+  stopped?: boolean;
+  /** The one request that merges the multi-selection is in flight. */
+  combining?: boolean;
   /** Batch indices discarded in this panel: hidden and not offered again. */
   discarded: number[];
 };
@@ -143,8 +148,18 @@ const DEFAULT_EFFORT: EffortLevel[] = [
  */
 const DEFAULT_FREE_MODEL = "subq/subq-savant-1.4";
 
-/** Suggestions per page when the cards list cannot be measured. */
-const PAGE_SIZE = 5;
+/**
+ * Suggestions per page when the list cannot be measured (no layout). Three
+ * rows is what the design's 50%-height panel holds.
+ */
+const PAGE_SIZE = 3;
+
+/** A suggestion row's height and the gap between rows, in px. */
+const ROW_HEIGHT = 40;
+const ROW_GAP = 6;
+
+/** How long the "Edit discarded" notice offers its Undo, in ms. */
+const DISCARD_NOTICE_MS = 6000;
 
 /** The suggestion indices still on screen: everything not discarded. */
 function visibleIndices(state: PanelState): number[] {
@@ -256,26 +271,46 @@ export function recommendationReason(
  * `.betterprompt-logo` draws. Shared by the panel header and the settings page
  * so both show the same drawing.
  */
+function LogoMark() {
+  return (
+    <span class="betterprompt-logo">
+      <svg viewBox="0 0 24 24" role="img" aria-label="BetterPrompt">
+        <title>BetterPrompt</title>
+        <path d="M3.70 20.30 L8.40 18.50 L14.62 12.27 L11.73 9.38 L5.50 15.60 Z" />
+        <path
+          class="betterprompt-logo-ferrule"
+          d="M10.81 16.09 L11.62 15.28 L8.72 12.38 L7.91 13.19 Z"
+        />
+        <path
+          class="betterprompt-logo-spark"
+          d="M18.60 0.80 L19.52 4.28 L23.00 5.20 L19.52 6.12 L18.60 9.60 L17.68 6.12 L14.20 5.20 L17.68 4.28 Z"
+        />
+      </svg>
+    </span>
+  );
+}
+
+/** The mark with the product name next to it, for the settings page. */
 function Logo() {
   return (
     <>
-      <span class="betterprompt-logo">
-        <svg viewBox="0 0 24 24" role="img" aria-label="BetterPrompt">
-          <title>BetterPrompt</title>
-          <path d="M3.70 20.30 L8.40 18.50 L14.62 12.27 L11.73 9.38 L5.50 15.60 Z" />
-          <path
-            class="betterprompt-logo-ferrule"
-            d="M10.81 16.09 L11.62 15.28 L8.72 12.38 L7.91 13.19 Z"
-          />
-          <path
-            class="betterprompt-logo-spark"
-            d="M18.60 0.80 L19.52 4.28 L23.00 5.20 L19.52 6.12 L18.60 9.60 L17.68 6.12 L14.20 5.20 L17.68 4.28 Z"
-          />
-        </svg>
-      </span>
+      <LogoMark />
       <span class="betterprompt-name">BetterPrompt</span>
     </>
   );
+}
+
+/** A key as its keycaps: "Ctrl+Space" is two caps joined by a plus. */
+function keyParts(key: string): string[] {
+  return key === "+" ? [key] : key.split("+");
+}
+
+/** How many leading characters two texts share. */
+function commonPrefixLength(left: string, right: string): number {
+  const limit = Math.min(left.length, right.length);
+  let at = 0;
+  while (at < limit && left[at] === right[at]) at++;
+  return at;
 }
 
 const INITIAL: PanelState = {
@@ -291,24 +326,73 @@ const INITIAL: PanelState = {
 };
 
 const CSS = `
+/* Theme tokens from the BetterPrompt UI design (Figma "Theme / Tokens").
+   The panel is dark by design: it does not follow the host theme, so it reads
+   the same on a light host as on a dark one, and color-scheme keeps native
+   controls and scrollbars dark with it. The notices share the tokens. */
+.betterprompt-panel,
+.betterprompt-notice {
+  color-scheme: dark;
+  --bp-surface-canvas: #171717;
+  --bp-surface-panel: #1e1e1e;
+  --bp-surface-elevated: #242424;
+  --bp-surface-inset: #141414;
+  --bp-border-subtle: #2e2e2e;
+  --bp-border-strong: #3d3d3d;
+  --bp-text-primary: #ededed;
+  --bp-text-secondary: #a1a1a1;
+  --bp-text-tertiary: #6f6f6f;
+  --bp-text-ghost: #5a5a5a;
+  --bp-accent: #6c7cff;
+  --bp-accent-text: #b9c0ff;
+  --bp-positive: #3fb950;
+  --bp-negative: #f85149;
+  --bp-warning: #d29922;
+  --bp-selected: #2a2c40;
+  /* Inter and JetBrains Mono when the host has them, else its system stack:
+     no font is bundled. */
+  --bp-font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --bp-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --bp-type-18: 18px;
+  --bp-type-14: 14px;
+  --bp-type-13: 13px;
+  --bp-type-12: 12px;
+  --bp-type-11: 11px;
+  --bp-type-10: 10px;
+  --bp-type-9: 9px;
+  --bp-space-4: 4px;
+  --bp-space-8: 8px;
+  --bp-space-12: 12px;
+  --bp-space-16: 16px;
+  --bp-space-24: 24px;
+  --bp-space-32: 32px;
+  --bp-radius-4: 4px;
+  --bp-radius-6: 6px;
+  --bp-radius-8: 8px;
+  --bp-radius-12: 12px;
+  --bp-row-height: ${ROW_HEIGHT}px;
+  --bp-row-gap: ${ROW_GAP}px;
+}
 .betterprompt-panel {
-  width: min(960px, calc(100% - 24px));
-  margin: 0 auto 10px;
-  padding: 10px 12px;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  font-size: 13px;
-  line-height: 1.45;
-  color: CanvasText;
-  background: color-mix(in srgb, Canvas 92%, transparent);
-  border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
-  border-radius: 12px;
-  box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
-  backdrop-filter: blur(12px);
+  font-family: var(--bp-font-sans);
+  font-size: var(--bp-type-12);
+  line-height: 1.35;
+  color: var(--bp-text-primary);
+  background: var(--bp-surface-panel);
+  border: 1px solid var(--bp-border-subtle);
+  border-radius: var(--bp-radius-12);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.28);
   /* Fixed height: the panel never resizes between completions. */
   height: var(--betterprompt-panel-height, 50vh);
   overflow: hidden;
+  /* Both sizes are explicit, so the panel can be a size container: a taller
+     panel gives the prompt box a second line (see the container query). */
+  container: betterprompt / size;
   /* Entrance: a short fade and lift. Only opacity and transform animate, so
      the fixed height never changes while the panel comes in. */
   animation: betterprompt-panel-in 150ms ease-out;
@@ -319,28 +403,82 @@ const CSS = `
 }
 @media (prefers-reduced-motion: reduce) {
   .betterprompt-panel { animation: none; }
+  .betterprompt-spinner,
+  .betterprompt-skeleton-line { animation: none; }
+  .betterprompt-panel *,
+  .betterprompt-panel *::before,
+  .betterprompt-panel *::after { transition: none !important; }
+}
+.betterprompt-panel button { font-family: inherit; }
+.betterprompt-panel button:focus-visible,
+.betterprompt-panel textarea:focus-visible,
+.betterprompt-panel input:focus-visible {
+  outline: 2px solid var(--bp-accent);
+  outline-offset: 1px;
+}
+/* Section labels sit above their controls: small caps, tracked out. */
+.betterprompt-label {
+  flex: none;
+  font-size: var(--bp-type-9);
+  font-weight: 500;
+  line-height: 11px;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--bp-text-tertiary);
+}
+.betterprompt-section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-width: 0;
 }
 .betterprompt-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 32px;
+  gap: 10px;
+  padding: var(--bp-space-8) var(--bp-space-16);
   flex: none;
-  /* The header holds many chips plus the actions. On a narrow window it
-     must clip and shrink instead of wrapping and pushing the fixed-height
+  border-bottom: 1px solid var(--bp-border-subtle);
+  /* The header holds chips, the status and the actions. On a narrow window
+     it must clip and shrink instead of wrapping and pushing the fixed-height
      panel apart. */
   flex-wrap: nowrap;
   min-width: 0;
   overflow: hidden;
 }
-.betterprompt-name { flex: none; white-space: nowrap; font-weight: 650; letter-spacing: 0.01em; }
-/* Every chip is a shrinkable, ellipsized single line: the name, logo and
-   actions keep their size, the chips give way first. */
-.betterprompt-head > .betterprompt-badge,
-.betterprompt-head > .betterprompt-muted,
-.betterprompt-head > .betterprompt-error {
+.betterprompt-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   flex: 0 1 auto;
   min-width: 0;
+  overflow: hidden;
+}
+.betterprompt-name {
+  flex: none;
+  white-space: nowrap;
+  font-size: var(--bp-type-13);
+  font-weight: 600;
+  line-height: 16px;
+}
+.betterprompt-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
+}
+/* Every chip is a shrinkable, ellipsized single line: the name, logo and
+   actions keep their size, the chips give way first. */
+.betterprompt-meta > .betterprompt-badge,
+.betterprompt-status > .betterprompt-muted,
+.betterprompt-status > .betterprompt-status-line {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -350,23 +488,23 @@ const CSS = `
   align-items: center;
   justify-content: center;
   flex: none;
-  /* A solid chip with a filled mark, not a tinted outline: the panel is
-     13px, and a hairline glyph at that size read as a smudge. Every color
-     is a literal so the mark looks the same on every host theme; a system
-     color such as AccentColor follows the OS accent instead. */
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
+  /* A solid chip with a filled mark, not a tinted outline: a hairline glyph
+     at this size read as a smudge. Every color is a literal so the mark
+     looks the same in the panel and on the settings page, which has no
+     panel tokens. */
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   opacity: 1;
   color: #ffffff;
-  background: #5b5bd6;
+  background: #6c7cff;
   border: 1px solid rgb(255 255 255 / 0.22);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
+  box-sizing: border-box;
 }
 .betterprompt-logo svg {
   display: block;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   /* Paint from CSS rather than presentation attributes: any host rule on the
      svg element outranks an attribute and would flood or erase the drawing.
      The paths draw with fills, so a host rule setting svg fill cannot erase
@@ -377,299 +515,241 @@ const CSS = `
 .betterprompt-logo .betterprompt-logo-ferrule { fill: #c7d2fe; }
 .betterprompt-logo .betterprompt-logo-spark { fill: #fcd34d; }
 .betterprompt-badge {
-  padding: 0 7px;
-  border-radius: 999px;
-  font-weight: 600;
-  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: var(--bp-radius-4);
+  font-weight: 500;
+  font-size: var(--bp-type-9);
+  line-height: normal;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  background: color-mix(in srgb, CanvasText 10%, transparent);
+  letter-spacing: 0.4px;
+  color: var(--bp-text-secondary);
+  background: var(--bp-surface-elevated);
+  border: 1px solid var(--bp-border-subtle);
 }
-.betterprompt-muted { opacity: 0.62; }
-.betterprompt-error { color: #e5484d; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 48ch; }
-.betterprompt-confirm {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-  padding: 5px 10px;
-  border-radius: 7px;
-  font-size: 13px;
-  font-weight: 600;
-  color: color-mix(in srgb, #e5a50d 85%, CanvasText);
-  background: color-mix(in srgb, #e5a50d 12%, transparent);
-  border: 1px solid color-mix(in srgb, #e5a50d 45%, transparent);
-}
-.betterprompt-confirm kbd {
-  font: inherit;
-  font-size: 12px;
-  padding: 0 6px;
-  border-radius: 5px;
-  border: 1px solid color-mix(in srgb, CanvasText 30%, transparent);
-  background: color-mix(in srgb, CanvasText 8%, transparent);
-}
-.betterprompt-confirm-count {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-}
-.betterprompt-confirm-count .betterprompt-button {
-  font-size: 14px;
-  font-weight: 700;
-  padding: 0 7px;
-  opacity: 1;
-}
-/* The Accept/Discard box: compact, inside the panel, never focuses itself. */
-.betterprompt-accept {
-  color: color-mix(in srgb, #4c8dff 85%, CanvasText);
-  background: color-mix(in srgb, #4c8dff 10%, transparent);
-  border-color: color-mix(in srgb, #4c8dff 45%, transparent);
-}
-.betterprompt-accept-actions {
+/* State chips are pills: a tinted fill, a border and a label in the state
+   color, so the state reads from the text and not from the color alone. */
+.betterprompt-autocorrect,
+.betterprompt-badge-paid,
+.betterprompt-badge-instant,
+.betterprompt-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-left: auto;
-}
-.betterprompt-accept .betterprompt-button {
-  padding: 0 9px;
-  font-weight: 650;
-  opacity: 1;
-  border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
-}
-.betterprompt-accept-yes {
-  color: color-mix(in srgb, #2fbf71 85%, CanvasText);
-  border-color: color-mix(in srgb, #2fbf71 55%, transparent) !important;
-  background: color-mix(in srgb, #2fbf71 14%, transparent);
-}
-.betterprompt-accept-no {
-  color: color-mix(in srgb, #e5484d 85%, CanvasText);
-  border-color: color-mix(in srgb, #e5484d 45%, transparent) !important;
-  background: color-mix(in srgb, #e5484d 10%, transparent);
-}
-.betterprompt-actions {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  gap: 0;
-  border-radius: 7px;
-  background: color-mix(in srgb, CanvasText 5%, transparent);
-}
-.betterprompt-hint {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-  gap: 6px 18px;
-  align-items: center;
-  font-size: 13px;
-  line-height: 1.65;
-  color: color-mix(in srgb, CanvasText 85%, transparent);
-  /* Fixed height in every panel state: the legend never resizes between
-     states, it scrolls instead. */
-  flex: none;
-  box-sizing: border-box;
-  height: 7em;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: thin;
-  padding: 4px 0 6px;
-}
-.betterprompt-key {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 3px 6px;
-  min-width: 0;
-}
-/* A hotkey that does nothing in this state stays on screen, muted and after
-   the relevant ones, so the legend never changes size or loses an entry. */
-.betterprompt-key-muted {
-  opacity: 0.42;
-}
-.betterprompt-key-muted kbd {
-  color: color-mix(in srgb, CanvasText 55%, transparent);
-  border-color: color-mix(in srgb, CanvasText 22%, transparent);
-  background: color-mix(in srgb, CanvasText 5%, transparent);
-}
-.betterprompt-hint kbd {
-  font: inherit;
-  font-size: 12px;
-  font-weight: 650;
-  line-height: 1.55;
+  border-radius: 999px;
   padding: 2px 7px;
-  border-radius: 5px;
-  color: AccentColor;
-  border: 1px solid color-mix(in srgb, AccentColor 55%, transparent);
-  background: color-mix(in srgb, AccentColor 15%, transparent);
 }
-/* The controls strip follows Spectrum's visual language (flat 2px tracks,
-   pill handles, 4px radii and quiet gray fills) while taking its colors from
-   the host theme, so it reads as part of the panel in light and dark. No
-   Spectrum package runs here: @adobe/react-spectrum is React-only, and
-   @spectrum-web-components ships lit custom elements with shadow DOM and its
-   own theme, which would bypass the host theme; @spectrum-css is only the
-   visual language, which is what this borrows. */
-.betterprompt-controls {
-  display: flex;
-  align-items: center;
-  gap: 14px;
+.betterprompt-autocorrect {
+  color: var(--bp-positive);
+  background: color-mix(in srgb, var(--bp-positive) 14%, transparent);
+  border-color: color-mix(in srgb, var(--bp-positive) 45%, transparent);
+}
+.betterprompt-dot {
   flex: none;
-  min-width: 0;
-  padding: 3px 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: thin;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
 }
-.betterprompt-control {
+.betterprompt-autocorrect-off,
+.betterprompt-autocorrect-fixed {
+  color: var(--bp-negative);
+  background: color-mix(in srgb, var(--bp-negative) 14%, transparent);
+  border-color: color-mix(in srgb, var(--bp-negative) 45%, transparent);
+}
+.betterprompt-badge-paid {
+  font-weight: 600;
+  color: var(--bp-warning);
+  background: color-mix(in srgb, var(--bp-warning) 14%, transparent);
+  border-color: color-mix(in srgb, var(--bp-warning) 45%, transparent);
+}
+.betterprompt-badge-instant {
+  font-weight: 600;
+  color: var(--bp-positive);
+  background: color-mix(in srgb, var(--bp-positive) 14%, transparent);
+  border-color: color-mix(in srgb, var(--bp-positive) 45%, transparent);
+}
+.betterprompt-chip {
+  flex: none;
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--bp-accent-text);
+  background: color-mix(in srgb, var(--bp-accent) 22%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bp-accent) 55%, transparent);
+}
+.betterprompt-muted { opacity: 0.62; }
+.betterprompt-panel .betterprompt-muted {
+  opacity: 1;
+  color: var(--bp-text-secondary);
+}
+.betterprompt-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  font-size: var(--bp-type-11);
+}
+.betterprompt-status-line {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+.betterprompt-status-line[data-tone="positive"],
+.betterprompt-status-line[data-tone="positive"] .betterprompt-muted { color: var(--bp-positive); }
+.betterprompt-status-line[data-tone="warning"],
+.betterprompt-status-line[data-tone="warning"] .betterprompt-muted { color: var(--bp-warning); }
+.betterprompt-status-line[data-tone="negative"] { color: var(--bp-negative); }
+.betterprompt-error {
+  color: var(--bp-negative);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 48ch;
+}
+.betterprompt-panel .betterprompt-model {
+  font-size: var(--bp-type-9);
+  color: var(--bp-text-tertiary);
+}
+.betterprompt-actions {
+  display: inline-flex;
+  align-items: flex-start;
   flex: none;
-  min-height: 24px;
-}
-.betterprompt-control-label {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  opacity: 0.5;
-}
-.betterprompt-control-value {
-  font-size: 11px;
-  font-weight: 600;
-  min-width: 4ch;
-  opacity: 0.8;
-}
-.betterprompt-slider {
-  appearance: none;
-  -webkit-appearance: none;
-  width: 96px;
-  height: 20px;
-  margin: 0;
-  background: transparent;
-  cursor: pointer;
-}
-.betterprompt-slider:disabled { opacity: 0.4; cursor: default; }
-.betterprompt-slider::-webkit-slider-runnable-track {
-  height: 2px;
-  border-radius: 999px;
-  background: linear-gradient(
-    to right,
-    #4c8dff var(--betterprompt-fill, 0%),
-    color-mix(in srgb, CanvasText 22%, transparent) var(--betterprompt-fill, 0%)
-  );
-}
-.betterprompt-slider::-webkit-slider-thumb {
-  appearance: none;
-  -webkit-appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: -6px;
-  border-radius: 50%;
-  border: 1px solid color-mix(in srgb, CanvasText 45%, transparent);
-  background: Canvas;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
-}
-.betterprompt-slider:focus-visible::-webkit-slider-thumb {
-  border-color: #4c8dff;
-  box-shadow: 0 0 0 2px color-mix(in srgb, #4c8dff 35%, transparent);
-}
-.betterprompt-slider::-moz-range-track {
-  height: 2px;
-  border-radius: 999px;
-  background: color-mix(in srgb, CanvasText 22%, transparent);
-}
-.betterprompt-slider::-moz-range-progress {
-  height: 2px;
-  border-radius: 999px;
-  background: #4c8dff;
-}
-.betterprompt-slider::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 1px solid color-mix(in srgb, CanvasText 45%, transparent);
-  background: Canvas;
-}
-.betterprompt-stepper {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  border-radius: 5px;
-  background: color-mix(in srgb, CanvasText 6%, transparent);
-}
-.betterprompt-stepper output {
-  min-width: 2ch;
-  text-align: center;
-  font-size: 12px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-}
-.betterprompt-stepper-button {
-  all: unset;
-  cursor: pointer;
-  width: 18px;
-  height: 18px;
-  display: grid;
-  place-items: center;
-  border-radius: 5px;
-  font-size: 13px;
-  line-height: 1;
-}
-.betterprompt-stepper-button:hover { background: color-mix(in srgb, CanvasText 12%, transparent); }
-.betterprompt-stepper-button:disabled { opacity: 0.35; cursor: default; }
-.betterprompt-toggles { gap: 10px; }
-.betterprompt-toggle {
-  display: inline-flex;
-  align-items: center;
   gap: 4px;
 }
-.betterprompt-toggle-label { font-size: 11px; opacity: 0.72; }
-.betterprompt-prompt {
+.betterprompt-icon-button {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 24px;
+  border-radius: 5px;
+  color: var(--bp-text-secondary);
+}
+.betterprompt-icon-button:hover {
+  color: var(--bp-text-primary);
+  background: var(--bp-surface-elevated);
+}
+.betterprompt-icon-button svg {
+  display: block;
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* Buttons: one restrained accent for the primary action. */
+.betterprompt-btn {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 7px 12px;
+  border-radius: var(--bp-radius-6);
+  border: 1px solid transparent;
+  font-size: var(--bp-type-11);
+  font-weight: 500;
+  line-height: 13px;
+  white-space: nowrap;
+  color: var(--bp-text-primary);
+}
+.betterprompt-btn-primary { background: var(--bp-accent); }
+.betterprompt-btn-primary:hover { background: color-mix(in srgb, var(--bp-accent) 86%, #ffffff); }
+.betterprompt-btn-secondary {
+  background: var(--bp-surface-elevated);
+  border-color: var(--bp-border-strong);
+}
+.betterprompt-btn-secondary:hover { border-color: var(--bp-text-tertiary); }
+.betterprompt-btn-ghost {
+  padding: 7px 8px;
+  color: var(--bp-text-secondary);
+}
+.betterprompt-btn-ghost:hover { color: var(--bp-text-primary); }
+.betterprompt-btn-ghost.betterprompt-btn-emphasis { color: var(--bp-accent-text); }
+.betterprompt-btn:disabled,
+.betterprompt-btn[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+.betterprompt-composer {
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
+  align-items: stretch;
   flex: none;
   min-width: 0;
 }
-.betterprompt-prompt-input {
-  flex: 1 1 auto;
+.betterprompt-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 0;
   min-width: 0;
-  min-height: 26px;
-  max-height: 52px;
-  resize: none;
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.45;
-  padding: 5px 9px;
-  color: CanvasText;
-  background: color-mix(in srgb, Canvas 65%, transparent);
-  border: 1px solid color-mix(in srgb, CanvasText 24%, transparent);
-  border-radius: 7px;
-  outline: none;
+  padding: 10px var(--bp-space-16);
 }
-.betterprompt-prompt-input:focus {
-  border-color: #4c8dff;
-  box-shadow: 0 0 0 1px #4c8dff;
+.betterprompt-prompt-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--bp-type-9);
+  color: var(--bp-text-tertiary);
 }
+.betterprompt-prompt-note[data-state="ready"] { color: var(--bp-accent-text); }
+.betterprompt-prompt-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--bp-space-8);
+  background: var(--bp-surface-inset);
+  border: 1px solid var(--bp-border-strong);
+  border-radius: var(--bp-radius-8);
+}
+.betterprompt-prompt-box:focus-within { border-color: var(--bp-accent); }
 /* The prompt box and its ghost share one field: the mirror sits exactly over
    the textarea's text so the grey suggestion lands right after the selection
    (or at the end) without ever being editable. */
 .betterprompt-prompt-field {
   position: relative;
   display: flex;
-  flex: 1 1 auto;
   min-width: 0;
 }
-.betterprompt-prompt-field .betterprompt-prompt-input { flex: 1 1 auto; }
+.betterprompt-prompt-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  /* One line at the design's panel height, so the list keeps three rows;
+     longer text scrolls inside the box. */
+  height: 17px;
+  resize: none;
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  font-size: var(--bp-type-12);
+  line-height: 17px;
+  color: var(--bp-text-primary);
+  background: transparent;
+  border: 0;
+  outline: none;
+  scrollbar-width: thin;
+}
+@container betterprompt (min-height: 520px) {
+  .betterprompt-prompt-input { height: 34px; }
+}
+.betterprompt-panel .betterprompt-prompt-input:focus-visible { outline: none; }
 .betterprompt-prompt-mirror {
   position: absolute;
-  inset: 1px;
-  padding: 4px 7px;
+  inset: 0;
+  padding: 0;
   font: inherit;
-  font-size: 12px;
-  line-height: 1.4;
+  font-size: var(--bp-type-12);
+  line-height: 17px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   overflow: hidden;
@@ -677,52 +757,778 @@ const CSS = `
   user-select: none;
   color: transparent;
 }
+/* Ghost text is grey and italic: the slant marks it as not yet typed. */
 .betterprompt-prompt-ghost {
-  color: color-mix(in srgb, CanvasText 45%, transparent);
+  color: var(--bp-text-ghost);
   font-style: italic;
+}
+/* Text the preview editor just added: an accent wash behind the real text
+   (a textarea cannot color a span), named by the note above the box. */
+.betterprompt-prompt-added {
   border-radius: 3px;
-  background: color-mix(in srgb, CanvasText 7%, transparent);
+  background: color-mix(in srgb, var(--bp-accent) 30%, transparent);
+  box-shadow: 0 1px 0 var(--bp-accent);
 }
 .betterprompt-prompt-actions {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 3px;
+  gap: var(--bp-space-8);
+  min-width: 0;
+}
+.betterprompt-prompt-hint,
+.betterprompt-editor-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--bp-type-9);
+  color: var(--bp-text-tertiary);
+}
+.betterprompt-editor-hint { font-size: var(--bp-type-10); }
+/* The controls strip follows Spectrum's visual language (labels above the
+   controls, flat tracks, pill switches, 4px small-control radii, one accent).
+   No Spectrum package runs here: @adobe/react-spectrum is React-only and
+   @spectrum-web-components ships lit custom elements with their own theme;
+   this borrows only the visual language. */
+.betterprompt-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 46%;
+  padding: var(--bp-space-8) 14px;
+  border-left: 1px solid var(--bp-border-subtle);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.betterprompt-fields {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
   flex: none;
 }
-.betterprompt-prompt-actions .betterprompt-button {
-  font-size: 11px;
-  font-weight: 650;
-  padding: 3px 8px;
-  border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
+.betterprompt-control {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  flex: none;
+}
+.betterprompt-slider-head {
+  display: flex;
+  align-items: center;
+  width: 150px;
+}
+.betterprompt-control-value {
+  font-size: var(--bp-type-10);
+  font-weight: 500;
+  text-transform: capitalize;
+  color: var(--bp-text-primary);
+}
+.betterprompt-effort-auto {
+  font-family: var(--bp-font-mono);
+  font-size: 8px;
+  color: var(--bp-text-tertiary);
+}
+.betterprompt-slider {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 150px;
+  height: 12px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.betterprompt-slider:disabled { opacity: 0.4; cursor: default; }
+.betterprompt-slider::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 1.5px;
+  background: linear-gradient(
+    to right,
+    var(--bp-accent) var(--betterprompt-fill, 0%),
+    var(--bp-border-strong) var(--betterprompt-fill, 0%)
+  );
+}
+.betterprompt-slider::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  border: 2px solid var(--bp-accent);
+  background: #ffffff;
+}
+.betterprompt-slider::-moz-range-track {
+  height: 3px;
+  border-radius: 1.5px;
+  background: var(--bp-border-strong);
+}
+.betterprompt-slider::-moz-range-progress {
+  height: 3px;
+  border-radius: 1.5px;
+  background: var(--bp-accent);
+}
+.betterprompt-slider::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--bp-accent);
+  background: #ffffff;
+}
+.betterprompt-select {
+  appearance: none;
+  -webkit-appearance: none;
+  box-sizing: border-box;
+  width: 118px;
+  height: 28px;
+  margin: 0;
+  padding: 0 22px 0 8px;
+  font: inherit;
+  font-size: var(--bp-type-10);
+  color: var(--bp-text-primary);
+  border: 1px solid var(--bp-border-subtle);
   border-radius: 5px;
-  opacity: 0.9;
+  /* The chevron is two gradients, so no image is bundled. */
+  background:
+    linear-gradient(45deg, transparent 50%, var(--bp-text-secondary) 50%) right 11px center / 4px 4px no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--bp-text-secondary) 50%) right 7px center / 4px 4px no-repeat,
+    var(--bp-surface-inset);
+  cursor: pointer;
 }
-.betterprompt-prompt-accept {
-  color: #ffffff;
-  background: #4c8dff;
-  border-color: #4c8dff !important;
+.betterprompt-select option {
+  color: var(--bp-text-primary);
+  background: var(--bp-surface-elevated);
 }
-.betterprompt-prompt-accept:hover { background: #3b7ce5; }
+/* A pill switch: the knob's side says on or off, the fill only repeats it. */
+.betterprompt-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 18px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--bp-border-strong);
+  cursor: pointer;
+  transition: background 120ms ease-out;
+}
+.betterprompt-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 120ms ease-out;
+}
+.betterprompt-switch:checked { background: var(--bp-positive); }
+.betterprompt-switch:checked::after { transform: translateX(12px); }
+.betterprompt-stepper {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 96px;
+  height: 28px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: var(--bp-surface-inset);
+  border: 1px solid var(--bp-border-subtle);
+}
+.betterprompt-stepper output {
+  min-width: 2ch;
+  text-align: center;
+  font-size: var(--bp-type-10);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.betterprompt-stepper-button {
+  all: unset;
+  cursor: pointer;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--bp-radius-4);
+  font-size: var(--bp-type-12);
+  line-height: 1;
+  color: var(--bp-text-secondary);
+}
+.betterprompt-stepper-button:hover { background: var(--bp-surface-elevated); color: var(--bp-text-primary); }
+.betterprompt-stepper-button:disabled { opacity: 0.35; cursor: default; }
+.betterprompt-toggles {
+  display: flex;
+  align-items: center;
+  gap: var(--bp-space-12);
+  flex: none;
+}
+.betterprompt-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.betterprompt-toggle-label {
+  font-size: var(--bp-type-9);
+  white-space: nowrap;
+  color: var(--bp-text-secondary);
+}
+/* The suggestion list is the dominant region: it takes every pixel the
+   fixed-height panel has left and pages instead of scrolling. */
+.betterprompt-suggestions {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 0;
+  min-height: 0;
+  padding: var(--bp-space-8) var(--bp-space-16);
+}
+.betterprompt-suggestions-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  min-width: 0;
+  min-height: 20px;
+}
+.betterprompt-reason {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--bp-type-9);
+  color: var(--bp-text-tertiary);
+}
+.betterprompt-selection-summary {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--bp-type-9);
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--bp-accent-text);
+}
+.betterprompt-suggestions-hint {
+  flex: none;
+  font-size: var(--bp-type-9);
+  white-space: nowrap;
+  color: var(--bp-text-tertiary);
+}
+.betterprompt-suggestions-hint[data-state] {
+  font-weight: 500;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+}
+.betterprompt-page-button {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--bp-radius-4);
+  font-size: var(--bp-type-11);
+  color: var(--bp-text-secondary);
+  background: var(--bp-surface-elevated);
+  border: 1px solid var(--bp-border-subtle);
+}
+.betterprompt-page-button:hover { border-color: var(--bp-border-strong); color: var(--bp-text-primary); }
+.betterprompt-page-button:disabled {
+  cursor: default;
+  color: var(--bp-text-tertiary);
+  background: transparent;
+  border-color: transparent;
+}
+.betterprompt-page-indicator {
+  flex: none;
+  font-family: var(--bp-font-mono);
+  font-size: var(--bp-type-9);
+  white-space: nowrap;
+  color: var(--bp-text-secondary);
+}
+.betterprompt-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bp-row-gap);
+  flex: 1 1 0;
+  min-height: 0;
+  /* Pages, not a scroller: the rows that do not fit are on the next page. */
+  overflow: hidden;
+}
+.betterprompt-cards-dimmed {
+  opacity: 0.3;
+  pointer-events: none;
+}
+.betterprompt-card {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: flex;
+  gap: var(--bp-space-8);
+  align-items: center;
+  flex: none;
+  height: var(--bp-row-height);
+  padding: 7px 10px;
+  border-radius: var(--bp-radius-6);
+  border: 1px solid var(--bp-border-subtle);
+  background: var(--bp-surface-panel);
+}
+.betterprompt-card:hover { border-color: var(--bp-border-strong); }
+.betterprompt-card-active {
+  border-color: var(--bp-accent);
+  background: var(--bp-surface-elevated);
+}
+.betterprompt-card-active:hover { border-color: var(--bp-accent); }
+.betterprompt-card-selected,
+.betterprompt-card-selected:hover {
+  border-color: var(--bp-accent);
+  background: var(--bp-selected);
+}
+.betterprompt-index {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: var(--bp-type-9);
+  font-weight: 600;
+  color: var(--bp-text-secondary);
+  background: var(--bp-surface-inset);
+}
+.betterprompt-card-active .betterprompt-index,
+.betterprompt-card-selected .betterprompt-index {
+  color: var(--bp-text-primary);
+  background: var(--bp-accent);
+}
+.betterprompt-recommended {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: var(--bp-type-9);
+  font-weight: 600;
+  line-height: normal;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--bp-accent-text);
+  background: color-mix(in srgb, var(--bp-accent) 22%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bp-accent) 55%, transparent);
+}
+.betterprompt-text {
+  /* Up to two lines inside the fixed row height, so the rows keep the height
+     the page size is counted from. The whole suggestion is in the row's
+     tooltip, the preview and the preview editor. */
+  flex: 1 1 0;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  word-break: break-word;
+  font-size: var(--bp-type-11);
+  line-height: 13px;
+}
+.betterprompt-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: var(--bp-type-9);
+  font-weight: 600;
+  color: var(--bp-text-primary);
+  background: var(--bp-accent);
+}
+.betterprompt-row-hint {
+  flex: none;
+  font-size: var(--bp-type-9);
+  white-space: nowrap;
+  color: var(--bp-text-tertiary);
+}
+.betterprompt-card-selected .betterprompt-row-hint { color: var(--bp-accent-text); }
+.betterprompt-skeleton {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: none;
+  height: var(--bp-row-height);
+  padding: 8px 10px;
+  border-radius: var(--bp-radius-6);
+  border: 1px solid var(--bp-border-subtle);
+  background: var(--bp-surface-panel);
+}
+.betterprompt-skeleton-line {
+  height: 7px;
+  width: 44%;
+  border-radius: 3px;
+  background: var(--bp-border-strong);
+  animation: betterprompt-pulse 1.4s ease-in-out infinite;
+}
+.betterprompt-skeleton-line + .betterprompt-skeleton-line {
+  height: 6px;
+  width: 26%;
+  background: var(--bp-border-subtle);
+}
+@keyframes betterprompt-pulse {
+  50% { opacity: 0.45; }
+}
+.betterprompt-state {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 14px;
+  overflow: hidden;
+  text-align: center;
+  border-radius: var(--bp-radius-8);
+  border: 1px solid var(--bp-border-subtle);
+  background: var(--bp-surface-inset);
+}
+.betterprompt-state-error { border-color: var(--bp-negative); }
+.betterprompt-state-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  color: var(--bp-text-tertiary);
+  background: var(--bp-surface-elevated);
+}
+.betterprompt-state-error .betterprompt-state-icon {
+  color: var(--bp-negative);
+  background: color-mix(in srgb, var(--bp-negative) 16%, transparent);
+}
+.betterprompt-state-icon svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.betterprompt-state-icon svg .betterprompt-icon-fill { fill: currentColor; stroke: none; }
+.betterprompt-state-title {
+  font-size: var(--bp-type-12);
+  font-weight: 600;
+  color: var(--bp-text-primary);
+}
+.betterprompt-state-detail {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--bp-type-10);
+  color: var(--bp-text-tertiary);
+}
+.betterprompt-state-actions {
+  display: flex;
+  gap: var(--bp-space-8);
+  flex: none;
+}
+/* The preview editor: a large editable box over the dimmed list. */
+.betterprompt-editor {
+  position: absolute;
+  inset: 4px 12px;
+  z-index: 1;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--bp-space-8);
+  padding: 14px;
+  border-radius: var(--bp-radius-8);
+  border: 2px solid var(--bp-accent);
+  background: var(--bp-surface-inset);
+  box-shadow: 0 0 14px 2px rgb(107 125 255 / 0.28);
+}
+.betterprompt-editor-head {
+  display: flex;
+  align-items: center;
+  gap: var(--bp-space-8);
+  flex: none;
+  min-width: 0;
+}
+.betterprompt-editor-title {
+  flex: none;
+  font-size: var(--bp-type-11);
+  font-weight: 600;
+}
+.betterprompt-editor-source {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--bp-type-9);
+  color: var(--bp-text-tertiary);
+}
+.betterprompt-editor-input {
+  flex: 1 1 0;
+  min-height: 0;
+  box-sizing: border-box;
+  resize: none;
+  margin: 0;
+  padding: 10px;
+  font: inherit;
+  font-size: var(--bp-type-13);
+  line-height: 18px;
+  color: var(--bp-text-primary);
+  caret-color: var(--bp-accent-text);
+  background: var(--bp-surface-panel);
+  border: 1px solid var(--bp-border-subtle);
+  border-radius: var(--bp-radius-6);
+  outline: none;
+  scrollbar-width: thin;
+}
+.betterprompt-editor-input:focus { border-color: var(--bp-accent); }
+.betterprompt-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--bp-space-8);
+  flex: none;
+  min-width: 0;
+}
+.betterprompt-toast {
+  position: absolute;
+  left: var(--bp-space-16);
+  bottom: 6px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--bp-space-8);
+  padding: 6px 10px;
+  border-radius: 999px;
+  font-size: var(--bp-type-10);
+  color: var(--bp-text-secondary);
+  background: var(--bp-surface-elevated);
+  border: 1px solid var(--bp-border-subtle);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.3);
+}
+.betterprompt-link {
+  all: unset;
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--bp-accent-text);
+}
+.betterprompt-link:hover { text-decoration: underline; }
+.betterprompt-utility {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  min-width: 0;
+}
+.betterprompt-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: var(--bp-space-8) var(--bp-space-16);
+}
+.betterprompt-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: var(--bp-type-9);
+  color: var(--bp-text-secondary);
+  /* Fixed height in every panel state: one row of keys, the ones that apply
+     now first. The legend never resizes between states; the rest of the
+     list is a scroll away. */
+  flex: none;
+  box-sizing: border-box;
+  height: 2.3em;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+.betterprompt-key {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  white-space: nowrap;
+  text-transform: capitalize;
+}
+/* A hotkey that does nothing in this state stays on screen, muted and after
+   the relevant ones, so the legend never changes size or loses an entry. */
+.betterprompt-key-muted { opacity: 0.45; }
+.betterprompt-hint kbd {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  text-transform: none;
+}
+.betterprompt-keycap,
+.betterprompt-settings-list kbd {
+  font-family: var(--bp-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: normal;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: var(--bp-accent-text, AccentColor);
+  border: 1px solid color-mix(in srgb, var(--bp-accent, AccentColor) 55%, transparent);
+  background: color-mix(in srgb, var(--bp-accent, AccentColor) 22%, transparent);
+}
+.betterprompt-keyplus {
+  font-size: 8px;
+  color: var(--bp-text-tertiary);
+}
+.betterprompt-key-muted .betterprompt-keycap {
+  color: var(--bp-text-secondary);
+  border-color: var(--bp-border-strong);
+  background: var(--bp-surface-elevated);
+}
+.betterprompt-legend-toggle {
+  all: unset;
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  font-size: var(--bp-type-9);
+  font-weight: 600;
+  color: var(--bp-text-secondary);
+  border: 1px solid var(--bp-border-strong);
+}
+.betterprompt-legend-toggle[aria-pressed="true"] {
+  color: var(--bp-accent-text);
+  border-color: var(--bp-accent);
+}
+.betterprompt-preview-section {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 1 36%;
+  min-width: 0;
+  padding: var(--bp-space-8) var(--bp-space-16);
+  border-left: 1px solid var(--bp-border-subtle);
+}
+.betterprompt-preview {
+  all: unset;
+  box-sizing: border-box;
+  cursor: text;
+  display: block;
+  /* The whole previewed suggestion, capped at two lines so the list keeps
+     the room; the rest scrolls. */
+  height: 24px;
+  min-width: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  border-radius: var(--bp-radius-4);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: var(--bp-type-9);
+  line-height: 12px;
+  color: var(--bp-text-primary);
+}
+.betterprompt-preview:hover { box-shadow: 0 0 0 1px var(--bp-border-strong); }
+/* Pressed: the preview was clicked and its text is open in the editor. */
+.betterprompt-preview-pressed .betterprompt-preview {
+  color: var(--bp-accent-text);
+  box-shadow: 0 0 0 2px var(--bp-accent);
+}
+.betterprompt-preview-empty {
+  font-size: var(--bp-type-9);
+  line-height: 12px;
+  color: var(--bp-text-tertiary);
+}
+/* The part a suggestion adds: accent and italic, so it does not rely on the
+   color alone. */
+.betterprompt-ghost {
+  font-style: italic;
+  color: var(--bp-accent-text);
+}
+/* The bar under everything: what Enter and Esc do right now, and the two
+   buttons that do the same. It never takes focus. */
+.betterprompt-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--bp-space-12);
+  flex: none;
+  min-width: 0;
+  margin: 0;
+  padding: var(--bp-space-8) var(--bp-space-16);
+  background: var(--bp-surface-elevated);
+  border-top: 1px solid var(--bp-border-subtle);
+}
+.betterprompt-bar-copy {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.betterprompt-bar-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--bp-type-11);
+  color: var(--bp-text-primary);
+}
+.betterprompt-bar-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--bp-type-9);
+  color: var(--bp-text-tertiary);
+}
+/* The paid question is the one bar in the accent color. */
+.betterprompt-bar-paid {
+  background: var(--bp-accent);
+  border-top-color: var(--bp-accent);
+}
+.betterprompt-bar-paid .betterprompt-bar-hint { color: rgb(255 255 255 / 0.82); }
+.betterprompt-bar-paid .betterprompt-btn-primary {
+  background: var(--bp-surface-inset);
+  border-color: var(--bp-surface-inset);
+}
+.betterprompt-bar-paid .betterprompt-stepper-button { color: var(--bp-text-primary); }
+.betterprompt-confirm-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: var(--bp-type-11);
+  color: var(--bp-text-primary);
+}
 .betterprompt-button:disabled { opacity: 0.35; cursor: default; }
 .betterprompt-button:disabled:hover { background: none; }
 .betterprompt-replaced { gap: 6px; }
 .betterprompt-replaced-undo { font-weight: 650; }
-.betterprompt-settings-list kbd {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 0 5px;
-  border-radius: 4px;
-  color: AccentColor;
-  border: 1px solid color-mix(in srgb, AccentColor 55%, transparent);
-  background: color-mix(in srgb, AccentColor 15%, transparent);
-}
 .betterprompt-spinner {
   flex: none;
-  width: 11px;
-  height: 11px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
-  border: 2px solid color-mix(in srgb, CanvasText 20%, transparent);
-  border-top-color: CanvasText;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
   animation: betterprompt-spin 0.8s linear infinite;
 }
 @keyframes betterprompt-spin {
@@ -738,67 +1544,6 @@ const CSS = `
   font-size: 13px;
 }
 .betterprompt-button:hover { background: color-mix(in srgb, CanvasText 10%, transparent); opacity: 1; }
-.betterprompt-cards {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  overflow-y: auto;
-  min-height: 0;
-  flex: 1 1 auto;
-  padding-right: 3px;
-}
-.betterprompt-card {
-  all: unset;
-  cursor: pointer;
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  flex: none;
-  padding: 6px 10px;
-  border-radius: 7px;
-  border: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
-  background: color-mix(in srgb, CanvasText 3%, transparent);
-}
-.betterprompt-card:hover { border-color: color-mix(in srgb, CanvasText 30%, transparent); }
-.betterprompt-card-active {
-  border-color: color-mix(in srgb, #4c8dff 70%, CanvasText 10%);
-  background: color-mix(in srgb, #4c8dff 12%, transparent);
-}
-.betterprompt-card-selected {
-  border-color: color-mix(in srgb, #e5a50d 75%, CanvasText 10%);
-  background: color-mix(in srgb, #e5a50d 10%, transparent);
-}
-.betterprompt-card-selected:hover {
-  border-color: color-mix(in srgb, #e5a50d 90%, CanvasText 10%);
-}
-.betterprompt-check {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  display: grid;
-  place-items: center;
-  font-size: 10px;
-  font-weight: 700;
-  color: #1b1b1b;
-  background: #e5a50d;
-}
-.betterprompt-badge-paid {
-  color: color-mix(in srgb, #e5a50d 85%, CanvasText);
-  background: color-mix(in srgb, #e5a50d 16%, transparent);
-}
-.betterprompt-autocorrect {
-  color: color-mix(in srgb, #2fbf71 80%, CanvasText);
-  background: color-mix(in srgb, #2fbf71 16%, transparent);
-}
-.betterprompt-autocorrect-off {
-  color: color-mix(in srgb, #e5484d 85%, CanvasText);
-  background: color-mix(in srgb, #e5484d 14%, transparent);
-}
-.betterprompt-autocorrect-fixed {
-  color: color-mix(in srgb, #e5484d 85%, CanvasText);
-  background: color-mix(in srgb, #e5484d 18%, transparent);
-}
 .betterprompt-fix {
   gap: 8px;
   flex-wrap: wrap;
@@ -813,10 +1558,10 @@ const CSS = `
 }
 /* The original word is the one that was wrong: red and struck through. */
 .betterprompt-fix-from {
-  color: #e5484d;
+  color: #f85149;
   font-weight: 600;
   text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, #e5484d 60%, transparent);
+  text-decoration-color: color-mix(in srgb, #f85149 60%, transparent);
 }
 .betterprompt-fix-arrow { opacity: 0.7; }
 .betterprompt-fix-to { font-weight: 600; }
@@ -827,7 +1572,7 @@ const CSS = `
   gap: 5px;
   min-width: 0;
   max-width: 40ch;
-  color: color-mix(in srgb, CanvasText 65%, transparent);
+  color: var(--bp-text-secondary);
 }
 .betterprompt-fix-kept-label {
   flex: none;
@@ -837,7 +1582,7 @@ const CSS = `
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  background: color-mix(in srgb, CanvasText 8%, transparent);
+  background: var(--bp-surface-inset);
 }
 .betterprompt-fix-kept-code {
   overflow: hidden;
@@ -846,83 +1591,28 @@ const CSS = `
   font-size: 12px;
   opacity: 0.8;
 }
-.betterprompt-card-recommended {
-  border-color: color-mix(in srgb, #2fbf71 65%, CanvasText 10%);
-  background: color-mix(in srgb, #2fbf71 10%, transparent);
-}
-.betterprompt-card-recommended:hover {
-  border-color: color-mix(in srgb, #2fbf71 85%, CanvasText 10%);
-}
-.betterprompt-recommended {
-  flex: none;
-  align-self: flex-start;
-  padding: 0 5px;
-  border-radius: 999px;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, #2fbf71 80%, CanvasText);
-  background: color-mix(in srgb, #2fbf71 16%, transparent);
-}
-.betterprompt-reason {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  flex: none;
-  color: color-mix(in srgb, #2fbf71 70%, CanvasText);
-}
-.betterprompt-index {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  display: grid;
-  place-items: center;
-  font-size: 10px;
-  font-weight: 700;
-  background: color-mix(in srgb, CanvasText 10%, transparent);
-}
-.betterprompt-text {
-  /* The whole suggestion: cards grow and the fixed-height list scrolls. */
-  min-width: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.betterprompt-preview {
-  /* The full active suggestion, capped so the list keeps the room. */
-  flex: 0 1 auto;
-  max-height: 28%;
-  min-height: 0;
-  overflow: auto;
-  padding: 6px 8px;
-  border-radius: 7px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  background: color-mix(in srgb, CanvasText 4%, transparent);
-  opacity: 0.85;
-}
-.betterprompt-empty { padding: 8px 6px; font-style: italic; }
-.betterprompt-ghost {
-  font-style: italic;
-  opacity: 0.55;
-}
 .betterprompt-notice {
   width: fit-content;
   margin: 0 auto 8px;
-  padding: 5px 14px;
+  padding: 6px 12px;
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 13px;
-  color: CanvasText;
-  background: color-mix(in srgb, Canvas 92%, transparent);
-  border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
+  font-family: var(--bp-font-sans);
+  font-size: var(--bp-type-12);
+  color: var(--bp-text-primary);
+  background: var(--bp-surface-elevated);
+  border: 1px solid var(--bp-border-subtle);
   border-radius: 999px;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.16);
-  backdrop-filter: blur(12px);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.3);
 }
+.betterprompt-notice .betterprompt-button {
+  font-size: var(--bp-type-12);
+  font-weight: 500;
+  opacity: 1;
+  color: var(--bp-accent-text);
+}
+.betterprompt-notice .betterprompt-button:hover { background: var(--bp-surface-inset); }
 .betterprompt-model {
   max-width: 30ch;
   overflow: hidden;
@@ -1272,6 +1962,9 @@ export default Plugin.define({
     let effortHandledAt = 0;
     /** Timestamp of the last multi-select chord handled by the DOM listener. */
     let toggleHandledAt = 0;
+    /** Timestamps of the last Enter and Esc the preview editor served. */
+    let enterHandledAt = 0;
+    let escapeHandledAt = 0;
     /** Invalidates a combine request when the panel closes or moves on. */
     let combineToken = 0;
     /** Timestamp of the last Ctrl+Space chord handled by the DOM listener. */
@@ -1313,6 +2006,10 @@ export default Plugin.define({
     let dismissed = false;
     /** The suggestion list, measured to count how many cards fit on a page. */
     let cardsElement: HTMLDivElement | undefined;
+    /** How many suggestion rows fit in the list: measured, else PAGE_SIZE. */
+    const [pageSize, setPageSize] = createSignal(PAGE_SIZE);
+    /** The page the user flipped to; an active card's page overrides it. */
+    const [browsePage, setBrowsePage] = createSignal(0);
     /** The panel root, used to tell a click inside from a click away. */
     let panelElement: HTMLDivElement | undefined;
 
@@ -1342,6 +2039,41 @@ export default Plugin.define({
     >();
     /** The mode the controls strip asks for while the panel is closed. */
     const [controlMode, setControlMode] = createSignal<CompletionMode>("word");
+    /**
+     * A prompt-box change that is ready to hand to the composer: a combined
+     * multi-selection, or text added from the preview editor. It lasts only
+     * while the box still holds that draft, so any edit, Undo or Discard
+     * ends it without bookkeeping.
+     */
+    type ReadyState = {
+      kind: "combined" | "added";
+      /** How many suggestions were merged, for the note above the box. */
+      count?: number;
+      /** The draft this state was made for. */
+      draft: string;
+      /** The span the change added, highlighted in the box. */
+      added?: { start: number; end: number };
+    };
+    const [ready, setReady] = createSignal<ReadyState | undefined>();
+    const readyState = (): ReadyState | undefined => {
+      const state = ready();
+      const box = promptBox();
+      return state && box && box.draft === state.draft ? state : undefined;
+    };
+    /** The preview editor: the previewed suggestion, open for editing. */
+    type EditorState = {
+      text: string;
+      /** Where the text came from, shown in the editor's header. */
+      source: string;
+    };
+    const [editor, setEditor] = createSignal<EditorState | undefined>();
+    /** The edit Esc just discarded, kept while its notice offers Undo. */
+    const [discardedEdit, setDiscardedEdit] = createSignal<
+      EditorState | undefined
+    >();
+    let discardTimer: ReturnType<typeof setTimeout> | undefined;
+    /** The preview editor's text box, used to tell its key events apart. */
+    let editorInput: HTMLTextAreaElement | undefined;
     /** The prompt editor, used to tell its key events from the composer's. */
     let promptInput: HTMLTextAreaElement | undefined;
     /**
@@ -1415,7 +2147,8 @@ export default Plugin.define({
           selection: { start: draft.length, end: draft.length },
         });
       }
-      if (focus) requestPromptFocus();
+      // The preview editor keeps its focus: a new request does not take it.
+      if (focus && untrack(editor) === undefined) requestPromptFocus();
     }
 
     /**
@@ -1509,10 +2242,198 @@ export default Plugin.define({
         selection: { start: caret, end: caret },
       });
       queueMicrotask(() => {
+        // A combine can answer while the preview editor is open: the text
+        // lands in the box, but the focus stays with the editor.
+        if (untrack(editor) !== undefined) return;
         promptInput?.focus();
         promptInput?.setSelectionRange(caret, caret);
       });
       return true;
+    }
+
+    /**
+     * Replace the whole draft, undoable with the box's own history. Focus
+     * stays where it is: this also runs when a combine answers, which is not
+     * the moment to move the caret. Returns false when there is no box.
+     */
+    function replacePromptDraft(next: string): boolean {
+      const box = untrack(promptBox);
+      if (!box) return false;
+      setPromptBox({
+        ...box,
+        undo: [...box.undo.slice(-49), box.draft],
+        draft: next,
+        edited: true,
+        selection: { start: next.length, end: next.length },
+      });
+      return true;
+    }
+
+    /**
+     * Hand the prompt box text to the composer and close the panel, so the
+     * user's next Enter in the composer sends it. The host API cannot submit
+     * the draft itself: `composer.send` only sends an attached note, quote or
+     * file comment as a prompt of its own. Nothing is ever sent from here.
+     */
+    function sendPrompt() {
+      const box = untrack(promptBox);
+      const target = composer();
+      if (!box || !target) return;
+      const before = target.text();
+      const after = box.draft;
+      if (after !== before) {
+        suppressText = after;
+        target.setText(after);
+        setReplaced({ before, after });
+      }
+      closePanel();
+      target.focus();
+      flash("Prompt moved to the composer. Press Enter there to send it.");
+    }
+
+    /** Put back the prompt box text from before a combine or an added edit. */
+    function restorePrompt() {
+      if (!untrack(readyState)) return;
+      undoPromptEdit();
+    }
+
+    /** What the preview shows: the merge of the marks, else the active card. */
+    function previewText(state = untrack(panel)): string | undefined {
+      if (state.selected.length > 1) {
+        const selected = state.selected
+          .map((item) => state.suggestions[item])
+          .filter((item): item is string => typeof item === "string");
+        return combineSuggestions(state.base, selected);
+      }
+      return state.index === undefined || state.discarded.includes(state.index)
+        ? undefined
+        : state.suggestions[state.index];
+    }
+
+    function focusEditor() {
+      queueMicrotask(() => {
+        if (!editorInput) return;
+        editorInput.focus();
+        const caret = editorInput.value.length;
+        editorInput.setSelectionRange(caret, caret);
+      });
+    }
+
+    function clearDiscardedEdit() {
+      setDiscardedEdit(undefined);
+      if (discardTimer) {
+        clearTimeout(discardTimer);
+        discardTimer = undefined;
+      }
+    }
+
+    /**
+     * Open the previewed suggestion in the editor, focused. Only a click on
+     * the preview (or the notice's Undo) calls this, so taking focus is the
+     * user's choice.
+     */
+    function openEditor(restore?: EditorState) {
+      const state = untrack(panel);
+      const text = restore?.text ?? previewText(state);
+      if (text === undefined) return;
+      stopPromptFocus();
+      clearDiscardedEdit();
+      // The Accept/Discard question was about the unedited suggestion.
+      if (state.confirmAccept !== undefined)
+        setPanel((now) => ({ ...now, confirmAccept: undefined }));
+      setEditor(
+        restore ?? {
+          text,
+          source:
+            state.selected.length > 1
+              ? `${state.selected.length} combined suggestions`
+              : "active suggestion",
+        },
+      );
+      focusEditor();
+    }
+
+    function closeEditor() {
+      setEditor(undefined);
+      editorInput = undefined;
+    }
+
+    /**
+     * Enter in the editor: put the edited text into the prompt box. A
+     * suggestion is the whole text it was asked for, so it replaces the
+     * draft it continues (or the selected span it was made for); a draft the
+     * user has since changed keeps its text and gets the edit appended.
+     */
+    function addFromEditor() {
+      const current = untrack(editor);
+      const box = untrack(promptBox);
+      if (!current || !box) return;
+      const text = current.text;
+      if (!text.trim()) return;
+      const state = untrack(panel);
+      const draft = box.draft;
+      let next: string;
+      let start: number;
+      let end: number;
+      if (state.selection) {
+        start = Math.max(0, Math.min(state.selection.start, draft.length));
+        const stop = Math.max(
+          start,
+          Math.min(state.selection.end, draft.length),
+        );
+        next = draft.slice(0, start) + text + draft.slice(stop);
+        end = start + text.length;
+      } else if (
+        text.startsWith(draft) ||
+        draft === state.base ||
+        !draft.trim()
+      ) {
+        next = text;
+        start = commonPrefixLength(draft, text);
+        end = text.length;
+      } else {
+        const separator = /\s$/.test(draft) ? "" : " ";
+        next = draft + separator + text;
+        start = draft.length + separator.length;
+        end = next.length;
+      }
+      closeEditor();
+      if (next === draft) return;
+      const caret = end;
+      setPromptBox({
+        ...box,
+        undo: [...box.undo.slice(-49), draft],
+        draft: next,
+        edited: true,
+        selection: { start: caret, end: caret },
+      });
+      setReady({ kind: "added", draft: next, added: { start, end } });
+      if (state.selection)
+        setPanel((now) => ({ ...now, selection: undefined }));
+      queueMicrotask(() => {
+        promptInput?.focus();
+        promptInput?.setSelectionRange(caret, caret);
+      });
+    }
+
+    /** Esc in the editor: drop the edit and say so, with an Undo. */
+    function discardEditor() {
+      const current = untrack(editor);
+      if (!current) return;
+      closeEditor();
+      setDiscardedEdit(current);
+      if (discardTimer) clearTimeout(discardTimer);
+      discardTimer = setTimeout(() => {
+        discardTimer = undefined;
+        setDiscardedEdit(undefined);
+      }, DISCARD_NOTICE_MS);
+      queueMicrotask(() => promptInput?.focus());
+    }
+
+    /** The notice's Undo: reopen the editor with the discarded text. */
+    function undoDiscardedEdit() {
+      const entry = untrack(discardedEdit);
+      if (entry) openEditor(entry);
     }
 
     /**
@@ -1790,6 +2711,10 @@ export default Plugin.define({
       combineToken++;
       inFlight?.abort();
       inFlight = undefined;
+      closeEditor();
+      clearDiscardedEdit();
+      setReady(undefined);
+      setBrowsePage(0);
       setPanel((state) => ({
         ...state,
         open: false,
@@ -1800,14 +2725,40 @@ export default Plugin.define({
         cached: false,
         confirm: false,
         confirmAccept: undefined,
-        confirmCombine: false,
+        combining: false,
+        stopped: false,
         discarded: [],
+      }));
+    }
+
+    /**
+     * Stop the request in flight and keep the panel: the prompt box and the
+     * controls stay, and a combine keeps its marks.
+     */
+    function stopRequest() {
+      const state = untrack(panel);
+      if (!state.loading) return;
+      sequence++;
+      combineToken++;
+      inFlight?.abort();
+      inFlight = undefined;
+      setPanel((now) => ({
+        ...now,
+        loading: false,
+        combining: false,
+        eta: undefined,
+        stopped: !now.combining,
       }));
     }
 
     /** Esc: serve a visible confirmation first, then dismiss the panel. */
     function dismissFromKey() {
       const state = untrack(panel);
+      // Esc in the preview editor discards the edit, nothing else.
+      if (untrack(editor)) {
+        discardEditor();
+        return;
+      }
       // Esc on the Accept/Discard box discards this suggestion; the panel
       // stays open with the rest of the batch.
       if (state.confirmAccept !== undefined) {
@@ -1819,6 +2770,24 @@ export default Plugin.define({
       if (state.confirm && state.confirmPaid) {
         confirmRequest(false);
         return;
+      }
+      if (!state.confirm && !state.loading) {
+        // Esc clears a multi-selection before anything else goes away.
+        if (state.selected.length > 1) {
+          clearSelection();
+          return;
+        }
+        const pending = untrack(readyState);
+        // Esc restores the prompt from before the combine...
+        if (pending?.kind === "combined") {
+          restorePrompt();
+          return;
+        }
+        // ...and discards the draft the preview editor added to.
+        if (pending?.kind === "added") {
+          discardPrompt();
+          return;
+        }
       }
       dismissPanel();
     }
@@ -2028,6 +2997,8 @@ export default Plugin.define({
       mode: CompletionMode,
       auto: boolean,
       text = composer()?.text() ?? "",
+      /** How long the lookup took, for the "Cached" status. */
+      duration = 0,
     ): boolean {
       const current = text;
       if (normalizePrompt(current) !== entry.prompt) return false;
@@ -2038,6 +3009,7 @@ export default Plugin.define({
       inFlight?.abort();
       inFlight = undefined;
       sequence++;
+      setBrowsePage(0);
       setPanel((state) => ({
         open: entry.suggestions.length > 0 || !auto || state.open,
         mode,
@@ -2050,7 +3022,7 @@ export default Plugin.define({
         model: entry.model,
         startedAt: undefined,
         eta: undefined,
-        duration: undefined,
+        duration,
         cached: true,
         confirm: false,
         discarded: [],
@@ -2398,6 +3370,11 @@ export default Plugin.define({
         paid?: boolean;
         /** Override how many suggestions this request asks for. */
         count?: number;
+        /**
+         * The request refreshes an open panel after an edit. Nobody asked for
+         * it, so it must not move focus into the prompt box.
+         */
+        refresh?: boolean;
       } = {},
     ) {
       const target = composer();
@@ -2448,7 +3425,9 @@ export default Plugin.define({
       // A manual request brings the prompt box up, focused, with the text
       // the request is running on. It comes before the confirmation so the
       // box is focused there too: Enter and Esc in it serve the confirm.
-      if (!auto) openPromptBox(true);
+      // An automatic refresh of a panel that was opened by hand keeps the
+      // box but leaves focus where the user is typing.
+      if (!auto) openPromptBox(options.refresh !== true);
 
       // A manual prompt completion rewrites the whole prompt, so ask first:
       // a paid level confirms the spend, a free level offers paid models for
@@ -2466,6 +3445,8 @@ export default Plugin.define({
         // The batch size is per chat: a pending choice from an earlier
         // confirmation in this chat is reused, another chat keeps its own.
         setConfirmCount(confirmCount() ?? countFor());
+        setBrowsePage(0);
+        setReady(undefined);
         setPanel({
           open: true,
           mode,
@@ -2510,6 +3491,7 @@ export default Plugin.define({
       const ticket = ++sequence;
       inFlight?.abort();
       inFlight = undefined;
+      const askedAt = Date.now();
 
       // A cached batch answers before any spinner or model call. The remote
       // store is consulted from medium effort upward, behind the same exact
@@ -2529,7 +3511,10 @@ export default Plugin.define({
               ? latestBox.draft
               : (composer()?.text() ?? "");
           if (ticket !== sequence || current !== text) return;
-          if (remote && serveCache(remote, mode, auto, text)) {
+          if (
+            remote &&
+            serveCache(remote, mode, auto, text, Date.now() - askedAt)
+          ) {
             cache.set(key, remote);
             return;
           }
@@ -2540,6 +3525,10 @@ export default Plugin.define({
       inFlight = controller;
       const id = ++sequence;
       const startedAt = Date.now();
+      const eta = estimate(mode);
+      // A new batch starts on its first page and ends any pending send.
+      setBrowsePage(0);
+      setReady(undefined);
       setPanel({
         open: true,
         mode,
@@ -2551,7 +3540,7 @@ export default Plugin.define({
         base: text,
         selection: range,
         startedAt,
-        eta: estimate(mode),
+        eta,
         duration: undefined,
         cached: false,
         discarded: [],
@@ -2633,6 +3622,7 @@ export default Plugin.define({
           open: suggestions.length > 0 || !auto || state.open,
           model: result?.model ?? state.model,
           duration,
+          slow: duration > eta,
           eta: undefined,
           cached: false,
         }));
@@ -2659,6 +3649,31 @@ export default Plugin.define({
         // Marking a card also makes it the active one, so Enter can act on it.
         return { ...state, selected, index };
       });
+      syncPage();
+    }
+
+    /** Esc on a multi-selection: drop every mark, keep the batch. */
+    function clearSelection() {
+      setPanel((state) =>
+        state.selected.length === 0 ? state : { ...state, selected: [] },
+      );
+    }
+
+    /**
+     * + and - on a multi-selection: mark the next unmarked suggestion, or
+     * unmark the one marked last.
+     */
+    function adjustSelection(delta: number) {
+      const state = untrack(panel);
+      if (delta > 0) {
+        const next = visibleIndices(state).find(
+          (index) => !state.selected.includes(index),
+        );
+        if (next !== undefined) toggleSelected(next);
+        return;
+      }
+      const last = state.selected[state.selected.length - 1];
+      if (last !== undefined) toggleSelected(last);
     }
 
     function isSelected(index: number): boolean {
@@ -2666,9 +3681,10 @@ export default Plugin.define({
     }
 
     /**
-     * Merge the marked suggestions with one model request, then insert the
-     * answer. Falls back to the local distinct-delta merge when no model is
-     * available or the request fails.
+     * Merge the marked suggestions with one model request and put the answer
+     * in the prompt box, where it waits for an explicit send. Falls back to
+     * the local distinct-delta merge when no model is available or the
+     * request fails.
      */
     async function acceptCombined(
       state: PanelState,
@@ -2678,6 +3694,7 @@ export default Plugin.define({
         .map((item) => state.suggestions[item])
         .filter((item): item is string => typeof item === "string");
       const local = combineSuggestions(state.base, selected);
+      const startedAt = Date.now();
       const apply = (text: string) => {
         recordFeedback(
           "combine",
@@ -2685,44 +3702,62 @@ export default Plugin.define({
           text,
           state.selected[0] ?? state.index,
         );
+        // Combining ends the multi-selection: no marks, no active card, and
+        // the one-shot paid combine toggle back off.
+        setCombinePaid(false);
+        const duration = Date.now() - startedAt;
         // A combined answer for a selected span replaces that span in the
         // box, exactly like a single suggestion, and keeps the box's Undo.
+        // The batch was made for that span, so it goes with it.
         if (state.selection && applyToPromptBox(text, state.selection)) {
-          setCombinePaid(false);
+          const draft = untrack(promptBox)?.draft ?? text;
+          const start = Math.min(state.selection.start, draft.length);
+          setReady({
+            kind: "combined",
+            count: selected.length,
+            draft,
+            added: { start, end: start + text.length },
+          });
           setPanel((now) => ({
             ...now,
+            loading: false,
+            combining: false,
+            duration,
             suggestions: [],
             selected: [],
             index: undefined,
             cached: false,
             confirm: false,
             confirmAccept: undefined,
-            confirmCombine: false,
             selection: undefined,
             discarded: [],
           }));
           return;
         }
+        // The combined text lands in the prompt box, one Undo away from the
+        // text it replaced, and waits there: nothing reaches the composer
+        // until the user sends it.
+        if (replacePromptDraft(text)) {
+          setReady({ kind: "combined", count: selected.length, draft: text });
+          setPanel((now) => ({
+            ...now,
+            loading: false,
+            combining: false,
+            error: undefined,
+            duration,
+            selected: [],
+            index: undefined,
+            cached: false,
+            confirm: false,
+            confirmAccept: undefined,
+          }));
+          return;
+        }
+        // No prompt box to hold it: write the composer directly, as before.
         suppressText = text;
         target.setText(text);
         target.focus();
-        // Combining ends the multi-selection: no marks, no active card, and
-        // the one-shot paid combine toggle back off.
-        setCombinePaid(false);
-        setPanel((now) => ({
-          ...now,
-          open: false,
-          loading: false,
-          error: undefined,
-          suggestions: [],
-          selected: [],
-          index: undefined,
-          cached: false,
-          confirm: false,
-          confirmAccept: undefined,
-          confirmCombine: false,
-          discarded: [],
-        }));
+        closePanel();
       };
       const models = combineModelChain(state.mode);
       if (models.length === 0) {
@@ -2733,8 +3768,10 @@ export default Plugin.define({
       setPanel((now) => ({
         ...now,
         loading: true,
+        combining: true,
+        stopped: false,
         error: undefined,
-        startedAt: Date.now(),
+        startedAt,
         eta: undefined,
         duration: undefined,
       }));
@@ -2819,17 +3856,13 @@ export default Plugin.define({
     /**
      * Open the Accept/Discard box for a suggestion. Nothing is applied until
      * the box is accepted, so a stray Enter or click cannot rewrite the
-     * prompt. A multi-selection confirms the combined result instead.
+     * prompt.
      */
     function openConfirm(index: number) {
       const state = untrack(panel);
       if (!state.suggestions[index] || state.discarded.includes(index)) return;
-      setPanel((now) => ({
-        ...now,
-        index,
-        confirmAccept: index,
-        confirmCombine: now.selected.length > 1,
-      }));
+      setPanel((now) => ({ ...now, index, confirmAccept: index }));
+      syncPage();
     }
 
     /** Apply what the Accept/Discard box is asking about. */
@@ -2839,15 +3872,6 @@ export default Plugin.define({
       if (index === undefined) return;
       const target = composer();
       if (!target) return;
-      if (state.confirmCombine) {
-        setPanel((now) => ({
-          ...now,
-          confirmAccept: undefined,
-          confirmCombine: false,
-        }));
-        void acceptCombined(state, target);
-        return;
-      }
       const suggestion = state.suggestions[index];
       if (!suggestion) return;
       recordFeedback("accept", state, suggestion, index);
@@ -2855,6 +3879,14 @@ export default Plugin.define({
       // that span, so the box's own Undo (and Ctrl+Z) can take it back. The
       // panel stays open for exactly that: closing it would drop the undo.
       if (state.selection && applyToPromptBox(suggestion, state.selection)) {
+        const draft = untrack(promptBox)?.draft ?? suggestion;
+        const start = Math.min(state.selection.start, draft.length);
+        // The box now holds the accepted text: offer Undo and the send.
+        setReady({
+          kind: "added",
+          draft,
+          added: { start, end: start + suggestion.length },
+        });
         setPanel((now) => ({
           ...now,
           suggestions: [],
@@ -2862,7 +3894,6 @@ export default Plugin.define({
           index: undefined,
           discarded: [],
           confirmAccept: undefined,
-          confirmCombine: false,
           selection: undefined,
           cached: false,
         }));
@@ -2883,16 +3914,6 @@ export default Plugin.define({
       const state = untrack(panel);
       const index = state.confirmAccept;
       if (index === undefined) return;
-      // Discarding a combined result keeps the marks and the cards: the box
-      // only asked whether to apply the merge, so nothing else is cleared.
-      if (state.confirmCombine) {
-        setPanel((now) => ({
-          ...now,
-          confirmAccept: undefined,
-          confirmCombine: false,
-        }));
-        return;
-      }
       recordFeedback("skip", state, state.suggestions[index], index);
       setPanel((now) => {
         const remaining = visibleIndices(now).filter((item) => item !== index);
@@ -2903,16 +3924,21 @@ export default Plugin.define({
         return {
           ...now,
           confirmAccept: undefined,
-          confirmCombine: false,
           discarded: [...now.discarded, index],
           selected: now.selected.filter((item) => item !== index),
           index: next,
         };
       });
+      syncPage();
     }
 
     function accept() {
       const state = untrack(panel);
+      // Enter in the preview editor adds its text to the prompt box.
+      if (untrack(editor)) {
+        addFromEditor();
+        return;
+      }
       if (state.confirm) {
         confirmRequest(state.confirmPaid ? true : undefined);
         return;
@@ -2920,6 +3946,19 @@ export default Plugin.define({
       // Enter on the open box applies it; the box is the only way through.
       if (state.confirmAccept !== undefined) {
         applyPending();
+        return;
+      }
+      // A combine is in flight: Enter waits for its answer.
+      if (state.combining) return;
+      // Two or more marks: the bar already asks, so Enter combines them.
+      if (state.selected.length > 1) {
+        const target = composer();
+        if (target) void acceptCombined(state, target);
+        return;
+      }
+      // A combined or added prompt is waiting: Enter hands it over.
+      if (untrack(readyState)) {
+        sendPrompt();
         return;
       }
       // Nothing is selected yet: let the user pick a card first.
@@ -2933,6 +3972,68 @@ export default Plugin.define({
 
     function select(index: number) {
       setPanel((state) => ({ ...state, index }));
+      syncPage();
+    }
+
+    /** How many pages the suggestions on screen take. */
+    function pageCount(state: PanelState = panel()): number {
+      return Math.max(1, Math.ceil(visibleIndices(state).length / pageSize()));
+    }
+
+    /**
+     * The page on screen: the active card's page, else the one the user
+     * flipped to. A fresh batch has no active card, so it can be browsed
+     * without picking anything.
+     */
+    function currentPage(state: PanelState = panel()): number {
+      const visible = visibleIndices(state);
+      const at = state.index === undefined ? -1 : visible.indexOf(state.index);
+      if (at >= 0) return Math.floor(at / pageSize());
+      return Math.max(0, Math.min(browsePage(), pageCount(state) - 1));
+    }
+
+    /** The suggestion indices on the current page. */
+    function pageIndices(state: PanelState = panel()): number[] {
+      const size = pageSize();
+      const from = currentPage(state) * size;
+      return visibleIndices(state).slice(from, from + size);
+    }
+
+    /** Remember the page on screen, so it stays put if the card is unpicked. */
+    function syncPage() {
+      setBrowsePage(untrack(() => currentPage()));
+    }
+
+    /**
+     * Go to the previous or next page. An active card moves with the page
+     * and keeps its row; with nothing active only the page flips.
+     */
+    function flipPage(delta: number) {
+      const state = untrack(panel);
+      const visible = visibleIndices(state);
+      if (visible.length === 0) return;
+      if (state.index !== undefined && visible.includes(state.index)) {
+        move(delta * untrack(pageSize));
+        return;
+      }
+      const last = untrack(() => pageCount(state)) - 1;
+      const page = untrack(() => currentPage(state));
+      setBrowsePage(Math.max(0, Math.min(last, page + delta)));
+    }
+
+    /** Count the rows that fit in the list; without layout keep the default. */
+    function measurePage() {
+      const height = cardsElement?.clientHeight ?? 0;
+      if (height <= 0) return;
+      const size = Math.max(
+        1,
+        Math.floor((height + ROW_GAP) / (ROW_HEIGHT + ROW_GAP)),
+      );
+      if (size === untrack(pageSize)) return;
+      // Keep the first row of the page on screen when the page size changes.
+      const first = untrack(() => currentPage()) * untrack(pageSize);
+      setPageSize(size);
+      setBrowsePage(Math.floor(first / size));
     }
 
     function cycle(delta: number) {
@@ -2941,15 +4042,20 @@ export default Plugin.define({
         if (visible.length === 0) return state;
         const at =
           state.index === undefined ? -1 : visible.indexOf(state.index);
-        // From the unselected state, forward picks the recommended/first
-        // card and backward picks the last; later presses wrap as before.
+        // From the unselected state, forward picks the first card of the
+        // page on screen (the recommended one on page 1) and backward picks
+        // its last; later presses wrap through the whole batch as before.
+        // Moving on also closes an open Accept/Discard box: it asked about
+        // the card that is no longer active.
         if (at < 0) {
-          const index = delta > 0 ? visible[0] : visible[visible.length - 1];
-          return { ...state, index };
+          const shown = pageIndices(state);
+          const index = delta > 0 ? shown[0] : shown[shown.length - 1];
+          return { ...state, index, confirmAccept: undefined };
         }
         const index = visible[(at + delta + visible.length) % visible.length];
-        return { ...state, index };
+        return { ...state, index, confirmAccept: undefined };
       });
+      syncPage();
     }
 
     /** Move the selection by `delta`, clamped to the first and last suggestion. */
@@ -2959,37 +4065,27 @@ export default Plugin.define({
         if (visible.length === 0) return state;
         const at =
           state.index === undefined ? -1 : visible.indexOf(state.index);
-        // The first move from the unselected state picks the recommended
-        // card going forward and the last card going backward.
+        // The first move from the unselected state picks the first card of
+        // the page on screen going forward and its last going backward.
         if (at < 0) {
-          const index = delta > 0 ? visible[0] : visible[visible.length - 1];
+          const shown = pageIndices(state);
+          const index = delta > 0 ? shown[0] : shown[shown.length - 1];
           return { ...state, index };
         }
         const position = Math.max(0, Math.min(visible.length - 1, at + delta));
         const index = visible[position];
         return index === state.index ? state : { ...state, index };
       });
-      revealSelected();
+      // The page follows the active card, so it is always on screen.
+      syncPage();
     }
 
-    /** How many suggestion cards fit in the visible list, at least one. */
-    function pageSize(): number {
-      const list = cardsElement;
-      const card = list?.querySelector<HTMLElement>(".betterprompt-card");
-      if (!list || !card) return PAGE_SIZE;
-      const height =
-        list.clientHeight || list.getBoundingClientRect().height || 0;
-      const row = card.getBoundingClientRect().height || card.offsetHeight || 0;
-      if (height <= 0 || row <= 0) return PAGE_SIZE;
-      return Math.max(1, Math.floor(height / row));
-    }
-
-    /** Keep the selected card visible after a keyboard move. */
-    function revealSelected() {
-      const card = cardsElement?.querySelector<HTMLElement>(
-        ".betterprompt-card-active",
-      );
-      card?.scrollIntoView?.({ block: "nearest" });
+    /** The no-results actions: try the next completion mode. */
+    function cycleMode() {
+      const modes: CompletionMode[] = ["word", "paragraph", "prompt"];
+      const state = untrack(panel);
+      const at = modes.indexOf(state.open ? state.mode : untrack(controlMode));
+      changeMode(modes[(at + 1) % modes.length]);
     }
 
     function regenerate() {
@@ -3338,6 +4434,29 @@ export default Plugin.define({
         promptInput.contains(event.target)
       )
         return;
+      // The preview editor owns its keys too. Enter and Esc are served here,
+      // on `window`, before the host keymap can run the commands bound to
+      // them; Shift+Enter and everything else is plain typing.
+      if (
+        editorInput !== undefined &&
+        event.target instanceof Node &&
+        editorInput.contains(event.target)
+      ) {
+        const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
+        if (event.key === "Enter" && plain && !event.shiftKey) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.repeat) return;
+          enterHandledAt = Date.now();
+          addFromEditor();
+        } else if (event.key === "Escape" && plain) {
+          event.preventDefault();
+          event.stopPropagation();
+          escapeHandledAt = Date.now();
+          discardEditor();
+        }
+        return;
+      }
       // A key outside the box means the user moved on: stop trying to give it
       // focus. The key that launches the box starts fresh retries below.
       if (promptFocus) stopPromptFocus();
@@ -3365,6 +4484,34 @@ export default Plugin.define({
             return;
           }
         }
+        // While two or more suggestions are marked, + and - grow and shrink
+        // the multi-selection the same way. Only while the composer has the
+        // keyboard: a + typed into some other field is not ours.
+        const owner = composer();
+        if (
+          owner !== undefined &&
+          composerIsActive(owner) &&
+          !state.confirm &&
+          !state.loading &&
+          state.confirmAccept === undefined &&
+          state.selected.length > 1 &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey
+        ) {
+          if (key === "+" || key === "=") {
+            event.preventDefault();
+            event.stopPropagation();
+            adjustSelection(1);
+            return;
+          }
+          if (key === "-" || key === "_") {
+            event.preventDefault();
+            event.stopPropagation();
+            adjustSelection(-1);
+            return;
+          }
+        }
       }
       // Undo an automatic correction right after it happened. Backspace is the
       // habit on phones; Ctrl+Z (Cmd+Z) is the habit on a keyboard.
@@ -3375,6 +4522,14 @@ export default Plugin.define({
           !event.altKey &&
           key.toLowerCase() === "z");
       if (undo && undoCorrection(event)) return;
+      // Ctrl+Z on a combined or added prompt restores the box's previous
+      // text, wherever the focus is.
+      if (undo && key !== "Backspace" && untrack(readyState)) {
+        event.preventDefault();
+        event.stopPropagation();
+        undoPromptEdit();
+        return;
+      }
       // The host owns Alt+., so the effort chord also accepts the shifted
       // variants (Alt+Shift+. / Alt+Shift+,) which arrive as > and <.
       if (
@@ -3452,8 +4607,8 @@ export default Plugin.define({
         // clamped move stops at the ends.
         if (key === "ArrowDown") move(1);
         else if (key === "ArrowUp") move(-1);
-        else if (key === "ArrowRight") move(pageSize());
-        else move(-pageSize());
+        else if (key === "ArrowRight") flipPage(1);
+        else flipPage(-1);
         return;
       }
       if (key !== " " && !PUNCTUATION.has(key)) return;
@@ -3481,6 +4636,8 @@ export default Plugin.define({
       stopPromptFocus();
       const state = untrack(panel);
       if (!state.open || state.suggestions.length === 0) return;
+      // An open preview editor holds unsaved text: a click away keeps it.
+      if (untrack(editor) !== undefined) return;
       const target = event.target;
       if (
         panelElement &&
@@ -3534,7 +4691,7 @@ export default Plugin.define({
       hidden: true,
       enabled:
         panel().open &&
-        panel().confirmAccept === undefined &&
+        editor() === undefined &&
         panel().suggestions.length > 0,
       run: () => cycle(1),
     }));
@@ -3548,7 +4705,7 @@ export default Plugin.define({
       hidden: true,
       enabled:
         panel().open &&
-        panel().confirmAccept === undefined &&
+        editor() === undefined &&
         panel().suggestions.length > 0,
       run: () => cycle(-1),
     }));
@@ -3564,8 +4721,14 @@ export default Plugin.define({
         panel().open &&
         (panel().confirmAccept !== undefined ||
           panel().confirm === true ||
+          editor() !== undefined ||
+          readyState() !== undefined ||
           visibleIndices(panel()).length > 0),
-      run: () => accept(),
+      run: () => {
+        // The preview editor served this Enter from the DOM listener.
+        if (Date.now() - enterHandledAt < 250) return;
+        accept();
+      },
     }));
 
     command(() => ({
@@ -3578,6 +4741,7 @@ export default Plugin.define({
       enabled:
         panel().open &&
         panel().confirmAccept === undefined &&
+        editor() === undefined &&
         panel().suggestions.length > 0,
       run: () => {
         if (Date.now() - toggleHandledAt < 250) return;
@@ -3593,7 +4757,11 @@ export default Plugin.define({
       editable: true,
       hidden: true,
       enabled: panel().open,
-      run: () => dismissFromKey(),
+      run: () => {
+        // The preview editor served this Esc from the DOM listener.
+        if (Date.now() - escapeHandledAt < 250) return;
+        dismissFromKey();
+      },
     }));
 
     command(() => ({
@@ -3757,7 +4925,7 @@ export default Plugin.define({
                 // Continuous refreshes stay cheap: never rewrite the whole
                 // prompt automatically, and never re-ask for paid work.
                 if (continuous() && now.mode === "prompt") return;
-                void request(now.mode, { auto: now.auto });
+                void request(now.mode, { auto: now.auto, refresh: true });
               }, continuousDelay());
               return;
             }
@@ -3797,6 +4965,7 @@ export default Plugin.define({
         if (timer) clearTimeout(timer);
         if (noticeTimer) clearTimeout(noticeTimer);
         if (fixTimer) clearTimeout(fixTimer);
+        if (discardTimer) clearTimeout(discardTimer);
         stopPromptFocus();
       });
 
@@ -3871,10 +5040,12 @@ export default Plugin.define({
     }
 
     function Panel() {
-      const ui = ctx.ui;
       const current = () => {
         const index = panel().index;
-        return index === undefined ? undefined : panel().suggestions[index];
+        // A discarded card is off screen, so it is not the active one.
+        return index === undefined || panel().discarded.includes(index)
+          ? undefined
+          : panel().suggestions[index];
       };
       const label = () =>
         panel().mode === "word"
@@ -3899,7 +5070,7 @@ export default Plugin.define({
           .filter((item): item is string => typeof item === "string");
         return combineSuggestions(state.base, selected);
       };
-      // The whole suggestion, with the part that would be added in grey.
+      // The whole suggestion, with the part that would be added set apart.
       const preview = () => {
         const combination = combined();
         if (combination !== undefined) return combination;
@@ -3916,6 +5087,8 @@ export default Plugin.define({
           </>
         );
       };
+      const hasPreview = () =>
+        combined() !== undefined || current() !== undefined;
       const recommendedReason = () => {
         const indices = visible();
         return indices.length > 0 && indices[0] === 0
@@ -3928,7 +5101,8 @@ export default Plugin.define({
       const ghost = () => {
         const suggestion = current();
         const box = promptBox();
-        if (!suggestion || !box) return undefined;
+        // A combined or added prompt is already in the box as real text.
+        if (!suggestion || !box || readyState()) return undefined;
         if (panel().selection) return suggestion;
         if (suggestion.startsWith(box.draft))
           return suggestion.slice(box.draft.length) || undefined;
@@ -3954,6 +5128,9 @@ export default Plugin.define({
           accept: panel().confirmAccept !== undefined,
           selected: panel().selected.length,
           suggestions: visible().length,
+          active: current() !== undefined,
+          editor: editor() !== undefined,
+          ready: readyState() !== undefined,
           loading: panel().loading,
           error: panel().error !== undefined,
           showAll: showAllHotkeys(),
@@ -3976,21 +5153,306 @@ export default Plugin.define({
         const started = panel().startedAt;
         return started ? Math.max(0, Date.now() - started) : 0;
       };
+      const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+      const plural = (count: number) =>
+        `${count} suggestion${count === 1 ? "" : "s"}`;
       const status = () => {
         const state = panel();
         if (state.loading) {
           const elapsedMs = elapsed();
+          if (state.combining) return `Combining… ${seconds(elapsedMs)}`;
           const eta = state.eta ?? 0;
           if (eta > 0 && elapsedMs > eta)
-            return `${(elapsedMs / 1000).toFixed(1)}s · slower than usual`;
-          return `${(elapsedMs / 1000).toFixed(1)}s / ~${(Math.max(eta, elapsedMs) / 1000).toFixed(1)}s`;
+            return `Generating… ${seconds(elapsedMs)} · slower than usual`;
+          return `Generating… ${seconds(elapsedMs)} / ~${seconds(Math.max(eta, elapsedMs))}`;
         }
+        if (state.error !== undefined) return "";
+        const pending = readyState();
+        if (pending?.kind === "combined")
+          return `Combined · ${plural(pending.count ?? 0)}${
+            state.duration === undefined ? "" : ` in ${seconds(state.duration)}`
+          }`;
+        if (state.stopped) return "Stopped";
+        if (state.confirm) return "";
         const count = visibleIndices(state).length;
-        if (state.cached)
-          return `${count} suggestion${count === 1 ? "" : "s"} · cached`;
-        if (state.error !== undefined || state.duration === undefined)
-          return "";
-        return `${count} suggestion${count === 1 ? "" : "s"} in ${(state.duration / 1000).toFixed(1)}s`;
+        if (state.cached) return `Cached · ${seconds(state.duration ?? 0)}`;
+        if (state.duration === undefined) return "";
+        if (count === 0)
+          return `No suggestion · ${seconds(state.duration)}${
+            state.slow ? " · slower than usual" : ""
+          }`;
+        return `${plural(count)} in ${seconds(state.duration)}`;
+      };
+      // The status color only repeats what its words already say.
+      const statusTone = () => {
+        const state = panel();
+        if (state.loading) return undefined;
+        if (state.error !== undefined) return "negative";
+        if (readyState() || state.stopped || state.confirm) return undefined;
+        if (state.cached) return "positive";
+        if (state.duration !== undefined && visibleIndices(state).length === 0)
+          return "warning";
+        return undefined;
+      };
+
+      // What the list is showing instead of rows, if anything.
+      const listState = () => {
+        const state = panel();
+        if (visible().length > 0) return "rows" as const;
+        if (state.loading) return "loading" as const;
+        if (state.error !== undefined) return "error" as const;
+        if (state.confirm) return "confirm" as const;
+        if (state.stopped) return "stopped" as const;
+        return "empty" as const;
+      };
+      const listHint = () => {
+        const kind = listState();
+        if (kind === "loading") return "Generating";
+        if (kind === "error") return "Failed";
+        if (kind === "confirm") return "Waiting for confirmation";
+        if (kind === "stopped") return "Stopped";
+        if (kind === "empty") return "Nothing found";
+        if (panel().cached) return "cached · instant";
+        // Combining returns the list to the single state; marking is on
+        // whenever there is more than one suggestion to mark.
+        if (readyState()?.kind === "combined" || visible().length < 2)
+          return "single selection";
+        return "multi-select on";
+      };
+      const rowHint = (index: number) => {
+        if (isSelected(index)) return "selected";
+        if (readyState()?.kind === "added")
+          return "Ctrl+Z undo added text · Esc discard";
+        return index === panel().index ? "Enter to accept" : "Tab to select";
+      };
+      const skeletonRows = () =>
+        Array.from({ length: Math.min(3, pageSize()) }, (_, row) => row);
+
+      const promptNote = () => {
+        const pending = readyState();
+        if (pending?.kind === "combined")
+          return `combined from ${plural(pending.count ?? 0)}`;
+        if (pending?.kind === "added") return "added to prompt";
+        return "plugin-owned input";
+      };
+      const promptHint = () => {
+        const state = panel();
+        if (state.loading) return "Esc to cancel";
+        const pending = readyState();
+        if (pending?.kind === "added")
+          return "Ctrl+Z undo added text · Esc discard";
+        if (pending?.kind === "combined")
+          return "Enter to send to composer · Esc to restore";
+        return "Enter to accept · Esc to discard";
+      };
+
+      // The bar under the panel: what Enter and Esc do in this state, and
+      // the two buttons that do the same.
+      type Bar = {
+        kind: string;
+        title: string;
+        hint: string;
+        secondary: { label: string; title: string; run: () => void };
+        primary: { label: string; title: string; run: () => void };
+      };
+      const bar = createMemo((): Bar => {
+        const state = panel();
+        const retry = {
+          label: "Retry",
+          title: "Ask again (Ctrl+.)",
+          run: () => regenerate(),
+        };
+        const changeModeAction = {
+          label: "Change mode",
+          title: "Try the next completion mode",
+          run: () => cycleMode(),
+        };
+        const close = {
+          label: "Close",
+          title: "Close the panel (Esc)",
+          run: () => dismissPanel(),
+        };
+        if (editor())
+          return {
+            kind: "editor",
+            title: "Editing suggestion",
+            hint: "Enter adds to prompt · Esc discards · Undo available",
+            secondary: {
+              label: "Discard",
+              title: "Discard the edit (Esc)",
+              run: () => discardEditor(),
+            },
+            primary: {
+              label: "Add to prompt",
+              title: "Add the edited text to the prompt box (Enter)",
+              run: () => addFromEditor(),
+            },
+          };
+        if (state.confirm)
+          return {
+            kind: state.confirmPaid ? "confirm-paid" : "confirm",
+            title: state.confirmPaid
+              ? "Use paid models for this prompt?"
+              : "Complete the entire prompt?",
+            hint: state.confirmPaid
+              ? "Enter to confirm · Esc to keep current · −/+ suggestions"
+              : "Enter to confirm · Esc to cancel · −/+ suggestions",
+            secondary: {
+              label: state.confirmPaid ? "Keep current" : "Cancel",
+              title: state.confirmPaid
+                ? "Run with the current models (Esc)"
+                : "Cancel the prompt completion (Esc)",
+              run: () => dismissFromKey(),
+            },
+            primary: {
+              label: "Confirm",
+              title: state.confirmPaid
+                ? "Run with paid models (Enter)"
+                : "Complete the prompt (Enter)",
+              run: () => accept(),
+            },
+          };
+        if (state.confirmAccept !== undefined)
+          return {
+            kind: "accept",
+            title: "Ready to accept?",
+            hint: "Enter to accept · Esc to discard · Tab next suggestion",
+            secondary: {
+              label: "Discard",
+              title: "Discard this suggestion (Esc)",
+              run: () => discardPending(),
+            },
+            primary: {
+              label: "Accept",
+              title: "Apply this suggestion (Enter)",
+              run: () => applyPending(),
+            },
+          };
+        if (state.loading)
+          return {
+            kind: state.combining ? "combining" : "loading",
+            title: state.combining
+              ? `Combining ${plural(state.selected.length)}…`
+              : "Generating suggestions…",
+            hint: "Esc to cancel · Ctrl+. retry",
+            secondary: {
+              label: "Cancel",
+              title: "Cancel and close the panel (Esc)",
+              run: () => dismissPanel(),
+            },
+            primary: {
+              label: "Stop",
+              title: "Stop this request and keep the panel open",
+              run: () => stopRequest(),
+            },
+          };
+        if (state.error !== undefined && visible().length === 0)
+          return {
+            kind: "error",
+            title: "Generation failed",
+            hint: "Ctrl+. retry · Change model opens the model settings",
+            secondary: {
+              label: "Change model",
+              title: "Open the BetterPrompt model settings",
+              run: () => ctx.layout.settings(ctx.id),
+            },
+            primary: retry,
+          };
+        if (state.selected.length > 1)
+          return {
+            kind: "multi",
+            title: `${plural(state.selected.length)} selected · combining with ${combineLevel().name} reasoning`,
+            hint: "Enter to combine · Esc to clear · −/+ count",
+            secondary: {
+              label: "Clear",
+              title: "Clear the multi-selection (Esc)",
+              run: () => clearSelection(),
+            },
+            primary: {
+              label: "Combine",
+              title: "Combine the selected suggestions (Enter)",
+              run: () => accept(),
+            },
+          };
+        const pending = readyState();
+        const send = {
+          label: "Send to composer",
+          title:
+            "Replace the composer text with this prompt (Enter). Press Enter in the composer to send it.",
+          run: () => sendPrompt(),
+        };
+        if (pending?.kind === "combined")
+          return {
+            kind: "combined",
+            title: "Combined prompt ready",
+            hint: "Enter to send to composer · Esc to restore · Ctrl+Z undo",
+            secondary: {
+              label: "Restore",
+              title: "Restore the prompt from before the combine (Esc)",
+              run: () => restorePrompt(),
+            },
+            primary: send,
+          };
+        if (pending?.kind === "added")
+          return {
+            kind: "added",
+            title: "Added to prompt",
+            hint: "Enter to send to composer · Ctrl+Z undo · Esc discard",
+            secondary: {
+              label: "Undo",
+              title: "Restore the previous prompt box text (Ctrl+Z)",
+              run: () => restorePrompt(),
+            },
+            primary: send,
+          };
+        if (current() !== undefined)
+          return {
+            kind: "active",
+            title: `Suggestion ${Math.max(1, visible().indexOf(state.index ?? -1) + 1)} of ${visible().length} selected`,
+            hint: "Enter to accept · Tab next suggestion · Esc to close",
+            secondary: close,
+            primary: {
+              label: "Accept",
+              title: "Accept the selected suggestion (Enter)",
+              run: () => accept(),
+            },
+          };
+        if (visible().length > 0)
+          return {
+            kind: "ready",
+            title: `${plural(visible().length)} ready`,
+            hint: "Tab next suggestion · ↑ ↓ select · ← → page · Esc to close",
+            secondary: close,
+            primary: {
+              label: "Next",
+              title: "Select the next suggestion (Tab)",
+              run: () => cycle(1),
+            },
+          };
+        return {
+          kind: state.stopped ? "stopped" : "empty",
+          title: state.stopped
+            ? "Generation stopped"
+            : "No suggestion to accept",
+          hint: "Ctrl+. retry · Alt+Shift+. change effort",
+          secondary: changeModeAction,
+          primary: retry,
+        };
+      });
+
+      // Count the rows that fit whenever the list is laid out or resized.
+      const observeCards = (element: HTMLDivElement) => {
+        cardsElement = element;
+        queueMicrotask(() => measurePage());
+        // The panel height is a share of the window, so a window resize
+        // changes the page size even where ResizeObserver is missing.
+        const measure = () => measurePage();
+        window.addEventListener("resize", measure);
+        onCleanup(() => window.removeEventListener("resize", measure));
+        if (typeof ResizeObserver !== "function") return;
+        const observer = new ResizeObserver(measure);
+        observer.observe(element);
+        onCleanup(() => observer.disconnect());
       };
 
       return (
@@ -4001,443 +5463,930 @@ export default Plugin.define({
             style={`--betterprompt-panel-height: ${panelHeight()};`}
           >
             <div class="betterprompt-head">
-              <Logo />
-              <span class="betterprompt-badge">
-                {label()} · {effort().name}
-                {panel().auto ? " · auto" : ""}
-              </span>
-              <span
-                class="betterprompt-badge betterprompt-autocorrect"
-                classList={{
-                  "betterprompt-autocorrect-off": !autocorrectEnabled(),
-                  "betterprompt-autocorrect-fixed": lastFix() !== undefined,
-                }}
-                title={
-                  autocorrectEnabled()
-                    ? "Autocorrect is on. Alt+A turns it off."
-                    : "Autocorrect is off. Alt+A turns it on."
-                }
-              >
-                Autocorrect {autocorrectEnabled() ? "on" : "off"}
-              </span>
-              <Show when={panel().loading}>
-                <span class="betterprompt-spinner" />
-              </Show>
-              <Show when={status()}>
-                <span class="betterprompt-muted">{status()}</span>
-              </Show>
-              <Show when={panel().error !== undefined}>
-                <span class="betterprompt-error" title={panel().error}>
-                  {panel().error}
-                </span>
-              </Show>
-              <Show
-                when={
-                  !panel().loading &&
-                  panel().error === undefined &&
-                  panel().index !== undefined &&
-                  visible().length > 0
-                }
-              >
-                <span class="betterprompt-muted">
-                  {Math.max(1, visible().indexOf(panel().index ?? -1) + 1)}/
-                  {visible().length}
-                </span>
-              </Show>
-              <Show when={combinePaid()}>
-                <span class="betterprompt-badge betterprompt-badge-paid">
-                  combine · paid
-                </span>
-              </Show>
-              <Show when={panel().selected.length > 0}>
-                <span class="betterprompt-muted">
-                  {panel().selected.length} marked
-                </span>
-              </Show>
-              <Show when={panel().model !== undefined}>
-                <span
-                  class="betterprompt-muted betterprompt-model"
-                  title={modelLabel()}
-                >
-                  via {modelLabel()}
-                </span>
-              </Show>
+              <LogoMark />
+              <div class="betterprompt-title">
+                <span class="betterprompt-name">BetterPrompt</span>
+                <div class="betterprompt-meta">
+                  <span class="betterprompt-badge">
+                    {label()} · {effort().name}
+                    {panel().auto ? " · auto" : ""}
+                  </span>
+                  <span
+                    class="betterprompt-badge betterprompt-autocorrect"
+                    classList={{
+                      "betterprompt-autocorrect-off": !autocorrectEnabled(),
+                      "betterprompt-autocorrect-fixed": lastFix() !== undefined,
+                    }}
+                    title={
+                      autocorrectEnabled()
+                        ? "Autocorrect is on. Alt+A turns it off."
+                        : "Autocorrect is off. Alt+A turns it on."
+                    }
+                  >
+                    <span class="betterprompt-dot" aria-hidden="true" />
+                    Autocorrect {autocorrectEnabled() ? "on" : "off"}
+                  </span>
+                  <Show when={combinePaid()}>
+                    <span
+                      class="betterprompt-badge betterprompt-badge-paid"
+                      title="Paid models are on for combining. Alt+P turns them off."
+                    >
+                      Paid
+                    </span>
+                  </Show>
+                  <Show when={panel().cached && !panel().loading}>
+                    <span
+                      class="betterprompt-badge betterprompt-badge-instant"
+                      title="These suggestions came from the cache: no model call."
+                    >
+                      Instant
+                    </span>
+                  </Show>
+                </div>
+              </div>
               <span class="betterprompt-grow" />
+              <div class="betterprompt-status">
+                <span
+                  class="betterprompt-status-line"
+                  data-tone={statusTone()}
+                  role="status"
+                >
+                  <Show when={panel().loading}>
+                    <span class="betterprompt-spinner" aria-hidden="true" />
+                  </Show>
+                  <Show when={status()}>
+                    <span class="betterprompt-muted">{status()}</span>
+                  </Show>
+                  <Show when={panel().error !== undefined}>
+                    <span>Generation failed · </span>
+                    <span class="betterprompt-error" title={panel().error}>
+                      {panel().error}
+                    </span>
+                  </Show>
+                </span>
+                <Show when={panel().model !== undefined}>
+                  <span
+                    class="betterprompt-muted betterprompt-model"
+                    title={modelLabel()}
+                  >
+                    via {modelLabel()}
+                  </span>
+                </Show>
+              </div>
               <span class="betterprompt-actions">
                 <button
                   type="button"
-                  class="betterprompt-button"
+                  class="betterprompt-icon-button"
                   tabIndex={-1}
-                  aria-label={
-                    showAllHotkeys() ? "Hide all hotkeys" : "Show all hotkeys"
-                  }
-                  aria-pressed={showAllHotkeys()}
-                  title={
-                    showAllHotkeys() ? "Hide all hotkeys" : "Show all hotkeys"
-                  }
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => setShowAllHotkeys((value) => !value)}
-                >
-                  ?
-                </button>
-                <Show when={panel().suggestions.length > 1}>
-                  <button
-                    type="button"
-                    class="betterprompt-button"
-                    tabIndex={-1}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => cycle(-1)}
-                    title="Previous suggestion (Shift+Tab)"
-                  >
-                    ‹
-                  </button>
-                  <button
-                    type="button"
-                    class="betterprompt-button"
-                    tabIndex={-1}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => cycle(1)}
-                    title="Next suggestion (Tab)"
-                  >
-                    ›
-                  </button>
-                </Show>
-                <button
-                  type="button"
-                  class="betterprompt-button"
-                  tabIndex={-1}
+                  aria-label="Regenerate"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => regenerate()}
                   title="Regenerate (Ctrl+.)"
                 >
-                  ↻
+                  <svg viewBox="0 0 13 13" role="img" aria-label="Regenerate">
+                    <title>Regenerate</title>
+                    <path d="M10.68 6.5a4.18 4.18 0 1 1-1.21-2.97" />
+                    <path d="M10.86 1.67v2.97H7.89" />
+                  </svg>
                 </button>
                 <button
                   type="button"
-                  class="betterprompt-button"
+                  class="betterprompt-icon-button"
                   tabIndex={-1}
+                  aria-label="Close"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => dismissPanel()}
                   title="Close (Esc)"
                 >
-                  ×
+                  <svg viewBox="0 0 13 13" role="img" aria-label="Close">
+                    <title>Close</title>
+                    <path d="M2.79 2.79l7.42 7.42M10.21 2.79l-7.42 7.42" />
+                  </svg>
                 </button>
               </span>
             </div>
-            {/* The prompt box: edit the composer text here and replace it,
-                never send it. It stays available in every panel state; only a
-                manual request (or a click) gives it focus. */}
-            <Show when={promptBox()}>
-              {(box) => (
-                <div class="betterprompt-prompt">
-                  <div class="betterprompt-prompt-field">
-                    <textarea
-                      ref={(element) => {
-                        promptInput = element;
-                        // The ref runs before the field is in the document;
-                        // focus it once the current render has landed, and only
-                        // when this box was opened by an explicit action. The
-                        // retries in requestPromptFocus keep re-asserting it if
-                        // the host moves focus back to the composer.
-                        if (!promptFocus) return;
-                        queueMicrotask(() => {
-                          if (promptInput !== element || !promptFocus) return;
-                          focusPromptInput();
-                        });
-                      }}
-                      class="betterprompt-prompt-input"
-                      aria-label="Edit prompt before replacing the composer text"
-                      rows={2}
-                      spellcheck={false}
-                      value={box().draft}
-                      onInput={(event) =>
-                        editPrompt(event.currentTarget.value, {
-                          start: event.currentTarget.selectionStart,
-                          end: event.currentTarget.selectionEnd,
-                        })
-                      }
-                      onSelect={(event) =>
-                        selectPrompt({
-                          start: event.currentTarget.selectionStart,
-                          end: event.currentTarget.selectionEnd,
-                        })
-                      }
-                      onKeyDown={(event) => {
-                        if (event.isComposing) return;
-                        if (event.key === "Enter" && !event.shiftKey) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          // A pending confirm or Accept/Discard box owns Enter.
-                          if (
-                            panel().confirm ||
-                            panel().confirmAccept !== undefined
-                          ) {
-                            accept();
-                            return;
-                          }
-                          acceptPrompt();
-                          return;
-                        }
-                        if (event.key === "Escape") {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          if (
-                            panel().confirm ||
-                            panel().confirmAccept !== undefined
-                          ) {
-                            dismissFromKey();
-                            return;
-                          }
-                          discardPrompt();
-                          return;
-                        }
-                        if (
-                          (event.ctrlKey || event.metaKey) &&
-                          !event.shiftKey &&
-                          !event.altKey &&
-                          event.key.toLowerCase() === "z"
-                        ) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          undoPromptEdit();
-                        }
-                      }}
-                    />
-                    {/* The grey ghost: a read-only mirror over the textarea,
-                        positioned after the selection (or at the end). The
-                        surrounding text is transparent, so only the
-                        suggestion shows, and it can never be edited. */}
-                    <Show when={ghost()}>
-                      {(suggestion) => (
-                        <div
-                          class="betterprompt-prompt-mirror"
-                          aria-hidden="true"
+            <div class="betterprompt-composer">
+              {/* The prompt box: edit the composer text here and replace it,
+                  never send it. It stays available in every panel state; only
+                  a manual request (or a click) gives it focus. */}
+              <Show when={promptBox()}>
+                {(box) => (
+                  <div class="betterprompt-prompt">
+                    <div class="betterprompt-section-head">
+                      <span class="betterprompt-label">Prompt</span>
+                      <span class="betterprompt-grow" />
+                      <span
+                        class="betterprompt-prompt-note"
+                        data-state={readyState() ? "ready" : undefined}
+                        role="status"
+                      >
+                        {promptNote()}
+                      </span>
+                      <Show when={readyState()?.kind === "added"}>
+                        <button
+                          type="button"
+                          class="betterprompt-link betterprompt-prompt-note"
+                          tabIndex={-1}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => restorePrompt()}
+                          title="Restore the previous prompt box text (Ctrl+Z)"
                         >
-                          <span>{box().draft.slice(0, ghostAt())}</span>
-                          <span class="betterprompt-prompt-ghost">
-                            {suggestion()}
-                          </span>
-                          <span>{box().draft.slice(ghostAt())}</span>
-                        </div>
-                      )}
-                    </Show>
+                          undo
+                        </button>
+                      </Show>
+                    </div>
+                    <div class="betterprompt-prompt-box">
+                      <div class="betterprompt-prompt-field">
+                        <textarea
+                          ref={(element) => {
+                            promptInput = element;
+                            // The ref runs before the field is in the
+                            // document; focus it once the current render has
+                            // landed, and only when this box was opened by an
+                            // explicit action. The retries in
+                            // requestPromptFocus keep re-asserting it if the
+                            // host moves focus back to the composer.
+                            if (!promptFocus) return;
+                            queueMicrotask(() => {
+                              if (promptInput !== element || !promptFocus)
+                                return;
+                              focusPromptInput();
+                            });
+                          }}
+                          class="betterprompt-prompt-input"
+                          aria-label="Edit prompt before replacing the composer text"
+                          rows={2}
+                          spellcheck={false}
+                          value={box().draft}
+                          onInput={(event) =>
+                            editPrompt(event.currentTarget.value, {
+                              start: event.currentTarget.selectionStart,
+                              end: event.currentTarget.selectionEnd,
+                            })
+                          }
+                          onSelect={(event) =>
+                            selectPrompt({
+                              start: event.currentTarget.selectionStart,
+                              end: event.currentTarget.selectionEnd,
+                            })
+                          }
+                          onKeyDown={(event) => {
+                            if (event.isComposing) return;
+                            if (event.key === "Enter" && !event.shiftKey) {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              // A pending confirm, Accept/Discard box or
+                              // multi-selection owns Enter.
+                              if (
+                                panel().confirm ||
+                                panel().confirmAccept !== undefined ||
+                                panel().combining ||
+                                panel().selected.length > 1
+                              ) {
+                                accept();
+                                return;
+                              }
+                              // A combined or added prompt goes to the
+                              // composer and the panel closes.
+                              if (readyState()) {
+                                sendPrompt();
+                                return;
+                              }
+                              acceptPrompt();
+                              return;
+                            }
+                            if (event.key === "Escape") {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              if (
+                                panel().confirm ||
+                                panel().confirmAccept !== undefined ||
+                                panel().selected.length > 1
+                              ) {
+                                dismissFromKey();
+                                return;
+                              }
+                              // Esc restores the prompt a combine replaced.
+                              if (readyState()?.kind === "combined") {
+                                restorePrompt();
+                                return;
+                              }
+                              discardPrompt();
+                              return;
+                            }
+                            if (
+                              (event.ctrlKey || event.metaKey) &&
+                              !event.shiftKey &&
+                              !event.altKey &&
+                              event.key.toLowerCase() === "z"
+                            ) {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              undoPromptEdit();
+                            }
+                          }}
+                        />
+                        {/* The grey ghost: a read-only mirror over the
+                            textarea, positioned after the selection (or at
+                            the end). The surrounding text is transparent, so
+                            only the suggestion shows, and it can never be
+                            edited. The same mirror marks the span a combine
+                            or the preview editor just added. */}
+                        <Show
+                          when={ghost()}
+                          fallback={
+                            <Show when={readyState()?.added}>
+                              {(span) => (
+                                <div
+                                  class="betterprompt-prompt-mirror"
+                                  aria-hidden="true"
+                                >
+                                  <span>
+                                    {box().draft.slice(0, span().start)}
+                                  </span>
+                                  <span class="betterprompt-prompt-added">
+                                    {box().draft.slice(
+                                      span().start,
+                                      span().end,
+                                    )}
+                                  </span>
+                                </div>
+                              )}
+                            </Show>
+                          }
+                        >
+                          {(suggestion) => (
+                            <div
+                              class="betterprompt-prompt-mirror"
+                              aria-hidden="true"
+                            >
+                              <span>{box().draft.slice(0, ghostAt())}</span>
+                              <span class="betterprompt-prompt-ghost">
+                                {suggestion()}
+                              </span>
+                              <span>{box().draft.slice(ghostAt())}</span>
+                            </div>
+                          )}
+                        </Show>
+                      </div>
+                      <div class="betterprompt-prompt-actions">
+                        <span class="betterprompt-prompt-hint">
+                          {promptHint()}
+                        </span>
+                        <span class="betterprompt-grow" />
+                        <button
+                          type="button"
+                          class="betterprompt-btn betterprompt-btn-ghost"
+                          classList={{
+                            "betterprompt-btn-emphasis":
+                              readyState() !== undefined,
+                          }}
+                          tabIndex={-1}
+                          disabled={box().undo.length === 0}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => undoPromptEdit()}
+                          title="Undo the last prompt box change (Ctrl+Z)"
+                        >
+                          Undo
+                        </button>
+                        <button
+                          type="button"
+                          class="betterprompt-btn betterprompt-btn-secondary"
+                          tabIndex={-1}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => discardPrompt()}
+                          title="Keep the composer text (Esc)"
+                        >
+                          Discard
+                        </button>
+                        <button
+                          type="button"
+                          class="betterprompt-btn betterprompt-btn-primary betterprompt-prompt-accept"
+                          tabIndex={-1}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => acceptPrompt()}
+                          title="Replace the prompt with this text (Enter)"
+                        >
+                          Accept
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                  <span class="betterprompt-prompt-actions">
-                    <button
-                      type="button"
-                      class="betterprompt-button betterprompt-prompt-accept"
-                      tabIndex={-1}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => acceptPrompt()}
-                      title="Replace the prompt with this text (Enter)"
+                )}
+              </Show>
+              {/* The control strip: every hotkey that has a value gets a
+                  widget, with its label above it. It scrolls sideways instead
+                  of wrapping so the fixed panel height never changes. */}
+              <div
+                class="betterprompt-controls"
+                role="toolbar"
+                aria-label="BetterPrompt controls"
+              >
+                <div class="betterprompt-fields">
+                  <div
+                    class="betterprompt-control"
+                    title="Effort level (Alt+Shift+. / Alt+Shift+,)"
+                  >
+                    <span class="betterprompt-label">Effort</span>
+                    <span class="betterprompt-slider-head">
+                      <span class="betterprompt-control-value">
+                        {effort().name}
+                      </span>
+                      <span class="betterprompt-grow" />
+                      <Show when={!effortTouched()}>
+                        <span
+                          class="betterprompt-effort-auto"
+                          title="Not set by you in this chat: continuous mode may raise it"
+                        >
+                          AUTO
+                        </span>
+                      </Show>
+                    </span>
+                    <input
+                      type="range"
+                      class="betterprompt-slider"
+                      aria-label="Effort"
+                      min={0}
+                      max={Math.max(0, effortLevels.length - 1)}
+                      step={1}
+                      value={effortIndex()}
+                      disabled={effortLevels.length < 2}
+                      style={`--betterprompt-fill: ${
+                        effortLevels.length > 1
+                          ? (effortIndex() / (effortLevels.length - 1)) * 100
+                          : 100
+                      }%;`}
+                      onInput={(event) =>
+                        previewEffort(Number(event.currentTarget.value))
+                      }
+                      onChange={(event) =>
+                        commitEffort(Number(event.currentTarget.value))
+                      }
+                    />
+                  </div>
+                  <div
+                    class="betterprompt-control"
+                    title="Completion mode (Ctrl+Space, Ctrl+Shift+Space, Ctrl+Alt+Space)"
+                  >
+                    <span class="betterprompt-label">Mode</span>
+                    <select
+                      class="betterprompt-select"
+                      aria-label="Completion mode"
+                      value={panel().open ? panel().mode : controlMode()}
+                      onChange={(event) =>
+                        changeMode(event.currentTarget.value as CompletionMode)
+                      }
                     >
-                      Accept
-                    </button>
-                    <button
-                      type="button"
-                      class="betterprompt-button"
-                      tabIndex={-1}
-                      disabled={box().undo.length === 0}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => undoPromptEdit()}
-                      title="Undo the last edit (Ctrl+Z)"
-                    >
-                      Undo
-                    </button>
-                    <button
-                      type="button"
-                      class="betterprompt-button"
-                      tabIndex={-1}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => discardPrompt()}
-                      title="Keep the composer text (Esc)"
-                    >
-                      Discard
-                    </button>
+                      <option value="word">Word</option>
+                      <option value="paragraph">Paragraph</option>
+                      <option value="prompt">Prompt</option>
+                    </select>
+                  </div>
+                  <div
+                    class="betterprompt-control"
+                    title="Suggestions per request, 1-6"
+                  >
+                    <span class="betterprompt-label">Suggestions</span>
+                    <span class="betterprompt-stepper">
+                      <button
+                        type="button"
+                        class="betterprompt-stepper-button"
+                        aria-label="Fewer suggestions"
+                        title="Fewer suggestions"
+                        disabled={countFor() <= 1}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => stepCount(-1)}
+                      >
+                        −
+                      </button>
+                      <output aria-live="polite">{countFor()}</output>
+                      <button
+                        type="button"
+                        class="betterprompt-stepper-button"
+                        aria-label="More suggestions"
+                        title="More suggestions"
+                        disabled={countFor() >= 6}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => stepCount(1)}
+                      >
+                        +
+                      </button>
+                    </span>
+                  </div>
+                </div>
+                <div class="betterprompt-toggles">
+                  <span class="betterprompt-toggle" title="Terse mode (Alt+T)">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      class="betterprompt-switch"
+                      aria-label="Terse mode"
+                      checked={terse()}
+                      aria-checked={terse()}
+                      onChange={() => toggleTerse()}
+                    />
+                    <span class="betterprompt-toggle-label">Terse</span>
+                  </span>
+                  <span
+                    class="betterprompt-toggle"
+                    title="Continuous mode (Alt+C)"
+                  >
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      class="betterprompt-switch"
+                      aria-label="Continuous mode"
+                      checked={continuous()}
+                      aria-checked={continuous()}
+                      onChange={() => toggleContinuous()}
+                    />
+                    <span class="betterprompt-toggle-label">Continuous</span>
+                  </span>
+                  <span class="betterprompt-toggle" title="Autocorrect (Alt+A)">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      class="betterprompt-switch"
+                      aria-label="Autocorrect"
+                      checked={autocorrectEnabled()}
+                      aria-checked={autocorrectEnabled()}
+                      onChange={() => toggleAutocorrect()}
+                    />
+                    <span class="betterprompt-toggle-label">Autocorrect</span>
+                  </span>
+                  <span
+                    class="betterprompt-toggle"
+                    title="Paid models for combining (Alt+P)"
+                  >
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      class="betterprompt-switch"
+                      aria-label="Paid models for combining"
+                      checked={combinePaid()}
+                      aria-checked={combinePaid()}
+                      onChange={() => toggleCombinePaid()}
+                    />
+                    <span class="betterprompt-toggle-label">Paid combine</span>
+                  </span>
+                  <span
+                    class="betterprompt-toggle"
+                    title="Compact long context with the model"
+                  >
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      class="betterprompt-switch"
+                      aria-label="Context compaction"
+                      checked={contextCompactionEnabled()}
+                      aria-checked={contextCompactionEnabled()}
+                      onChange={() => toggleContextCompaction()}
+                    />
+                    <span class="betterprompt-toggle-label">
+                      Context compaction
+                    </span>
                   </span>
                 </div>
-              )}
-            </Show>
-            {/* One compact strip: every hotkey that has a value gets a
-                widget. It scrolls sideways instead of wrapping so the fixed
-                panel height never changes. */}
-            <div
-              class="betterprompt-controls"
-              role="toolbar"
-              aria-label="BetterPrompt controls"
-            >
-              <span
-                class="betterprompt-control"
-                title="Completion mode (Ctrl+Space, Ctrl+Shift+Space, Ctrl+Alt+Space)"
-              >
-                <span class="betterprompt-control-label">mode</span>
-                <ui.Select
-                  class="betterprompt-select"
-                  label="Completion mode"
-                  options={[
-                    { value: "word", label: "Word" },
-                    { value: "paragraph", label: "Paragraph" },
-                    { value: "prompt", label: "Prompt" },
-                  ]}
-                  value={panel().open ? panel().mode : controlMode()}
-                  onChange={(value) => changeMode(value as CompletionMode)}
-                />
-              </span>
-              <span
-                class="betterprompt-control"
-                title="Effort level (Alt+Shift+. / Alt+Shift+,)"
-              >
-                <span class="betterprompt-control-label">effort</span>
-                <input
-                  type="range"
-                  class="betterprompt-slider"
-                  aria-label="Effort"
-                  min={0}
-                  max={Math.max(0, effortLevels.length - 1)}
-                  step={1}
-                  value={effortIndex()}
-                  disabled={effortLevels.length < 2}
-                  style={`--betterprompt-fill: ${
-                    effortLevels.length > 1
-                      ? (effortIndex() / (effortLevels.length - 1)) * 100
-                      : 100
-                  }%;`}
-                  onInput={(event) =>
-                    previewEffort(Number(event.currentTarget.value))
-                  }
-                  onChange={(event) =>
-                    commitEffort(Number(event.currentTarget.value))
-                  }
-                />
-                <span class="betterprompt-control-value">{effort().name}</span>
-              </span>
-              <span
-                class="betterprompt-control"
-                title="Suggestions per request, 1-6"
-              >
-                <span class="betterprompt-control-label">count</span>
-                <span class="betterprompt-stepper">
-                  <button
-                    type="button"
-                    class="betterprompt-stepper-button"
-                    aria-label="Fewer suggestions"
-                    title="Fewer suggestions"
-                    disabled={countFor() <= 1}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => stepCount(-1)}
-                  >
-                    −
-                  </button>
-                  <output aria-live="polite">{countFor()}</output>
-                  <button
-                    type="button"
-                    class="betterprompt-stepper-button"
-                    aria-label="More suggestions"
-                    title="More suggestions"
-                    disabled={countFor() >= 6}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => stepCount(1)}
-                  >
-                    +
-                  </button>
-                </span>
-              </span>
-              <span class="betterprompt-control betterprompt-toggles">
-                <span class="betterprompt-toggle" title="Terse mode (Alt+T)">
-                  <ui.Switch
-                    hideLabel
-                    label="Terse mode"
-                    checked={terse()}
-                    onChange={() => toggleTerse()}
-                  />
-                  <span class="betterprompt-toggle-label">terse</span>
-                </span>
-                <span
-                  class="betterprompt-toggle"
-                  title="Continuous mode (Alt+C)"
-                >
-                  <ui.Switch
-                    hideLabel
-                    label="Continuous mode"
-                    checked={continuous()}
-                    onChange={() => toggleContinuous()}
-                  />
-                  <span class="betterprompt-toggle-label">continuous</span>
-                </span>
-                <span class="betterprompt-toggle" title="Autocorrect (Alt+A)">
-                  <ui.Switch
-                    hideLabel
-                    label="Autocorrect"
-                    checked={autocorrectEnabled()}
-                    onChange={() => toggleAutocorrect()}
-                  />
-                  <span class="betterprompt-toggle-label">autocorrect</span>
-                </span>
-                <span
-                  class="betterprompt-toggle"
-                  title="Paid models for combining (Alt+P)"
-                >
-                  <ui.Switch
-                    hideLabel
-                    label="Paid models for combining"
-                    checked={combinePaid()}
-                    onChange={() => toggleCombinePaid()}
-                  />
-                  <span class="betterprompt-toggle-label">paid</span>
-                </span>
-                <span
-                  class="betterprompt-toggle"
-                  title="Compact long context with the model"
-                >
-                  <ui.Switch
-                    hideLabel
-                    label="Context compaction"
-                    checked={contextCompactionEnabled()}
-                    onChange={() => toggleContextCompaction()}
-                  />
-                  <span class="betterprompt-toggle-label">compact</span>
-                </span>
-              </span>
+              </div>
             </div>
-            <span class="betterprompt-hint">
-              <For each={legend()}>
-                {(item) => (
-                  <span
-                    class="betterprompt-key"
-                    classList={{
-                      "betterprompt-key-muted": !item.relevant,
-                    }}
-                    data-hotkey={item.hotkey.legend}
-                    data-relevant={item.relevant ? "true" : "false"}
-                  >
-                    <For each={item.hotkey.keys}>
-                      {(key) => <kbd>{key}</kbd>}
-                    </For>{" "}
-                    {item.hotkey.legend}
-                  </span>
-                )}
-              </For>
-            </span>
-            <Show when={panel().confirm}>
-              <div class="betterprompt-confirm">
-                <Show
-                  when={panel().confirmPaid}
-                  fallback={
-                    <>
-                      Complete the entire prompt? <kbd>Enter</kbd> to confirm ·{" "}
-                      <kbd>Esc</kbd> to cancel
-                    </>
-                  }
-                >
-                  <span>Use paid models for this prompt?</span>
-                  <span>
-                    <kbd>Enter</kbd> to confirm · <kbd>Esc</kbd> to keep current
+            <div class="betterprompt-suggestions">
+              <div class="betterprompt-suggestions-head">
+                <span class="betterprompt-label">
+                  Suggestions · {visible().length}
+                </span>
+                <Show when={recommendedReason()}>
+                  {(reason) => (
+                    <span class="betterprompt-reason" title={reason()}>
+                      {reason()}
+                    </span>
+                  )}
+                </Show>
+                <span class="betterprompt-grow" />
+                <Show when={panel().selected.length > 0}>
+                  <span class="betterprompt-selection-summary" role="status">
+                    {panel().selected.length} selected ·{" "}
+                    {panel().selected.length > 1
+                      ? `combining with ${combineLevel().name} reasoning`
+                      : "mark another to combine"}
                   </span>
                 </Show>
+                <span
+                  class="betterprompt-suggestions-hint"
+                  data-state={listState() === "rows" ? undefined : listState()}
+                >
+                  {listHint()}
+                </span>
+                <Show when={listState() === "rows"}>
+                  <button
+                    type="button"
+                    class="betterprompt-page-button"
+                    tabIndex={-1}
+                    aria-label="Previous page"
+                    title="Previous page (←)"
+                    disabled={currentPage() <= 0}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => flipPage(-1)}
+                  >
+                    ‹
+                  </button>
+                  <span class="betterprompt-page-indicator" aria-live="polite">
+                    Page {currentPage() + 1} / {pageCount()}
+                  </span>
+                  <button
+                    type="button"
+                    class="betterprompt-page-button"
+                    tabIndex={-1}
+                    aria-label="Next page"
+                    title="Next page (→)"
+                    disabled={currentPage() >= pageCount() - 1}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => flipPage(1)}
+                  >
+                    ›
+                  </button>
+                </Show>
+              </div>
+              <div
+                class="betterprompt-cards"
+                classList={{
+                  "betterprompt-cards-dimmed": editor() !== undefined,
+                }}
+                aria-busy={panel().loading}
+                aria-hidden={editor() !== undefined ? "true" : undefined}
+                ref={observeCards}
+              >
+                <For each={pageIndices()}>
+                  {(index) => (
+                    <button
+                      type="button"
+                      class="betterprompt-card"
+                      classList={{
+                        "betterprompt-card-active": index === panel().index,
+                        "betterprompt-card-selected": isSelected(index),
+                        "betterprompt-card-recommended":
+                          index === 0 && recommendedReason() !== undefined,
+                      }}
+                      tabIndex={-1}
+                      aria-current={
+                        index === panel().index ? "true" : undefined
+                      }
+                      aria-pressed={isSelected(index)}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={(event) => {
+                        // Ctrl/Cmd+click marks a card instead of accepting it.
+                        if (event.ctrlKey || event.metaKey) {
+                          toggleSelected(index);
+                          return;
+                        }
+                        openConfirm(index);
+                      }}
+                      onMouseEnter={() => select(index)}
+                      title={panel().suggestions[index]}
+                    >
+                      <span class="betterprompt-index">{index + 1}</span>
+                      <Show when={index === 0 && recommendedReason()}>
+                        <span class="betterprompt-recommended">
+                          Recommended
+                        </span>
+                      </Show>
+                      <span class="betterprompt-text">
+                        {display(panel().suggestions[index] ?? "")}
+                      </span>
+                      <Show when={isSelected(index)}>
+                        <span class="betterprompt-check" aria-hidden="true">
+                          ✓
+                        </span>
+                      </Show>
+                      <span class="betterprompt-row-hint">
+                        {rowHint(index)}
+                      </span>
+                    </button>
+                  )}
+                </For>
+                <Show when={listState() === "loading"}>
+                  <For each={skeletonRows()}>
+                    {() => (
+                      <div class="betterprompt-skeleton" aria-hidden="true">
+                        <span class="betterprompt-skeleton-line" />
+                        <span class="betterprompt-skeleton-line" />
+                      </div>
+                    )}
+                  </For>
+                </Show>
+                <Show when={listState() === "error"}>
+                  <div
+                    class="betterprompt-state betterprompt-state-error"
+                    role="alert"
+                  >
+                    <span class="betterprompt-state-icon">
+                      <svg
+                        viewBox="0 0 18 18"
+                        role="img"
+                        aria-label="Generation failed"
+                      >
+                        <title>Generation failed</title>
+                        <path d="M9 2.7 15.3 14.4H2.7L9 2.7Z" />
+                        <path d="M9 7.2v3.15" />
+                        <circle
+                          class="betterprompt-icon-fill"
+                          cx="9"
+                          cy="12.24"
+                          r="0.72"
+                        />
+                      </svg>
+                    </span>
+                    <span class="betterprompt-state-title">
+                      Generation failed
+                    </span>
+                    <span class="betterprompt-state-detail">
+                      {shortError(panel().error ?? "")} · Check `quickModel` /
+                      `smartModel` in the plugin options, or press Ctrl+. to
+                      retry.
+                    </span>
+                    <span class="betterprompt-state-actions">
+                      <button
+                        type="button"
+                        class="betterprompt-btn betterprompt-btn-secondary"
+                        tabIndex={-1}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => ctx.layout.settings(ctx.id)}
+                        title="Open the BetterPrompt model settings"
+                      >
+                        Change model
+                      </button>
+                      <button
+                        type="button"
+                        class="betterprompt-btn betterprompt-btn-primary"
+                        tabIndex={-1}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => regenerate()}
+                        title="Ask again (Ctrl+.)"
+                      >
+                        Retry
+                      </button>
+                    </span>
+                  </div>
+                </Show>
+                <Show when={listState() === "confirm"}>
+                  <div class="betterprompt-state" role="status">
+                    <span class="betterprompt-state-title">
+                      Waiting for your confirmation
+                    </span>
+                    <span class="betterprompt-state-detail">
+                      The prompt completion starts once you answer below.
+                    </span>
+                  </div>
+                </Show>
+                <Show
+                  when={listState() === "empty" || listState() === "stopped"}
+                >
+                  <div
+                    class="betterprompt-state betterprompt-empty"
+                    role="status"
+                  >
+                    <span class="betterprompt-state-icon">
+                      <svg
+                        viewBox="0 0 18 18"
+                        role="img"
+                        aria-label="No suggestions"
+                      >
+                        <title>No suggestions</title>
+                        <path d="M9 1.8l1.26 3.69 3.69 1.26-3.69 1.26L9 11.7 7.74 8.01 4.05 6.75l3.69-1.26L9 1.8Z" />
+                        <path
+                          class="betterprompt-icon-fill"
+                          d="M13.95 11.7l.63 1.89 1.89.63-1.89.63-.63 1.89-.63-1.89-1.89-.63 1.89-.63.63-1.89Z"
+                        />
+                      </svg>
+                    </span>
+                    <span class="betterprompt-state-title">
+                      {listState() === "stopped"
+                        ? "Generation stopped"
+                        : "No suggestions found"}
+                    </span>
+                    <span class="betterprompt-state-detail">
+                      Try a different completion mode, or retry with Ctrl+.
+                    </span>
+                    <span class="betterprompt-state-actions">
+                      <button
+                        type="button"
+                        class="betterprompt-btn betterprompt-btn-secondary"
+                        tabIndex={-1}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => cycleMode()}
+                        title="Try the next completion mode"
+                      >
+                        Change mode
+                      </button>
+                      <button
+                        type="button"
+                        class="betterprompt-btn betterprompt-btn-primary"
+                        tabIndex={-1}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => regenerate()}
+                        title="Ask again (Ctrl+.)"
+                      >
+                        Retry
+                      </button>
+                    </span>
+                  </div>
+                </Show>
+              </div>
+              {/* The preview editor: the previewed suggestion as a large
+                  editable box over the dimmed list. Opening it is always a
+                  click, so it may take focus; nothing automatic moves focus
+                  out of it again. */}
+              <Show when={editor()}>
+                {(state) => (
+                  <div
+                    class="betterprompt-editor"
+                    role="dialog"
+                    aria-label="Edit suggestion"
+                  >
+                    <div class="betterprompt-editor-head">
+                      <span class="betterprompt-editor-title">
+                        Edit suggestion
+                      </span>
+                      <span class="betterprompt-chip">Editable</span>
+                      <span class="betterprompt-grow" />
+                      <span class="betterprompt-editor-source">
+                        from Preview · {state().source}
+                      </span>
+                    </div>
+                    <textarea
+                      ref={(element) => (editorInput = element)}
+                      class="betterprompt-editor-input"
+                      aria-label="Edit the suggestion before adding it to the prompt"
+                      spellcheck={false}
+                      value={state().text}
+                      onInput={(event) =>
+                        setEditor({
+                          ...state(),
+                          text: event.currentTarget.value,
+                        })
+                      }
+                    />
+                    <div class="betterprompt-editor-actions">
+                      <span class="betterprompt-editor-hint">
+                        Enter add to prompt · Esc discard · Shift+Enter newline
+                      </span>
+                      <span class="betterprompt-grow" />
+                      <button
+                        type="button"
+                        class="betterprompt-btn betterprompt-btn-secondary"
+                        tabIndex={-1}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => discardEditor()}
+                        title="Discard the edit (Esc)"
+                      >
+                        Discard
+                      </button>
+                      <button
+                        type="button"
+                        class="betterprompt-btn betterprompt-btn-primary"
+                        tabIndex={-1}
+                        disabled={!state().text.trim()}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => addFromEditor()}
+                        title="Add the edited text to the prompt box (Enter)"
+                      >
+                        Add to prompt
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </Show>
+              <Show when={discardedEdit()}>
+                <div class="betterprompt-toast" role="status">
+                  <span>Edit discarded · prompt unchanged</span>
+                  <button
+                    type="button"
+                    class="betterprompt-link"
+                    tabIndex={-1}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => undoDiscardedEdit()}
+                    title="Reopen the editor with the discarded text"
+                  >
+                    Undo
+                  </button>
+                </div>
+              </Show>
+            </div>
+            <div class="betterprompt-utility">
+              <div class="betterprompt-legend">
+                <div class="betterprompt-section-head">
+                  <span class="betterprompt-label">Shortcuts</span>
+                  <button
+                    type="button"
+                    class="betterprompt-legend-toggle"
+                    tabIndex={-1}
+                    aria-label={
+                      showAllHotkeys() ? "Hide all hotkeys" : "Show all hotkeys"
+                    }
+                    aria-pressed={showAllHotkeys()}
+                    title={
+                      showAllHotkeys() ? "Hide all hotkeys" : "Show all hotkeys"
+                    }
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => setShowAllHotkeys((value) => !value)}
+                  >
+                    ?
+                  </button>
+                </div>
+                <span class="betterprompt-hint">
+                  <For each={legend()}>
+                    {(item) => (
+                      <span
+                        class="betterprompt-key"
+                        classList={{
+                          "betterprompt-key-muted": !item.relevant,
+                        }}
+                        data-hotkey={item.hotkey.legend}
+                        data-relevant={item.relevant ? "true" : "false"}
+                      >
+                        <For each={item.hotkey.keys}>
+                          {(key) => (
+                            <kbd>
+                              <For each={keyParts(key)}>
+                                {(part, at) => (
+                                  <>
+                                    <Show when={at() > 0}>
+                                      <span class="betterprompt-keyplus">
+                                        +
+                                      </span>
+                                    </Show>
+                                    <span class="betterprompt-keycap">
+                                      {part}
+                                    </span>
+                                  </>
+                                )}
+                              </For>
+                            </kbd>
+                          )}
+                        </For>{" "}
+                        {item.hotkey.legend}
+                      </span>
+                    )}
+                  </For>
+                </span>
+              </div>
+              <div
+                class="betterprompt-preview-section"
+                classList={{
+                  "betterprompt-preview-pressed": editor() !== undefined,
+                }}
+              >
+                <span class="betterprompt-label">
+                  {editor() !== undefined ? "Preview · clicked" : "Preview"}
+                </span>
+                <Show
+                  when={hasPreview() || editor() !== undefined}
+                  fallback={
+                    <span class="betterprompt-preview-empty">
+                      Select a suggestion to preview it here.
+                    </span>
+                  }
+                >
+                  <button
+                    type="button"
+                    class="betterprompt-preview"
+                    tabIndex={-1}
+                    aria-label="Edit the previewed suggestion before adding it to the prompt"
+                    aria-pressed={editor() !== undefined}
+                    title="Click to edit this suggestion before adding it to the prompt"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      if (editor() === undefined) openEditor();
+                      else focusEditor();
+                    }}
+                  >
+                    {editor() !== undefined
+                      ? "Editing the active suggestion…"
+                      : preview()}
+                  </button>
+                </Show>
+              </div>
+            </div>
+            <section
+              class="betterprompt-bar"
+              classList={{
+                "betterprompt-confirm":
+                  panel().confirm === true || bar().kind === "accept",
+                "betterprompt-accept": bar().kind === "accept",
+                "betterprompt-bar-paid": bar().kind === "confirm-paid",
+              }}
+              data-state={bar().kind}
+              aria-label={bar().title}
+            >
+              <div class="betterprompt-bar-copy">
+                <span class="betterprompt-bar-title">{bar().title}</span>
+                <span class="betterprompt-bar-hint">{bar().hint}</span>
+              </div>
+              <span class="betterprompt-grow" />
+              <Show when={panel().confirm}>
                 <span class="betterprompt-confirm-count">
                   <button
                     type="button"
-                    class="betterprompt-button"
+                    class="betterprompt-stepper-button"
                     tabIndex={-1}
                     aria-label="Fewer suggestions"
                     title="Fewer suggestions (-)"
@@ -4452,7 +6401,7 @@ export default Plugin.define({
                   </span>
                   <button
                     type="button"
-                    class="betterprompt-button"
+                    class="betterprompt-stepper-button"
                     tabIndex={-1}
                     aria-label="More suggestions"
                     title="More suggestions (+)"
@@ -4462,128 +6411,36 @@ export default Plugin.define({
                     +
                   </button>
                 </span>
-              </div>
-            </Show>
-            <Show when={panel().confirmAccept !== undefined}>
-              <div
-                class="betterprompt-confirm betterprompt-accept"
-                role="dialog"
-                aria-label={
-                  panel().confirmCombine
-                    ? "Apply the combined suggestion?"
-                    : "Apply this suggestion?"
-                }
-              >
-                <span>
-                  {panel().confirmCombine
-                    ? "Apply combined suggestion?"
-                    : "Apply this suggestion?"}
-                </span>
-                <span class="betterprompt-accept-actions">
-                  <button
-                    type="button"
-                    class="betterprompt-button betterprompt-accept-yes"
-                    tabIndex={-1}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => applyPending()}
-                  >
-                    Accept
-                  </button>
-                  <button
-                    type="button"
-                    class="betterprompt-button betterprompt-accept-no"
-                    tabIndex={-1}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => discardPending()}
-                  >
-                    Discard
-                  </button>
-                </span>
-                <span class="betterprompt-muted">
-                  <kbd>Enter</kbd> accept · <kbd>Esc</kbd> discard
-                </span>
-              </div>
-            </Show>
-            <Show
-              when={
-                panel().error !== undefined && panel().suggestions.length === 0
-              }
-            >
-              <div class="betterprompt-muted">
-                Check `quickModel` / `smartModel` in the plugin options, or
-                press Ctrl+. to retry.
-              </div>
-            </Show>
-            <div
-              class="betterprompt-cards"
-              ref={(element) => (cardsElement = element)}
-            >
-              <For each={panel().suggestions}>
-                {(suggestion, index) => (
-                  <Show when={!panel().discarded.includes(index())}>
-                    <button
-                      type="button"
-                      class="betterprompt-card"
-                      classList={{
-                        "betterprompt-card-active": index() === panel().index,
-                        "betterprompt-card-selected": isSelected(index()),
-                        "betterprompt-card-recommended":
-                          index() === 0 && recommendedReason() !== undefined,
-                      }}
-                      tabIndex={-1}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={(event) => {
-                        // Ctrl/Cmd+click marks a card instead of accepting it.
-                        if (event.ctrlKey || event.metaKey) {
-                          toggleSelected(index());
-                          return;
-                        }
-                        openConfirm(index());
-                      }}
-                      onMouseEnter={() => select(index())}
-                      title={suggestion}
-                    >
-                      <span class="betterprompt-index">{index() + 1}</span>
-                      <Show when={isSelected(index())}>
-                        <span class="betterprompt-check" aria-hidden="true">
-                          ✓
-                        </span>
-                      </Show>
-                      <span class="betterprompt-text">
-                        {display(suggestion)}
-                      </span>
-                      <Show when={index() === 0 && recommendedReason()}>
-                        <span class="betterprompt-recommended">
-                          Recommended
-                        </span>
-                      </Show>
-                    </button>
-                  </Show>
-                )}
-              </For>
-              <Show
-                when={
-                  !panel().loading &&
-                  !panel().confirm &&
-                  panel().error === undefined &&
-                  visible().length === 0
-                }
-              >
-                <div class="betterprompt-empty betterprompt-muted">
-                  No results
-                </div>
               </Show>
-            </div>
-            <Show when={recommendedReason()}>
-              {(reason) => (
-                <div class="betterprompt-reason" title={reason()}>
-                  {reason()}
-                </div>
-              )}
-            </Show>
-            <Show when={current()}>
-              <div class="betterprompt-preview">{preview()}</div>
-            </Show>
+              <button
+                type="button"
+                class="betterprompt-btn betterprompt-btn-secondary"
+                classList={{
+                  "betterprompt-accept-no": bar().kind === "accept",
+                }}
+                tabIndex={-1}
+                data-action="secondary"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => bar().secondary.run()}
+                title={bar().secondary.title}
+              >
+                {bar().secondary.label}
+              </button>
+              <button
+                type="button"
+                class="betterprompt-btn betterprompt-btn-primary"
+                classList={{
+                  "betterprompt-accept-yes": bar().kind === "accept",
+                }}
+                tabIndex={-1}
+                data-action="primary"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => bar().primary.run()}
+                title={bar().primary.title}
+              >
+                {bar().primary.label}
+              </button>
+            </section>
           </div>
         </Show>
       );

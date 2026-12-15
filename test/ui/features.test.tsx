@@ -3,6 +3,7 @@ import {
   ComposerPill,
   SettingsPage,
   Slot,
+  Style,
 } from "@opencode/plugin/gui";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1781,48 +1782,49 @@ describe("BetterPrompt features", () => {
       return behavior;
     }
 
-    it("cycles forward with the next button and wraps around", async () => {
+    it("cycles forward with the bar's Next button and Tab, and wraps around", async () => {
       const current = await open();
-      const next = current.container.querySelector<HTMLButtonElement>(
-        'button[title="Next suggestion (Tab)"]',
+      const primary = () =>
+        current.container.querySelector<HTMLButtonElement>(
+          '.betterprompt-bar [data-action="primary"]',
+        );
+      const active = () =>
+        current.container.querySelector(".betterprompt-card-active")
+          ?.textContent;
+      // A fresh batch has no active card, and the bar offers Next.
+      expect(active()).toBeUndefined();
+      expect(primary()?.textContent).toBe("Next");
+
+      primary()?.click();
+      expect(active()).toContain("first suggestion");
+      expect(textOf(current.container, ".betterprompt-bar-title")).toBe(
+        "Suggestion 1 of 2 selected",
       );
-      // A fresh batch has no active card.
-      expect(
-        current.container.querySelector(".betterprompt-card-active"),
-      ).toBeNull();
 
-      next?.click();
-      expect(
-        current.container.querySelector(".betterprompt-card-active")
-          ?.textContent,
-      ).toContain("first suggestion");
-      expect(textOf(current.container, ".betterprompt-muted")).not.toBe("");
+      current.run("next-suggestion");
+      expect(active()).toContain("second suggestion");
+      expect(textOf(current.container, ".betterprompt-bar-title")).toBe(
+        "Suggestion 2 of 2 selected",
+      );
 
-      next?.click();
-      expect(
-        current.container.querySelector(".betterprompt-card-active")
-          ?.textContent,
-      ).toContain("second suggestion");
-
-      next?.click();
-      expect(
-        current.container.querySelector(".betterprompt-card-active")
-          ?.textContent,
-      ).toContain("first suggestion");
+      current.run("next-suggestion");
+      expect(active()).toContain("first suggestion");
     });
 
-    it("cycles backward with the previous button", async () => {
+    it("cycles backward from a fresh batch to the last card and wraps", async () => {
       const current = await open();
-      current.container
-        .querySelector<HTMLButtonElement>(
-          'button[title="Previous suggestion (Shift+Tab)"]',
-        )
-        ?.click();
-
-      expect(
+      const active = () =>
         current.container.querySelector(".betterprompt-card-active")
-          ?.textContent,
-      ).toContain("second suggestion");
+          ?.textContent;
+
+      current.run("previous-suggestion");
+      expect(active()).toContain("second suggestion");
+
+      current.run("previous-suggestion");
+      expect(active()).toContain("first suggestion");
+
+      current.run("previous-suggestion");
+      expect(active()).toContain("second suggestion");
     });
 
     it("accepts the active suggestion into the composer from its card", async () => {
@@ -1934,7 +1936,7 @@ describe("BetterPrompt features", () => {
       ).toHaveLength(1);
     });
 
-    it("shows the No results state once every suggestion is discarded", async () => {
+    it("shows the no-results state once every suggestion is discarded", async () => {
       const current = await open();
 
       current.run("next-suggestion");
@@ -1947,7 +1949,10 @@ describe("BetterPrompt features", () => {
         current.container.querySelectorAll(".betterprompt-card"),
       ).toHaveLength(0);
       expect(textOf(current.container, ".betterprompt-empty")).toContain(
-        "No results",
+        "No suggestions found",
+      );
+      expect(textOf(current.container, ".betterprompt-bar-title")).toBe(
+        "No suggestion to accept",
       );
     });
 
@@ -2030,16 +2035,25 @@ describe("BetterPrompt features", () => {
       return behavior;
     }
 
+    /** The active card's position in the batch, from its index badge. */
     function activeIndex(): number {
-      return [
-        ...behavior!.container.querySelectorAll(".betterprompt-card"),
-      ].findIndex((card) =>
-        card.classList.contains("betterprompt-card-active"),
+      const badge = behavior!.container.querySelector(
+        ".betterprompt-card-active .betterprompt-index",
       );
+      return badge ? Number(badge.textContent) - 1 : -1;
     }
 
+    const pageLabel = () =>
+      textOf(behavior!.container, ".betterprompt-page-indicator");
+
+    const shown = () =>
+      [...behavior!.container.querySelectorAll(".betterprompt-text")].map(
+        (item) => item.textContent,
+      );
+
+    // Word mode shows the completed word, so each row reads as its number.
     const many = (count: number) =>
-      Array.from({ length: count }, (_, index) => `suggestion ${index + 1}`);
+      Array.from({ length: count }, (_, index) => `${index + 1}`);
 
     it("moves down and up with the arrows and clamps at the ends", async () => {
       const current = await open(["one", "two", "three"]);
@@ -2066,25 +2080,132 @@ describe("BetterPrompt features", () => {
 
     it("pages forward and backward with left and right and clamps", async () => {
       const current = await open(many(12));
+      // Three rows a page where the list cannot be measured: four pages.
       expect(activeIndex()).toBe(-1);
+      expect(pageLabel()).toBe("Page 1 / 4");
+      expect(shown()).toEqual(["1", "2", "3"]);
 
+      // With nothing active the arrows only flip the page.
+      const flip = current.press("ArrowRight");
+      expect(flip.defaultPrevented).toBe(true);
+      expect(activeIndex()).toBe(-1);
+      expect(pageLabel()).toBe("Page 2 / 4");
+      expect(shown()).toEqual(["4", "5", "6"]);
+
+      // Down picks the first row of the page on screen.
+      current.press("ArrowDown");
+      expect(activeIndex()).toBe(3);
+      current.press("ArrowDown");
+      expect(activeIndex()).toBe(4);
+
+      // An active row moves with the page and keeps its place on it.
       current.press("ArrowRight");
-      expect(activeIndex()).toBe(0);
-      current.press("ArrowRight");
-      expect(activeIndex()).toBe(5);
+      expect(activeIndex()).toBe(7);
+      expect(pageLabel()).toBe("Page 3 / 4");
       current.press("ArrowRight");
       expect(activeIndex()).toBe(10);
+      expect(pageLabel()).toBe("Page 4 / 4");
       current.press("ArrowRight");
       expect(activeIndex()).toBe(11);
+      current.press("ArrowRight");
+      expect(activeIndex()).toBe(11);
+      expect(pageLabel()).toBe("Page 4 / 4");
 
       current.press("ArrowLeft");
-      expect(activeIndex()).toBe(6);
+      expect(activeIndex()).toBe(8);
+      expect(pageLabel()).toBe("Page 3 / 4");
       current.press("ArrowLeft");
-      expect(activeIndex()).toBe(1);
+      current.press("ArrowLeft");
+      expect(activeIndex()).toBe(2);
+      expect(pageLabel()).toBe("Page 1 / 4");
       current.press("ArrowLeft");
       expect(activeIndex()).toBe(0);
       current.press("ArrowLeft");
       expect(activeIndex()).toBe(0);
+      expect(pageLabel()).toBe("Page 1 / 4");
+    });
+
+    it("moves across pages with up and down", async () => {
+      const current = await open(many(5));
+      expect(pageLabel()).toBe("Page 1 / 2");
+
+      current.press("ArrowDown");
+      current.press("ArrowDown");
+      current.press("ArrowDown");
+      expect(activeIndex()).toBe(2);
+      expect(pageLabel()).toBe("Page 1 / 2");
+
+      // The next row is on the next page: the page follows the active row.
+      current.press("ArrowDown");
+      expect(activeIndex()).toBe(3);
+      expect(pageLabel()).toBe("Page 2 / 2");
+      expect(shown()).toEqual(["4", "5"]);
+
+      current.press("ArrowUp");
+      expect(activeIndex()).toBe(2);
+      expect(pageLabel()).toBe("Page 1 / 2");
+      expect(shown()).toEqual(["1", "2", "3"]);
+    });
+
+    it("pages with the previous and next page buttons", async () => {
+      const current = await open(many(7));
+      const previous = () =>
+        current.container.querySelector<HTMLButtonElement>(
+          'button[aria-label="Previous page"]',
+        );
+      const next = () =>
+        current.container.querySelector<HTMLButtonElement>(
+          'button[aria-label="Next page"]',
+        );
+      expect(pageLabel()).toBe("Page 1 / 3");
+      expect(
+        textOf(current.container, ".betterprompt-suggestions-head"),
+      ).toContain("Suggestions · 7");
+      // The first page has no previous page: the control says so itself.
+      expect(previous()?.disabled).toBe(true);
+      expect(next()?.disabled).toBe(false);
+
+      next()?.click();
+      expect(pageLabel()).toBe("Page 2 / 3");
+      expect(shown()).toEqual(["4", "5", "6"]);
+      expect(previous()?.disabled).toBe(false);
+
+      next()?.click();
+      expect(pageLabel()).toBe("Page 3 / 3");
+      expect(shown()).toEqual(["7"]);
+      expect(next()?.disabled).toBe(true);
+
+      previous()?.click();
+      expect(pageLabel()).toBe("Page 2 / 3");
+      // The buttons never take focus from the editor.
+      const down = new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+      });
+      next()?.dispatchEvent(down);
+      expect(down.defaultPrevented).toBe(true);
+
+      // Tab from a flipped page picks that page's first row.
+      current.run("next-suggestion");
+      expect(activeIndex()).toBe(3);
+    });
+
+    it("counts the rows that fit when the list has a height", async () => {
+      const current = await open(many(12));
+      const list = current.container.querySelector(".betterprompt-cards");
+      if (!list) throw new Error("the panel has no suggestion list");
+      // 40px rows with a 6px gap: five rows fit in 230px.
+      Object.defineProperty(list, "clientHeight", {
+        configurable: true,
+        get: () => 230,
+      });
+      window.dispatchEvent(new Event("resize"));
+      await flush();
+
+      expect(shown()).toHaveLength(5);
+      expect(pageLabel()).toBe("Page 1 / 3");
+      current.press("ArrowRight");
+      expect(shown()).toEqual(["6", "7", "8", "9", "10"]);
     });
 
     it("ignores the arrows when the panel is closed", () => {
@@ -2177,6 +2298,19 @@ describe("BetterPrompt features", () => {
     const marked = (current: Behavior) =>
       current.container.querySelectorAll(".betterprompt-card-selected").length;
 
+    const box = (current: Behavior) =>
+      current.container.querySelector<HTMLTextAreaElement>(
+        ".betterprompt-prompt-input",
+      );
+
+    const barTitle = (current: Behavior) =>
+      textOf(current.container, ".betterprompt-bar-title");
+
+    const barButton = (current: Behavior, action: "primary" | "secondary") =>
+      current.container.querySelector<HTMLButtonElement>(
+        `.betterprompt-bar [data-action="${action}"]`,
+      );
+
     const efforts = [
       { name: "low", model: "subq/low" },
       { name: "medium", model: "subq/medium", variant: "reasoning" },
@@ -2228,7 +2362,7 @@ describe("BetterPrompt features", () => {
       ).not.toBeNull();
     });
 
-    it("accepts one combined text from the model for a multi-selection", async () => {
+    it("combines a multi-selection into the prompt box with one model request", async () => {
       const current = await openMulti([
         "We fixed the login bug by retrying the request.",
         "We fixed the login bug with a timeout.",
@@ -2240,21 +2374,37 @@ describe("BetterPrompt features", () => {
         model: { providerID: "subq", modelID: "savant" },
       });
 
-      current.run("accept-suggestion");
+      // Enter combines: the bar already asked.
       current.run("accept-suggestion");
       await flush();
 
-      expect(current.setText).toHaveBeenCalledWith(
+      // The combined text waits in the prompt box; the composer is untouched.
+      expect(box(current)?.value).toBe(
         "We fixed the login bug by retrying with a timeout.",
+      );
+      expect(current.setText).not.toHaveBeenCalled();
+      expect(textOf(current.container, ".betterprompt-prompt-note")).toBe(
+        "combined from 2 suggestions",
       );
       const input = current.complete.mock.calls[1][0];
       expect(input).toMatchObject({ count: 1, text: "We fixed the login bug" });
       expect(input.hint).toContain("by retrying the request.");
       expect(input.hint).toContain("with a timeout.");
+      expect(
+        current.container.querySelector(".betterprompt-panel"),
+      ).not.toBeNull();
+
+      // The next Enter hands it to the composer and closes the panel. The
+      // composer is never told to send.
+      current.run("accept-suggestion");
+      expect(current.setText).toHaveBeenCalledWith(
+        "We fixed the login bug by retrying with a timeout.",
+      );
+      expect(current.send).not.toHaveBeenCalled();
       expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
     });
 
-    it("asks once before applying a combined result", async () => {
+    it("asks in the bar and spends no model call until Enter", async () => {
       const current = await openMulti([
         "We fixed the login bug by retrying the request.",
         "We fixed the login bug with a timeout.",
@@ -2262,39 +2412,61 @@ describe("BetterPrompt features", () => {
       click(current, 0, { ctrlKey: true });
       click(current, 1, { ctrlKey: true });
 
-      current.run("accept-suggestion");
-
-      expect(
-        current.container.querySelector(".betterprompt-accept"),
-      ).not.toBeNull();
-      // No combine request yet: discarding must not spend a model call.
+      expect(barTitle(current)).toBe(
+        "2 suggestions selected · combining with medium reasoning",
+      );
+      expect(textOf(current.container, ".betterprompt-bar-hint")).toContain(
+        "Enter to combine",
+      );
+      expect(barButton(current, "primary")?.textContent).toBe("Combine");
+      expect(barButton(current, "secondary")?.textContent).toBe("Clear");
+      // No combine request yet: clearing must not spend a model call.
       expect(current.complete).toHaveBeenCalledTimes(1);
       expect(current.setText).not.toHaveBeenCalled();
 
+      barButton(current, "primary")?.click();
+      // A second Enter while the combine runs is not a send.
       current.run("accept-suggestion");
+      expect(barTitle(current)).toBe("Combining 2 suggestions…");
       await flush();
 
-      expect(current.setText).toHaveBeenCalledWith("combined by the model");
-      expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
+      expect(current.complete).toHaveBeenCalledTimes(2);
+      expect(box(current)?.value).toBe("combined by the model");
+      expect(current.setText).not.toHaveBeenCalled();
+      expect(
+        current.container.querySelector(".betterprompt-panel"),
+      ).not.toBeNull();
     });
 
-    it("keeps the marks when a combined result is discarded", async () => {
+    it("clears the marks on Esc without combining, then closes on the next Esc", async () => {
       const current = await openMulti([
         "We fixed the login bug by retrying the request.",
         "We fixed the login bug with a timeout.",
       ]);
       click(current, 0, { ctrlKey: true });
       click(current, 1, { ctrlKey: true });
+      expect(textOf(current.container, ".betterprompt-bar-hint")).toContain(
+        "Esc to clear",
+      );
 
-      current.run("accept-suggestion");
       current.run("dismiss-suggestion");
 
-      expect(marked(current)).toBe(2);
+      expect(marked(current)).toBe(0);
+      expect(cards(current)).toHaveLength(2);
       expect(current.setText).not.toHaveBeenCalled();
       expect(current.complete).toHaveBeenCalledTimes(1);
       expect(
         current.container.querySelector(".betterprompt-panel"),
       ).not.toBeNull();
+
+      // The Clear button does the same as Esc.
+      click(current, 0, { ctrlKey: true });
+      click(current, 1, { ctrlKey: true });
+      barButton(current, "secondary")?.click();
+      expect(marked(current)).toBe(0);
+
+      current.run("dismiss-suggestion");
+      expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
     });
 
     it("falls back to the distinct-delta merge when combining fails", async () => {
@@ -2310,9 +2482,18 @@ describe("BetterPrompt features", () => {
       current.complete.mockRejectedValueOnce(new Error("combine failed"));
 
       current.run("accept-suggestion");
-      current.run("accept-suggestion");
       await flush();
 
+      expect(box(current)?.value).toBe(
+        "We fixed the login bug with a timeout. by retrying the request.",
+      );
+      expect(textOf(current.container, ".betterprompt-prompt-note")).toBe(
+        "combined from 3 suggestions",
+      );
+      // The fallback is not an error state: the batch is still there.
+      expect(current.container.querySelector(".betterprompt-error")).toBeNull();
+
+      current.run("accept-suggestion");
       expect(current.setText).toHaveBeenCalledWith(
         "We fixed the login bug with a timeout. by retrying the request.",
       );
@@ -2344,10 +2525,20 @@ describe("BetterPrompt features", () => {
       expect(marked(current)).toBe(2);
 
       current.run("accept-suggestion");
-      current.run("accept-suggestion");
       await flush();
 
-      expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
+      // The batch stays on screen with no marks and no active row.
+      expect(cards(current)).toHaveLength(2);
+      expect(marked(current)).toBe(0);
+      expect(activeCard(current)).toBe(-1);
+      expect(current.container.querySelector(".betterprompt-check")).toBeNull();
+      expect(textOf(current.container, ".betterprompt-suggestions-hint")).toBe(
+        "single selection",
+      );
+      expect(
+        current.container.querySelector(".betterprompt-badge-paid"),
+      ).toBeNull();
+
       await reopen(current);
       expect(marked(current)).toBe(0);
       expect(activeCard(current)).toBe(-1);
@@ -2360,14 +2551,17 @@ describe("BetterPrompt features", () => {
       const current = await openMulti(undefined, { combinePaid: true });
       click(current, 0, { ctrlKey: true });
       click(current, 1, { ctrlKey: true });
-      expect(textOf(current.container, ".betterprompt-badge-paid")).toContain(
-        "combine · paid",
+      expect(textOf(current.container, ".betterprompt-badge-paid")).toBe(
+        "Paid",
       );
 
       current.run("accept-suggestion");
-      current.run("accept-suggestion");
       await flush();
 
+      // The PAID chip goes with the one-shot toggle, as soon as it answers.
+      expect(
+        current.container.querySelector(".betterprompt-badge-paid"),
+      ).toBeNull();
       expect(current.command("toggle-combine-paid").title).toBe(
         "Turn on paid models for combining",
       );
@@ -2382,7 +2576,6 @@ describe("BetterPrompt features", () => {
       click(current, 0, { ctrlKey: true });
       click(current, 1, { ctrlKey: true });
 
-      current.run("accept-suggestion");
       current.run("accept-suggestion");
       await flush();
 
@@ -2409,15 +2602,20 @@ describe("BetterPrompt features", () => {
       current.complete.mockRejectedValueOnce(new Error("combine failed"));
 
       current.run("accept-suggestion");
-      current.run("accept-suggestion");
       await flush();
 
-      expect(current.setText).toHaveBeenCalledWith(
+      expect(box(current)?.value).toBe(
         "We fixed the login bug by retrying the request. with a timeout.",
       );
+      expect(current.setText).not.toHaveBeenCalled();
       expect(current.command("toggle-combine-paid").title).toBe(
         "Turn on paid models for combining",
       );
+      expect(
+        current.container.querySelector(".betterprompt-badge-paid"),
+      ).toBeNull();
+      expect(marked(current)).toBe(0);
+      expect(activeCard(current)).toBe(-1);
       await reopen(current);
       expect(marked(current)).toBe(0);
       expect(activeCard(current)).toBe(-1);
@@ -2545,9 +2743,7 @@ describe("BetterPrompt features", () => {
       click(paid, 0, { ctrlKey: true });
       click(paid, 1, { ctrlKey: true });
       paid.run("toggle-combine-paid");
-      expect(textOf(paid.container, ".betterprompt-badge-paid")).toContain(
-        "combine · paid",
-      );
+      expect(textOf(paid.container, ".betterprompt-badge-paid")).toBe("Paid");
       paid.run("accept-suggestion");
       paid.run("accept-suggestion");
       await flush();
@@ -2567,8 +2763,8 @@ describe("BetterPrompt features", () => {
       ).toBeNull();
 
       current.run("toggle-combine-paid");
-      expect(textOf(current.container, ".betterprompt-badge-paid")).toContain(
-        "combine · paid",
+      expect(textOf(current.container, ".betterprompt-badge-paid")).toBe(
+        "Paid",
       );
       expect(textOf(current.container, ".betterprompt-notice")).toContain(
         "Combine paid mode on",
@@ -2585,9 +2781,9 @@ describe("BetterPrompt features", () => {
       behavior = undefined;
 
       const fromOption = await openMulti(undefined, { combinePaid: true });
-      expect(
-        textOf(fromOption.container, ".betterprompt-badge-paid"),
-      ).toContain("combine · paid");
+      expect(textOf(fromOption.container, ".betterprompt-badge-paid")).toBe(
+        "Paid",
+      );
     });
 
     it("documents the multi-select bindings in the legend and settings", async () => {
@@ -5494,6 +5690,1343 @@ describe("BetterPrompt features", () => {
         expect(
           current.container.querySelector(".betterprompt-panel"),
         ).toBeNull();
+      });
+    });
+  });
+
+  describe("panel design", () => {
+    const MODEL = { providerID: "subq", modelID: "savant" };
+    const BASE = "We fixed the login bug";
+    const FIRST = "We fixed the login bug by retrying the request.";
+    const SECOND = "We fixed the login bug with a timeout.";
+    const THIRD = "We fixed the login bug after adding a guard.";
+
+    /** Open a paragraph batch: its rows show each suggestion whole. */
+    async function open(
+      suggestions = [FIRST, SECOND, THIRD],
+      options: Record<string, unknown> = {},
+    ) {
+      behavior = createBehavior(options);
+      behavior.complete.mockResolvedValue({ suggestions, model: MODEL });
+      behavior.setText(BASE);
+      behavior.setText.mockClear();
+      behavior.run("complete-paragraph");
+      await flush();
+      return behavior;
+    }
+
+    const stylesheet = (current: Behavior) =>
+      current.added.find((item) => item.component === Style)?.props as string;
+
+    const rule = (current: Behavior, selector: string) => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return (
+        new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`).exec(
+          stylesheet(current),
+        )?.[1] ?? ""
+      );
+    };
+
+    const cards = (current: Behavior) => [
+      ...current.container.querySelectorAll<HTMLButtonElement>(
+        ".betterprompt-card",
+      ),
+    ];
+
+    const mark = (current: Behavior, index: number) =>
+      cards(current)[index].dispatchEvent(
+        new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+      );
+
+    const box = (current: Behavior) => {
+      const input = current.container.querySelector<HTMLTextAreaElement>(
+        ".betterprompt-prompt-input",
+      );
+      if (!input) throw new Error("the prompt box did not render");
+      return input;
+    };
+
+    const note = (current: Behavior) =>
+      textOf(current.container, ".betterprompt-prompt-note");
+
+    const statusLine = (current: Behavior) =>
+      current.container.querySelector<HTMLElement>(".betterprompt-status-line");
+
+    const listHint = (current: Behavior) =>
+      textOf(current.container, ".betterprompt-suggestions-hint");
+
+    const bar = (current: Behavior) => {
+      const element =
+        current.container.querySelector<HTMLElement>(".betterprompt-bar");
+      if (!element) throw new Error("the panel has no confirm bar");
+      return {
+        element,
+        state: element.dataset.state,
+        title: textOf(element, ".betterprompt-bar-title"),
+        hint: textOf(element, ".betterprompt-bar-hint"),
+        primary: element.querySelector<HTMLButtonElement>(
+          '[data-action="primary"]',
+        ) as HTMLButtonElement,
+        secondary: element.querySelector<HTMLButtonElement>(
+          '[data-action="secondary"]',
+        ) as HTMLButtonElement,
+      };
+    };
+
+    const relevantKeys = (current: Behavior) =>
+      [
+        ...current.container.querySelectorAll<HTMLElement>(
+          ".betterprompt-hint > .betterprompt-key:not(.betterprompt-key-muted)",
+        ),
+      ].map((item) => item.dataset.hotkey);
+
+    const preview = (current: Behavior) =>
+      current.container.querySelector<HTMLButtonElement>(
+        ".betterprompt-preview",
+      );
+
+    const editorInput = (current: Behavior) =>
+      current.container.querySelector<HTMLTextAreaElement>(
+        ".betterprompt-editor-input",
+      );
+
+    /** Pick the first card and open its preview in the editor. */
+    async function openEditor(current: Behavior) {
+      current.run("next-suggestion");
+      preview(current)?.click();
+      await flush();
+      const input = editorInput(current);
+      if (!input) throw new Error("the preview editor did not open");
+      return input;
+    }
+
+    const type = (input: HTMLTextAreaElement, value: string) => {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    describe("theme and layout", () => {
+      it("defines the design tokens as custom properties on the panel root", () => {
+        behavior = createBehavior();
+        const css = stylesheet(behavior);
+        const tokens =
+          /\.betterprompt-panel,\s*\.betterprompt-notice\s*\{([^}]*)\}/.exec(
+            css,
+          )?.[1] ?? "";
+        const expected: Record<string, string> = {
+          "--bp-surface-canvas": "#171717",
+          "--bp-surface-panel": "#1e1e1e",
+          "--bp-surface-elevated": "#242424",
+          "--bp-surface-inset": "#141414",
+          "--bp-border-subtle": "#2e2e2e",
+          "--bp-border-strong": "#3d3d3d",
+          "--bp-text-primary": "#ededed",
+          "--bp-text-secondary": "#a1a1a1",
+          "--bp-text-tertiary": "#6f6f6f",
+          "--bp-text-ghost": "#5a5a5a",
+          "--bp-accent": "#6c7cff",
+          "--bp-accent-text": "#b9c0ff",
+          "--bp-positive": "#3fb950",
+          "--bp-negative": "#f85149",
+          "--bp-warning": "#d29922",
+          "--bp-selected": "#2a2c40",
+        };
+        for (const [name, value] of Object.entries(expected))
+          expect(tokens, name).toContain(`${name}: ${value};`);
+        // The host's fonts first choice, no bundled font files.
+        expect(tokens).toMatch(/--bp-font-sans: Inter, /);
+        expect(tokens).toMatch(/--bp-font-mono: "JetBrains Mono", /);
+        expect(css).not.toContain("@font-face");
+        // Dark by design, whatever the host theme is.
+        expect(tokens).toContain("color-scheme: dark");
+      });
+
+      it("spans the full width at half the window height and paints from the tokens", async () => {
+        const current = await open();
+        const panel = rule(current, ".betterprompt-panel");
+        expect(panel).toContain("width: 100%");
+        expect(panel).toContain(
+          "height: var(--betterprompt-panel-height, 50vh)",
+        );
+        expect(panel).toContain("background: var(--bp-surface-panel)");
+        expect(panel).toContain("color: var(--bp-text-primary)");
+        expect(panel).toContain("border-radius: var(--bp-radius-12)");
+        // The suggestion list is the one region that takes the leftover room.
+        expect(rule(current, ".betterprompt-suggestions")).toContain(
+          "flex: 1 1 0",
+        );
+        for (const fixed of [
+          ".betterprompt-head",
+          ".betterprompt-composer",
+          ".betterprompt-utility",
+          ".betterprompt-bar",
+        ])
+          expect(rule(current, fixed), fixed).toContain("flex: none");
+        expect(
+          current.container
+            .querySelector(".betterprompt-panel")
+            ?.getAttribute("style"),
+        ).toContain("--betterprompt-panel-height: 50vh");
+      });
+
+      it("puts a label above every control in the strip", async () => {
+        const current = await open();
+        const fields = [
+          ...current.container.querySelectorAll(
+            ".betterprompt-fields > .betterprompt-control",
+          ),
+        ];
+        expect(
+          fields.map(
+            (field) => field.firstElementChild?.textContent?.trim() ?? "",
+          ),
+        ).toEqual(["Effort", "Mode", "Suggestions"]);
+        for (const field of fields)
+          expect(
+            field.firstElementChild?.classList.contains("betterprompt-label"),
+          ).toBe(true);
+        expect(rule(current, ".betterprompt-control")).toContain(
+          "flex-direction: column",
+        );
+        // Pill switches that say on or off without color: role and state.
+        const switches = [
+          ...current.container.querySelectorAll<HTMLInputElement>(
+            ".betterprompt-toggles .betterprompt-switch",
+          ),
+        ];
+        expect(switches.map((item) => item.getAttribute("aria-label"))).toEqual(
+          [
+            "Terse mode",
+            "Continuous mode",
+            "Autocorrect",
+            "Paid models for combining",
+            "Context compaction",
+          ],
+        );
+        for (const item of switches)
+          expect(item.getAttribute("role")).toBe("switch");
+        expect(rule(current, ".betterprompt-switch")).toContain(
+          "border-radius: 999px",
+        );
+      });
+
+      it("respects reduced motion for every animation and transition", () => {
+        behavior = createBehavior();
+        const css = stylesheet(behavior);
+        const reduced =
+          /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/.exec(
+            css,
+          )?.[1] ?? "";
+        expect(reduced).toMatch(/\.betterprompt-panel\s*\{\s*animation: none/);
+        expect(reduced).toMatch(
+          /\.betterprompt-spinner,\s*\.betterprompt-skeleton-line\s*\{\s*animation: none/,
+        );
+        expect(reduced).toContain("transition: none !important");
+      });
+
+      it("gives every button a type and a name, and every drawing a label, in every state", async () => {
+        const check = (current: Behavior, state: string) => {
+          const panel = current.container.querySelector(".betterprompt-panel");
+          if (!panel) throw new Error(`${state}: the panel is not open`);
+          const buttons = [...panel.querySelectorAll("button")];
+          expect(buttons.length, state).toBeGreaterThan(0);
+          for (const item of buttons) {
+            expect(
+              item.getAttribute("type"),
+              `${state}: ${item.outerHTML}`,
+            ).toBe("button");
+            const name =
+              item.getAttribute("aria-label") ?? item.textContent?.trim() ?? "";
+            expect(name, `${state}: ${item.outerHTML}`).not.toBe("");
+          }
+          for (const drawing of panel.querySelectorAll("svg")) {
+            const label =
+              drawing.getAttribute("aria-label") ??
+              drawing.querySelector("title")?.textContent ??
+              "";
+            expect(label, `${state}: ${drawing.outerHTML}`).not.toBe("");
+          }
+          for (const input of panel.querySelectorAll("input, select, textarea"))
+            expect(
+              input.getAttribute("aria-label"),
+              `${state}: ${input.outerHTML}`,
+            ).toBeTruthy();
+        };
+
+        // Suggestions, a multi-selection and the preview editor.
+        const current = await open();
+        check(current, "suggestions");
+        mark(current, 0);
+        mark(current, 1);
+        check(current, "multi-select");
+        preview(current)?.click();
+        await flush();
+        expect(editorInput(current)).not.toBeNull();
+        check(current, "editor");
+        current.press("Escape", {}, editorInput(current) as HTMLElement);
+        check(current, "discarded");
+        current.dispose();
+
+        // No results, an error and the paid question.
+        const empty = await open([]);
+        check(empty, "no results");
+        empty.dispose();
+
+        behavior = createBehavior();
+        behavior.complete.mockRejectedValueOnce(new Error("boom"));
+        behavior.setText(BASE);
+        behavior.run("complete-paragraph");
+        await flush();
+        check(behavior, "error");
+        behavior.run("complete-prompt");
+        await flush();
+        check(behavior, "paid confirm");
+      });
+    });
+
+    describe("state frames", () => {
+      it("shows the loading frame, and Stop keeps the panel without the late answer", async () => {
+        behavior = createBehavior();
+        let release!: (value: unknown) => void;
+        behavior.complete.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              release = resolve;
+            }),
+        );
+        behavior.setText(BASE);
+        behavior.run("complete-paragraph");
+        await flush();
+        const current = behavior;
+
+        expect(
+          current.container.querySelectorAll(".betterprompt-skeleton"),
+        ).toHaveLength(3);
+        expect(
+          current.container
+            .querySelector(".betterprompt-cards")
+            ?.getAttribute("aria-busy"),
+        ).toBe("true");
+        expect(statusLine(current)?.textContent).toMatch(
+          /^Generating… \d\.\ds \/ ~\d\.\ds$/,
+        );
+        expect(
+          statusLine(current)?.querySelector(".betterprompt-spinner"),
+        ).not.toBeNull();
+        expect(listHint(current)).toBe("Generating");
+        expect(
+          textOf(current.container, ".betterprompt-suggestions-head"),
+        ).toContain("Suggestions · 0");
+        expect(textOf(current.container, ".betterprompt-prompt-hint")).toBe(
+          "Esc to cancel",
+        );
+        // Nothing to page yet.
+        expect(
+          current.container.querySelector(".betterprompt-page-indicator"),
+        ).toBeNull();
+        expect(bar(current).title).toBe("Generating suggestions…");
+        expect(bar(current).hint).toBe("Esc to cancel · Ctrl+. retry");
+        expect(bar(current).secondary.textContent).toBe("Cancel");
+        expect(bar(current).primary.textContent).toBe("Stop");
+
+        bar(current).primary.click();
+
+        expect(
+          current.container.querySelectorAll(".betterprompt-skeleton"),
+        ).toHaveLength(0);
+        expect(
+          current.container.querySelector(".betterprompt-panel"),
+        ).not.toBeNull();
+        expect(statusLine(current)?.textContent).toBe("Stopped");
+        expect(listHint(current)).toBe("Stopped");
+        expect(bar(current).title).toBe("Generation stopped");
+
+        // The stopped request's answer never reaches the list.
+        release({ suggestions: ["a late answer"], model: MODEL });
+        await flush();
+        expect(cards(current)).toHaveLength(0);
+
+        // Retry asks again.
+        current.complete.mockResolvedValueOnce({
+          suggestions: [FIRST],
+          model: MODEL,
+        });
+        expect(bar(current).primary.textContent).toBe("Retry");
+        bar(current).primary.click();
+        await flush();
+        expect(current.complete).toHaveBeenCalledTimes(2);
+        expect(cards(current)).toHaveLength(1);
+      });
+
+      it("cancels a running request and closes the panel from the loading bar", async () => {
+        behavior = createBehavior();
+        let signal: AbortSignal | undefined;
+        behavior.complete.mockImplementationOnce(
+          (_input: unknown, options: { signal?: AbortSignal }) => {
+            signal = options?.signal;
+            return new Promise(() => {});
+          },
+        );
+        behavior.setText(BASE);
+        behavior.run("complete-paragraph");
+        await flush();
+
+        bar(behavior).secondary.click();
+
+        expect(signal?.aborted).toBe(true);
+        expect(
+          behavior.container.querySelector(".betterprompt-panel"),
+        ).toBeNull();
+      });
+
+      it("shows the no-results frame with working Change mode and Retry actions", async () => {
+        behavior = createBehavior();
+        behavior.complete.mockImplementationOnce(
+          () =>
+            new Promise((resolve) =>
+              setTimeout(
+                () => resolve({ suggestions: [], model: MODEL }),
+                9_300,
+              ),
+            ),
+        );
+        behavior.setText(BASE);
+        behavior.run("complete-word");
+        await advance(9_300);
+        const current = behavior;
+
+        const state = current.container.querySelector(".betterprompt-empty");
+        expect(state?.getAttribute("role")).toBe("status");
+        expect(textOf(current.container, ".betterprompt-state-title")).toBe(
+          "No suggestions found",
+        );
+        expect(textOf(current.container, ".betterprompt-state-detail")).toBe(
+          "Try a different completion mode, or retry with Ctrl+.",
+        );
+        expect(cards(current)).toHaveLength(0);
+        // The status says it in words; the warning color only repeats it.
+        expect(statusLine(current)?.textContent).toBe(
+          "No suggestion · 9.3s · slower than usual",
+        );
+        expect(statusLine(current)?.dataset.tone).toBe("warning");
+        expect(listHint(current)).toBe("Nothing found");
+        expect(bar(current).title).toBe("No suggestion to accept");
+        expect(bar(current).hint).toBe(
+          "Ctrl+. retry · Alt+Shift+. change effort",
+        );
+        expect(bar(current).secondary.textContent).toBe("Change mode");
+        expect(bar(current).primary.textContent).toBe("Retry");
+
+        // Retry asks the model again instead of replaying the empty batch.
+        current.complete.mockResolvedValueOnce({
+          suggestions: [],
+          model: MODEL,
+        });
+        button(state as HTMLElement, "Retry")?.click();
+        await flush();
+        expect(current.complete).toHaveBeenCalledTimes(2);
+        expect(current.complete.mock.calls[1][0].mode).toBe("word");
+
+        // Change mode moves to the next completion mode and asks with it.
+        current.complete.mockResolvedValueOnce({
+          suggestions: [FIRST],
+          model: MODEL,
+        });
+        button(
+          current.container.querySelector(".betterprompt-empty") as HTMLElement,
+          "Change mode",
+        )?.click();
+        await flush();
+        expect(current.complete).toHaveBeenCalledTimes(3);
+        expect(current.complete.mock.calls[2][0].mode).toBe("paragraph");
+        expect(textOf(current.container, ".betterprompt-badge")).toContain(
+          "Paragraph",
+        );
+        expect(cards(current)).toHaveLength(1);
+      });
+
+      it("shows the error frame with working Change model and Retry actions", async () => {
+        behavior = createBehavior();
+        behavior.complete.mockRejectedValueOnce(new Error("529 overloaded"));
+        behavior.setText(BASE);
+        behavior.run("complete-paragraph");
+        await flush();
+        const current = behavior;
+
+        const state = current.container.querySelector(
+          ".betterprompt-state-error",
+        ) as HTMLElement;
+        expect(state.getAttribute("role")).toBe("alert");
+        expect(textOf(state, ".betterprompt-state-title")).toBe(
+          "Generation failed",
+        );
+        expect(textOf(state, ".betterprompt-state-detail")).toContain(
+          "529 overloaded",
+        );
+        expect(rule(current, ".betterprompt-state-error")).toContain(
+          "border-color: var(--bp-negative)",
+        );
+        expect(statusLine(current)?.textContent).toBe(
+          "Generation failed · 529 overloaded",
+        );
+        expect(statusLine(current)?.dataset.tone).toBe("negative");
+        expect(listHint(current)).toBe("Failed");
+        expect(bar(current).title).toBe("Generation failed");
+        expect(bar(current).secondary.textContent).toBe("Change model");
+        expect(bar(current).primary.textContent).toBe("Retry");
+
+        // Change model opens the plugin's settings, where the models are.
+        button(state, "Change model")?.click();
+        expect(current.settings).toHaveBeenCalledWith("betterprompt");
+        bar(current).secondary.click();
+        expect(current.settings).toHaveBeenCalledTimes(2);
+
+        current.complete.mockResolvedValueOnce({
+          suggestions: [FIRST],
+          model: MODEL,
+        });
+        button(state, "Retry")?.click();
+        await flush();
+        expect(current.complete).toHaveBeenCalledTimes(2);
+        expect(
+          current.container.querySelector(".betterprompt-state-error"),
+        ).toBeNull();
+        expect(cards(current)).toHaveLength(1);
+      });
+
+      it("asks the paid question in the accent bar, and Confirm runs it paid-first", async () => {
+        behavior = createBehavior({
+          quickModel: "subq/quick",
+          localModels: ["ollama/tiny"],
+        });
+        behavior.setText(BASE);
+        behavior.run("complete-prompt");
+        await flush();
+        const current = behavior;
+
+        expect(bar(current).state).toBe("confirm-paid");
+        expect(
+          bar(current).element.classList.contains("betterprompt-bar-paid"),
+        ).toBe(true);
+        expect(rule(current, ".betterprompt-bar-paid")).toContain(
+          "background: var(--bp-accent)",
+        );
+        expect(bar(current).title).toBe("Use paid models for this prompt?");
+        expect(bar(current).hint).toBe(
+          "Enter to confirm · Esc to keep current · −/+ suggestions",
+        );
+        expect(bar(current).secondary.textContent).toBe("Keep current");
+        expect(bar(current).primary.textContent).toBe("Confirm");
+        expect(listHint(current)).toBe("Waiting for confirmation");
+        expect(current.complete).not.toHaveBeenCalled();
+
+        bar(current).primary.click();
+        await flush();
+
+        expect(current.complete).toHaveBeenCalledTimes(1);
+        const models = keys(current.complete.mock.calls[0][0].models);
+        expect(models.indexOf("subq/quick")).toBeLessThan(
+          models.indexOf("ollama/tiny"),
+        );
+        expect(bar(current).state).not.toBe("confirm-paid");
+      });
+
+      it("keeps the current models when the paid question is declined from its button", async () => {
+        behavior = createBehavior({
+          quickModel: "subq/quick",
+          localModels: ["ollama/tiny"],
+        });
+        behavior.setText(BASE);
+        behavior.run("complete-prompt");
+        await flush();
+
+        bar(behavior).secondary.click();
+        await flush();
+
+        expect(behavior.complete).toHaveBeenCalledTimes(1);
+        const models = keys(behavior.complete.mock.calls[0][0].models);
+        expect(models.indexOf("ollama/tiny")).toBeLessThan(
+          models.indexOf("subq/quick"),
+        );
+        expect(behavior.pill().label).toBe("low · local");
+      });
+
+      it("marks a batch that came from the cache as instant", async () => {
+        const current = await open([FIRST, SECOND]);
+        expect(
+          current.container.querySelector(".betterprompt-badge-instant"),
+        ).toBeNull();
+        expect(statusLine(current)?.textContent).toBe("2 suggestions in 0.0s");
+        expect(listHint(current)).toBe("multi-select on");
+
+        current.run("dismiss-suggestion");
+        current.run("complete-paragraph");
+        await flush();
+
+        // No model call and no spinner: the marker says where it came from.
+        expect(current.complete).toHaveBeenCalledTimes(1);
+        expect(cards(current)).toHaveLength(2);
+        expect(
+          current.container.querySelector(".betterprompt-spinner"),
+        ).toBeNull();
+        expect(textOf(current.container, ".betterprompt-badge-instant")).toBe(
+          "Instant",
+        );
+        expect(statusLine(current)?.textContent).toBe("Cached · 0.0s");
+        expect(statusLine(current)?.dataset.tone).toBe("positive");
+        expect(listHint(current)).toBe("cached · instant");
+
+        // A forced retry is a fresh batch again.
+        current.run("regenerate-suggestion");
+        await flush();
+        expect(current.complete).toHaveBeenCalledTimes(2);
+        expect(
+          current.container.querySelector(".betterprompt-badge-instant"),
+        ).toBeNull();
+        expect(listHint(current)).toBe("multi-select on");
+      });
+    });
+
+    describe("multi-select", () => {
+      it("draws marked rows as selected without relying on color", async () => {
+        const current = await open(undefined, { combineEffort: "high" });
+        expect(
+          current.container.querySelector(".betterprompt-selection-summary"),
+        ).toBeNull();
+
+        mark(current, 0);
+        expect(
+          textOf(current.container, ".betterprompt-selection-summary"),
+        ).toBe("1 selected · mark another to combine");
+        mark(current, 2);
+
+        const rows = cards(current);
+        for (const index of [0, 2]) {
+          expect(
+            rows[index].classList.contains("betterprompt-card-selected"),
+          ).toBe(true);
+          expect(rows[index].getAttribute("aria-pressed")).toBe("true");
+          expect(textOf(rows[index], ".betterprompt-check")).toBe("✓");
+          expect(textOf(rows[index], ".betterprompt-row-hint")).toBe(
+            "selected",
+          );
+          expect(textOf(rows[index], ".betterprompt-index")).toBe(
+            String(index + 1),
+          );
+        }
+        expect(rows[1].classList.contains("betterprompt-card-selected")).toBe(
+          false,
+        );
+        expect(rows[1].getAttribute("aria-pressed")).toBe("false");
+        expect(rows[1].querySelector(".betterprompt-check")).toBeNull();
+
+        // The accent border, the selected fill and the accent index badge.
+        const selected = rule(
+          current,
+          ".betterprompt-card-selected,\n.betterprompt-card-selected:hover",
+        );
+        expect(selected).toContain("border-color: var(--bp-accent)");
+        expect(selected).toContain("background: var(--bp-selected)");
+        expect(
+          rule(
+            current,
+            ".betterprompt-card-active .betterprompt-index,\n.betterprompt-card-selected .betterprompt-index",
+          ),
+        ).toContain("background: var(--bp-accent)");
+
+        // The header and the bar name the count and the combine level.
+        expect(
+          textOf(current.container, ".betterprompt-selection-summary"),
+        ).toBe("2 selected · combining with high reasoning");
+        expect(bar(current).title).toBe(
+          "2 suggestions selected · combining with high reasoning",
+        );
+        expect(bar(current).hint).toBe(
+          "Enter to combine · Esc to clear · −/+ count",
+        );
+        expect(relevantKeys(current)).toEqual([
+          "accept",
+          "multi-select",
+          "close",
+          "count",
+        ]);
+      });
+
+      it("grows and shrinks the selection with + and -", async () => {
+        const current = await open();
+        mark(current, 0);
+        mark(current, 2);
+        const marked = () =>
+          cards(current).map((card) =>
+            card.classList.contains("betterprompt-card-selected"),
+          );
+
+        const plus = current.press("+");
+        expect(plus.defaultPrevented).toBe(true);
+        expect(marked()).toEqual([true, true, true]);
+        expect(bar(current).title).toContain("3 suggestions selected");
+
+        // Minus drops the mark made last.
+        current.press("-");
+        expect(marked()).toEqual([true, false, true]);
+        expect(current.complete).toHaveBeenCalledTimes(1);
+        expect(current.setText).not.toHaveBeenCalled();
+      });
+
+      it("shows the combined prompt ready, clears the marks and turns paid combine off", async () => {
+        const current = await open(undefined, { combinePaid: true });
+        mark(current, 0);
+        mark(current, 1);
+        expect(textOf(current.container, ".betterprompt-badge-paid")).toBe(
+          "Paid",
+        );
+        current.complete.mockResolvedValueOnce({
+          suggestions: ["We fixed the login bug by retrying with a timeout."],
+          model: MODEL,
+        });
+
+        current.run("accept-suggestion");
+        await flush();
+
+        expect(box(current).value).toBe(
+          "We fixed the login bug by retrying with a timeout.",
+        );
+        expect(note(current)).toBe("combined from 2 suggestions");
+        expect(
+          current.container
+            .querySelector<HTMLElement>(".betterprompt-prompt-note")
+            ?.getAttribute("role"),
+        ).toBe("status");
+        expect(statusLine(current)?.textContent).toBe(
+          "Combined · 2 suggestions in 0.0s",
+        );
+        // One plain row list again: no marks, no check, no active row.
+        expect(cards(current)).toHaveLength(3);
+        expect(
+          current.container.querySelector(".betterprompt-card-selected"),
+        ).toBeNull();
+        expect(
+          current.container.querySelector(".betterprompt-card-active"),
+        ).toBeNull();
+        expect(
+          current.container.querySelector(".betterprompt-check"),
+        ).toBeNull();
+        expect(
+          current.container.querySelector(".betterprompt-selection-summary"),
+        ).toBeNull();
+        expect(listHint(current)).toBe("single selection");
+        // Paid combine was one-shot: chip gone, switch off, command reset.
+        expect(
+          current.container.querySelector(".betterprompt-badge-paid"),
+        ).toBeNull();
+        expect(
+          current.container.querySelector<HTMLInputElement>(
+            '.betterprompt-switch[aria-label="Paid models for combining"]',
+          )?.checked,
+        ).toBe(false);
+        expect(current.command("toggle-combine-paid").title).toBe(
+          "Turn on paid models for combining",
+        );
+
+        expect(bar(current).state).toBe("combined");
+        expect(bar(current).title).toBe("Combined prompt ready");
+        expect(bar(current).hint).toContain("Esc to restore");
+        expect(bar(current).hint).toContain("Ctrl+Z undo");
+        expect(bar(current).secondary.textContent).toBe("Restore");
+        expect(bar(current).primary.textContent).toMatch(/^Send/);
+        expect(relevantKeys(current)).toEqual(["accept", "close", "undo"]);
+        // Nothing reached the composer, and nothing was sent.
+        expect(current.setText).not.toHaveBeenCalled();
+        expect(current.send).not.toHaveBeenCalled();
+      });
+
+      /** Combine the first two rows into "combined by the model". */
+      async function combined() {
+        const current = await open();
+        mark(current, 0);
+        mark(current, 1);
+        current.complete.mockResolvedValueOnce({
+          suggestions: ["combined by the model"],
+          model: MODEL,
+        });
+        current.run("accept-suggestion");
+        await flush();
+        expect(box(current).value).toBe("combined by the model");
+        return current;
+      }
+
+      const restored = (current: Behavior) => {
+        expect(box(current).value).toBe(BASE);
+        expect(note(current)).toBe("plugin-owned input");
+        expect(bar(current).state).toBe("ready");
+        expect(bar(current).title).toBe("3 suggestions ready");
+        expect(cards(current)).toHaveLength(3);
+        expect(current.setText).not.toHaveBeenCalled();
+        expect(
+          current.container.querySelector(".betterprompt-panel"),
+        ).not.toBeNull();
+      };
+
+      it("restores the pre-combine prompt from the Restore button", async () => {
+        const current = await combined();
+        bar(current).secondary.click();
+        restored(current);
+      });
+
+      it("restores the pre-combine prompt on Esc, and the next Esc closes", async () => {
+        const current = await combined();
+        current.run("dismiss-suggestion");
+        restored(current);
+
+        current.run("dismiss-suggestion");
+        expect(
+          current.container.querySelector(".betterprompt-panel"),
+        ).toBeNull();
+      });
+
+      it("restores the pre-combine prompt on Ctrl+Z from outside the box", async () => {
+        const current = await combined();
+        const event = current.press("z", { ctrlKey: true });
+        expect(event.defaultPrevented).toBe(true);
+        restored(current);
+      });
+
+      it("restores the pre-combine prompt from the box's Undo button", async () => {
+        const current = await combined();
+        const undo = button(
+          current.container.querySelector(
+            ".betterprompt-prompt-actions",
+          ) as HTMLElement,
+          "Undo",
+        );
+        expect(undo?.disabled).toBe(false);
+        undo?.click();
+        restored(current);
+      });
+
+      it("sends only on the explicit Send action: the composer gets the text and the panel closes", async () => {
+        const current = await combined();
+        current.focus.mockClear();
+
+        bar(current).primary.click();
+
+        expect(current.setText).toHaveBeenCalledTimes(1);
+        expect(current.setText).toHaveBeenCalledWith("combined by the model");
+        expect(current.text()).toBe("combined by the model");
+        expect(current.focus).toHaveBeenCalled();
+        expect(
+          current.container.querySelector(".betterprompt-panel"),
+        ).toBeNull();
+        // The host cannot submit the draft for the plugin: the user's own
+        // Enter in the composer does, and the notice says so.
+        expect(current.send).not.toHaveBeenCalled();
+        expect(textOf(current.container, ".betterprompt-notice")).toContain(
+          "Press Enter there to send it",
+        );
+        // The replacement stays one Undo away.
+        button(current.container, "Undo")?.click();
+        expect(current.text()).toBe(BASE);
+      });
+
+      it("ends the ready state as soon as the combined text is edited", async () => {
+        const current = await combined();
+        type(box(current), "combined by the model, then edited");
+
+        expect(note(current)).toBe("plugin-owned input");
+        expect(bar(current).state).toBe("ready");
+        // Enter in the box is the ordinary Accept again: replace, stay open.
+        current.press("Enter", {}, box(current));
+        expect(current.setText).toHaveBeenCalledWith(
+          "combined by the model, then edited",
+        );
+        expect(
+          current.container.querySelector(".betterprompt-panel"),
+        ).not.toBeNull();
+      });
+    });
+
+    describe("preview editor", () => {
+      it("opens a focused editor over the dimmed list when the preview is clicked", async () => {
+        const current = await open();
+        // Nothing to preview until a row is active.
+        expect(preview(current)).toBeNull();
+        expect(textOf(current.container, ".betterprompt-preview-empty")).toBe(
+          "Select a suggestion to preview it here.",
+        );
+
+        current.run("next-suggestion");
+        expect(preview(current)?.textContent).toBe(FIRST);
+        expect(preview(current)?.getAttribute("aria-pressed")).toBe("false");
+        expect(relevantKeys(current)).toContain("edit");
+
+        preview(current)?.click();
+        await flush();
+
+        const input = editorInput(current);
+        expect(input?.value).toBe(FIRST);
+        expect(document.activeElement).toBe(input);
+        const editor = current.container.querySelector(".betterprompt-editor");
+        expect(editor?.getAttribute("role")).toBe("dialog");
+        expect(textOf(current.container, ".betterprompt-editor-title")).toBe(
+          "Edit suggestion",
+        );
+        expect(textOf(current.container, ".betterprompt-chip")).toBe(
+          "Editable",
+        );
+        expect(textOf(current.container, ".betterprompt-editor-source")).toBe(
+          "from Preview · active suggestion",
+        );
+        expect(
+          textOf(current.container, ".betterprompt-editor-hint"),
+        ).toContain("Enter add to prompt · Esc discard");
+
+        // The list is dimmed under the editor and hidden from assistive tech.
+        const list = current.container.querySelector(".betterprompt-cards");
+        expect(list?.classList.contains("betterprompt-cards-dimmed")).toBe(
+          true,
+        );
+        expect(list?.getAttribute("aria-hidden")).toBe("true");
+        expect(rule(current, ".betterprompt-cards-dimmed")).toMatch(
+          /opacity: 0\.\d+/,
+        );
+        // The focus ring on the editor and the pressed ring on the preview.
+        expect(rule(current, ".betterprompt-editor")).toContain(
+          "border: 2px solid var(--bp-accent)",
+        );
+        expect(rule(current, ".betterprompt-editor")).toContain("box-shadow:");
+        const section = current.container.querySelector(
+          ".betterprompt-preview-section",
+        );
+        expect(
+          section?.classList.contains("betterprompt-preview-pressed"),
+        ).toBe(true);
+        expect(
+          rule(current, ".betterprompt-preview-pressed .betterprompt-preview"),
+        ).toContain("box-shadow: 0 0 0 2px var(--bp-accent)");
+        expect(section?.querySelector(".betterprompt-label")?.textContent).toBe(
+          "Preview · clicked",
+        );
+        expect(preview(current)?.getAttribute("aria-pressed")).toBe("true");
+        expect(preview(current)?.textContent).toBe(
+          "Editing the active suggestion…",
+        );
+
+        expect(bar(current).title).toBe("Editing suggestion");
+        expect(bar(current).hint).toBe(
+          "Enter adds to prompt · Esc discards · Undo available",
+        );
+        expect(bar(current).secondary.textContent).toBe("Discard");
+        expect(bar(current).primary.textContent).toBe("Add to prompt");
+        expect(relevantKeys(current)).toEqual(["accept", "newline", "close"]);
+        // Opening the editor changes nothing yet.
+        expect(box(current).value).toBe(BASE);
+        expect(current.setText).not.toHaveBeenCalled();
+      });
+
+      it("adds the edited text to the prompt box on Enter", async () => {
+        const current = await open();
+        const input = await openEditor(current);
+        type(input, "We fixed the login bug by retrying twice.");
+
+        const event = current.press("Enter", {}, input);
+        await flush();
+
+        expect(event.defaultPrevented).toBe(true);
+        expect(editorInput(current)).toBeNull();
+        expect(box(current).value).toBe(
+          "We fixed the login bug by retrying twice.",
+        );
+        expect(document.activeElement).toBe(box(current));
+        // The note and the highlight name what was added.
+        expect(note(current)).toContain("added to prompt");
+        expect(textOf(current.container, ".betterprompt-prompt-added")).toBe(
+          " by retrying twice.",
+        );
+        expect(textOf(current.container, ".betterprompt-prompt-hint")).toBe(
+          "Ctrl+Z undo added text · Esc discard",
+        );
+        for (const card of cards(current))
+          expect(textOf(card, ".betterprompt-row-hint")).toBe(
+            "Ctrl+Z undo added text · Esc discard",
+          );
+        expect(bar(current).state).toBe("added");
+        expect(bar(current).title).toBe("Added to prompt");
+        expect(bar(current).secondary.textContent).toBe("Undo");
+        expect(bar(current).primary.textContent).toMatch(/^Send/);
+        // The list is back, and the composer is still untouched.
+        expect(
+          current.container
+            .querySelector(".betterprompt-cards")
+            ?.classList.contains("betterprompt-cards-dimmed"),
+        ).toBe(false);
+        expect(current.setText).not.toHaveBeenCalled();
+        expect(current.send).not.toHaveBeenCalled();
+
+        // Send hands the box text to the composer; it is never submitted.
+        bar(current).primary.click();
+        expect(current.setText).toHaveBeenCalledWith(
+          "We fixed the login bug by retrying twice.",
+        );
+        expect(current.send).not.toHaveBeenCalled();
+        expect(
+          current.container.querySelector(".betterprompt-panel"),
+        ).toBeNull();
+      });
+
+      it("adds from the Add to prompt button and from the host's Enter command", async () => {
+        const current = await open();
+        let input = await openEditor(current);
+        type(input, "We fixed the login bug, from the button.");
+        button(
+          current.container.querySelector(
+            ".betterprompt-editor",
+          ) as HTMLElement,
+          "Add to prompt",
+        )?.click();
+        await flush();
+        expect(box(current).value).toBe(
+          "We fixed the login bug, from the button.",
+        );
+
+        // When the host wins Enter, its command serves the editor too. The
+        // box no longer holds the text the batch was asked for, so this
+        // edit is added after it.
+        preview(current)?.click();
+        await flush();
+        input = editorInput(current) as HTMLTextAreaElement;
+        type(input, "And from the command.");
+        current.run("accept-suggestion");
+        await flush();
+        expect(editorInput(current)).toBeNull();
+        expect(box(current).value).toBe(
+          "We fixed the login bug, from the button. And from the command.",
+        );
+        expect(textOf(current.container, ".betterprompt-prompt-added")).toBe(
+          "And from the command.",
+        );
+        expect(current.setText).not.toHaveBeenCalled();
+      });
+
+      it("appends the edit to a prompt box the user has changed since the request", async () => {
+        const current = await open();
+        type(box(current), "Something else entirely");
+        const input = await openEditor(current);
+        type(input, "Return 401 when the cookie is missing.");
+
+        current.press("Enter", {}, input);
+        await flush();
+
+        expect(box(current).value).toBe(
+          "Something else entirely Return 401 when the cookie is missing.",
+        );
+        expect(textOf(current.container, ".betterprompt-prompt-added")).toBe(
+          "Return 401 when the cookie is missing.",
+        );
+      });
+
+      it("inserts a newline on Shift+Enter instead of adding", async () => {
+        const current = await open();
+        const input = await openEditor(current);
+
+        const event = current.press("Enter", { shiftKey: true }, input);
+
+        // Left to the text box: the newline is typed, nothing is added.
+        expect(event.defaultPrevented).toBe(false);
+        expect(editorInput(current)).toBe(input);
+        expect(box(current).value).toBe(BASE);
+
+        type(input, "We fixed the login bug.\nThen we added a test.");
+        current.press("Enter", {}, input);
+        await flush();
+        expect(box(current).value).toBe(
+          "We fixed the login bug.\nThen we added a test.",
+        );
+      });
+
+      it("restores the previous prompt box text with the Undo buttons", async () => {
+        const current = await open();
+        const input = await openEditor(current);
+        type(input, "We fixed the login bug by retrying twice.");
+        current.press("Enter", {}, input);
+        await flush();
+
+        bar(current).secondary.click();
+
+        expect(box(current).value).toBe(BASE);
+        expect(note(current)).toBe("plugin-owned input");
+        expect(
+          current.container.querySelector(".betterprompt-prompt-added"),
+        ).toBeNull();
+        expect(bar(current).state).toBe("active");
+
+        // The same from the link next to the note.
+        preview(current)?.click();
+        await flush();
+        current.press("Enter", {}, editorInput(current) as HTMLElement);
+        await flush();
+        expect(box(current).value).toBe(FIRST);
+        const link = current.container.querySelector<HTMLButtonElement>(
+          ".betterprompt-section-head .betterprompt-link",
+        );
+        expect(link?.textContent).toBe("undo");
+        link?.click();
+        expect(box(current).value).toBe(BASE);
+        expect(current.setText).not.toHaveBeenCalled();
+      });
+
+      it("restores the previous prompt box text with Ctrl+Z, in the box and outside it", async () => {
+        const current = await open();
+        let input = await openEditor(current);
+        type(input, "We fixed the login bug by retrying twice.");
+        current.press("Enter", {}, input);
+        await flush();
+
+        // Focus is in the box after adding: its own Ctrl+Z undoes.
+        const inBox = current.press("z", { ctrlKey: true }, box(current));
+        expect(inBox.defaultPrevented).toBe(true);
+        expect(box(current).value).toBe(BASE);
+        expect(note(current)).toBe("plugin-owned input");
+
+        preview(current)?.click();
+        await flush();
+        input = editorInput(current) as HTMLTextAreaElement;
+        current.press("Enter", {}, input);
+        await flush();
+        expect(box(current).value).toBe(FIRST);
+
+        // With the focus elsewhere the panel serves Ctrl+Z itself.
+        const outside = current.press("z", { metaKey: true });
+        expect(outside.defaultPrevented).toBe(true);
+        expect(box(current).value).toBe(BASE);
+        expect(current.setText).not.toHaveBeenCalled();
+      });
+
+      it("discards on Esc with a notice, and Undo brings the edit back", async () => {
+        const current = await open();
+        const input = await openEditor(current);
+        type(input, "an edit that is about to be discarded");
+
+        const event = current.press("Escape", {}, input);
+        await flush();
+
+        expect(event.defaultPrevented).toBe(true);
+        expect(editorInput(current)).toBeNull();
+        // The prompt is unchanged and the panel stays open.
+        expect(box(current).value).toBe(BASE);
+        expect(note(current)).toBe("plugin-owned input");
+        expect(current.setText).not.toHaveBeenCalled();
+        expect(cards(current)).toHaveLength(3);
+        const toast = current.container.querySelector(
+          ".betterprompt-toast",
+        ) as HTMLElement;
+        expect(toast.getAttribute("role")).toBe("status");
+        expect(toast.textContent).toContain(
+          "Edit discarded · prompt unchanged",
+        );
+
+        button(toast, "Undo")?.click();
+        await flush();
+
+        expect(editorInput(current)?.value).toBe(
+          "an edit that is about to be discarded",
+        );
+        expect(document.activeElement).toBe(editorInput(current));
+        expect(
+          current.container.querySelector(".betterprompt-toast"),
+        ).toBeNull();
+      });
+
+      it("discards from the Discard button and the host's Esc command, and the notice expires", async () => {
+        const current = await open();
+        await openEditor(current);
+        button(
+          current.container.querySelector(
+            ".betterprompt-editor",
+          ) as HTMLElement,
+          "Discard",
+        )?.click();
+        expect(editorInput(current)).toBeNull();
+        expect(
+          current.container.querySelector(".betterprompt-toast"),
+        ).not.toBeNull();
+
+        preview(current)?.click();
+        await flush();
+        expect(editorInput(current)).not.toBeNull();
+        // Opening the editor again retires the old notice.
+        expect(
+          current.container.querySelector(".betterprompt-toast"),
+        ).toBeNull();
+        current.run("dismiss-suggestion");
+        expect(editorInput(current)).toBeNull();
+        // Esc discarded the edit only: the panel and the batch are still up.
+        expect(cards(current)).toHaveLength(3);
+        expect(
+          current.container.querySelector(".betterprompt-toast"),
+        ).not.toBeNull();
+
+        await advance(6_000);
+        expect(
+          current.container.querySelector(".betterprompt-toast"),
+        ).toBeNull();
+        expect(box(current).value).toBe(BASE);
+      });
+
+      it("edits the combined preview of a multi-selection", async () => {
+        const current = await open();
+        mark(current, 0);
+        mark(current, 1);
+        const merged = preview(current)?.textContent ?? "";
+        expect(merged).toContain("by retrying the request.");
+        expect(merged).toContain("with a timeout.");
+
+        preview(current)?.click();
+        await flush();
+
+        expect(editorInput(current)?.value).toBe(merged);
+        expect(textOf(current.container, ".betterprompt-editor-source")).toBe(
+          "from Preview · 2 combined suggestions",
+        );
+        current.press("Enter", {}, editorInput(current) as HTMLElement);
+        await flush();
+        expect(box(current).value).toBe(merged);
+        // No model call: the local merge was edited, not combined again.
+        expect(current.complete).toHaveBeenCalledTimes(1);
+      });
+
+      it("keeps the editor open and its text when a click lands outside the panel", async () => {
+        const current = await open();
+        const input = await openEditor(current);
+        type(input, "unsaved edit");
+
+        document.body.dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true }),
+        );
+
+        expect(editorInput(current)?.value).toBe("unsaved edit");
+        expect(
+          current.container.querySelector(".betterprompt-panel"),
+        ).not.toBeNull();
+      });
+    });
+
+    describe("focus", () => {
+      it("never moves focus out of the preview editor when the batch refreshes by itself", async () => {
+        const current = await open();
+        const input = await openEditor(current);
+        type(input, "still editing");
+        const promptFocus = vi.spyOn(box(current), "focus");
+
+        // The composer text changes under the open panel: the batch
+        // refreshes on its own after the debounce.
+        current.complete.mockResolvedValueOnce({
+          suggestions: ["a refreshed suggestion"],
+          model: MODEL,
+        });
+        current.setText("We fixed the login bug today");
+        await advance(1_200);
+
+        expect(current.complete).toHaveBeenCalledTimes(2);
+        expect(editorInput(current)).toBe(input);
+        expect(input.value).toBe("still editing");
+        expect(document.activeElement).toBe(input);
+        expect(promptFocus).not.toHaveBeenCalled();
+      });
+
+      it("never moves focus into the prompt box when the batch refreshes by itself", async () => {
+        const current = await open();
+        // The user is back in the composer and typing there.
+        box(current).blur();
+        current.press("y");
+        await flush();
+        const promptFocus = vi.spyOn(box(current), "focus");
+
+        current.complete.mockResolvedValueOnce({
+          suggestions: ["a refreshed suggestion"],
+          model: MODEL,
+        });
+        current.setText("We fixed the login bug today");
+        await advance(1_200);
+
+        expect(current.complete).toHaveBeenCalledTimes(2);
+        expect(cards(current)).toHaveLength(1);
+        expect(promptFocus).not.toHaveBeenCalled();
+        expect(document.activeElement).not.toBe(box(current));
+      });
+
+      it("never moves focus when a combine answers while the editor is open", async () => {
+        const current = await open();
+        mark(current, 0);
+        mark(current, 1);
+        let release!: (value: unknown) => void;
+        current.complete.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              release = resolve;
+            }),
+        );
+        current.run("accept-suggestion");
+        await flush();
+        preview(current)?.click();
+        await flush();
+        const input = editorInput(current);
+        expect(document.activeElement).toBe(input);
+
+        release({ suggestions: ["combined by the model"], model: MODEL });
+        await flush();
+
+        expect(box(current).value).toBe("combined by the model");
+        expect(document.activeElement).toBe(input);
+      });
+    });
+
+    describe("hotkeys in the design", () => {
+      it("registers every key the design shows in the legend, Settings and the README", async () => {
+        const current = await open();
+        const byLabel = (label: string) =>
+          HOTKEYS.find((hotkey) => hotkey.legend === label);
+        // The keys the frames show next to the new behavior.
+        expect(byLabel("newline")?.keys).toEqual(["Shift+Enter"]);
+        expect(byLabel("edit")?.keys).toEqual(["Click preview"]);
+        expect(byLabel("undo")?.keys).toEqual(["Ctrl+Z"]);
+        expect(byLabel("page")?.keys).toEqual(["←", "→"]);
+        expect(byLabel("count")?.keys).toEqual(["+", "-"]);
+
+        const legend = [
+          ...current.container.querySelectorAll<HTMLElement>(
+            ".betterprompt-hint > .betterprompt-key",
+          ),
+        ];
+        const settings = current.renderSettings();
+        await flush();
+        const rows = [
+          ...settings.querySelectorAll(
+            '[data-id="hotkeys"] .betterprompt-hotkey-item',
+          ),
+        ];
+        const readme = readFileSync(join(process.cwd(), "README.md"), "utf8");
+        expect(legend).toHaveLength(HOTKEYS.length);
+        expect(rows).toHaveLength(HOTKEYS.length);
+        for (const hotkey of HOTKEYS) {
+          const item = legend.find(
+            (entry) => entry.dataset.hotkey === hotkey.legend,
+          );
+          expect(item, `legend: ${hotkey.legend}`).toBeDefined();
+          expect(
+            [...(item?.querySelectorAll("kbd") ?? [])].map(
+              (key) => key.textContent,
+            ),
+            `legend: ${hotkey.legend}`,
+          ).toEqual([...hotkey.keys]);
+          const row = rows.find((entry) =>
+            entry.textContent?.includes(hotkey.settings),
+          );
+          expect(row, `settings: ${hotkey.legend}`).toBeDefined();
+          for (const key of hotkey.keys) {
+            expect(row?.textContent, `settings: ${key}`).toContain(key);
+            expect(readme, `README: ${key}`).toContain(key);
+          }
+        }
       });
     });
   });

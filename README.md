@@ -14,8 +14,12 @@ Typing assistance for [OpenCode](https://opencode.ai) prompts:
 - **Personalization** - the settings page can tune the style guide from your own
   feedback, with a preview, apply and reset.
 
-Suggestions open in a bar above the composer and can be navigated with the
-mouse or the keyboard.
+Suggestions open in a full-width panel above the composer, half the window
+high, and can be navigated with the mouse or the keyboard. The panel holds a
+prompt box, the completion controls, the suggestions one page at a time, the
+shortcut legend, a preview you can click to edit, and a bar that says what
+`Enter` and `Esc` do right now. It is dark-themed by design and does not follow
+a light host theme.
 
 ## Install
 
@@ -49,8 +53,11 @@ other machine-written prompts arrive exactly as sent.
 | `Tab` / `Shift+Tab`   | Next / previous suggestion                |
 | `↑` / `↓`             | Select previous / next suggestion         |
 | `←` / `→`             | Page backward / forward                   |
-| `Enter`               | Accept the selected suggestion, or combine the multi-selection |
+| `Enter`               | Accept the selected suggestion, combine the multi-selection, add the edited preview to the prompt box, or move a ready prompt to the composer |
+| `Shift+Enter`         | Insert a newline in the prompt box or the preview editor |
 | `Ctrl+Shift+Enter` / `Ctrl/Cmd+Click` | Add / remove a suggestion from the multi-selection |
+| `Click preview`       | Open the previewed suggestion in an editor before adding it to the prompt box |
+| `Ctrl+Z`              | Undo the last prompt box change: an edit, a combined prompt or text added from the preview editor |
 | `Ctrl+.`              | Regenerate suggestions                    |
 | `Alt+P`               | Toggle paid models for combining          |
 | `Alt+Shift+.` / `Alt+Shift+,` | Increase / decrease completion effort |
@@ -59,7 +66,8 @@ other machine-written prompts arrive exactly as sent.
 | `Alt+A`               | Toggle autocorrect                       |
 | `Backspace` / `Ctrl+Z` right after a correction | Undo it and leave that word alone from now on |
 | `+` / `-` while confirming a prompt | More / fewer suggestions |
-| `Esc`                 | Dismiss                                   |
+| `+` / `-` with two or more suggestions marked | Mark the next suggestion / unmark the last one |
+| `Esc`                 | Dismiss, clear the multi-selection, discard the preview edit, or restore the prompt box |
 
 The completion keys are ordinary OpenCode commands, so you can rebind them in
 **Settings > Shortcuts** under the `prompt` section. Space and punctuation
@@ -68,9 +76,15 @@ correction are built into the plugin and are always active in the composer.
 The panel's legend always lists every key, in a fixed-height strip you can
 scroll: the keys that apply to what the panel is doing come first (completion
 chords when idle, navigation while suggestions are open, `Enter`/`Esc` while
-confirming, and so on) and the rest follow, grayed out. The `?` button in the
-panel header pins the full list as relevant and toggles back to the contextual
+confirming, and so on) and the rest follow, grayed out. The `?` button next to
+the legend pins the full list as relevant and toggles back to the contextual
 ordering.
+
+Nothing is ever sent for you. Combining a multi-selection, or adding an edited
+preview, puts the text in the panel's prompt box, one `Ctrl+Z` away from the
+text it replaced. **Send to composer** (or `Enter`) then replaces the composer
+text and closes the panel; pressing `Enter` in the composer sends it, as
+always.
 
 ## Configure
 
