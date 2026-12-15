@@ -15,7 +15,15 @@ nix shell nixpkgs#xvfb -c npm run test:electron
 The harness launches `/opt/OpenCode` (`OPENCODE_DESKTOP_HOME`), installs this
 repository's plugin into an isolated HOME, starts the bundled server, and seeds
 deterministic batches through the production `cachePut` RPC because that HOME
-has no model credentials.
+has no model credentials. Seeding first sends a probe request to read the
+settings key; the probe fails for the same reason, and the panel stays open on
+a failure, so `seedCache` waits for the probe to finish and closes its panel
+before the seeded batch is opened. `openCached` returns once the panel has
+stopped loading.
+
+A manual request really focuses the prompt box in the desktop app, so every
+spec presses its keys there. A fresh batch has no active suggestion and Enter
+asks before it applies, so the accept specs press `Tab`, `Enter`, `Enter`.
 
 ## completion-modes
 

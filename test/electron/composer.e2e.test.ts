@@ -211,9 +211,26 @@ test(
         /Use paid models for this prompt\?/,
       );
       assert.match(await confirm.innerText(), /3 suggestions/);
-      await app.page.locator('button[aria-label="More suggestions"]').click();
-      await app.page.locator('button[aria-label="More suggestions"]').click();
+      // The confirmation has its own count stepper, named apart from the
+      // per-request one in the control strip, which is on screen too.
+      const more = app.page.locator(
+        'button[aria-label="More suggestions for this prompt"]',
+      );
+      assert.equal(await more.count(), 1);
+      assert.equal(
+        await app.page
+          .locator('button[aria-label="More suggestions per request"]')
+          .count(),
+        1,
+      );
+      await more.click();
+      await more.click();
       assert.match(await confirm.innerText(), /5 suggestions/);
+      // The control strip's count is a different setting and did not move.
+      assert.equal(
+        await app.page.locator(".betterprompt-stepper output").innerText(),
+        "3",
+      );
 
       const enterMark = app.rpcs.length;
       await app.page.keyboard.press("Enter");
@@ -241,7 +258,9 @@ test(
       await app.retype("Rewrite this whole prompt");
       await app.page.keyboard.press("Control+Alt+Space");
       await app.panel.waitFor({ timeout: 30_000 });
-      await app.page.locator('button[aria-label="More suggestions"]').click();
+      await app.page
+        .locator('button[aria-label="More suggestions for this prompt"]')
+        .click();
       assert.match(
         await app.page.locator(".betterprompt-confirm").innerText(),
         /4 suggestions/,

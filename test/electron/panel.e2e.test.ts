@@ -328,10 +328,23 @@ test(
         ["We fixed the login bug by retrying the request."],
         { mode: "paragraph" },
       );
+      // A fresh batch has no active suggestion, so nothing is previewed yet.
+      assert.equal(await app.page.locator(".betterprompt-ghost").count(), 0);
+      assert.match(
+        await app.page.locator(".betterprompt-preview-section").innerText(),
+        /Select a suggestion to preview it here/,
+      );
+      await app.page.keyboard.press("Tab");
       assert.equal(
         await app.page.locator(".betterprompt-ghost").innerText(),
         " retrying the request.",
       );
+      // Enter asks first; nothing is written until the question is answered.
+      await app.page.keyboard.press("Enter");
+      await app.page
+        .locator(".betterprompt-accept")
+        .waitFor({ timeout: 10_000 });
+      assert.equal(await app.composer.innerText(), "We fixed the login bug by");
       await app.page.keyboard.press("Enter");
       await app.page.waitForFunction(
         () =>
@@ -341,6 +354,7 @@ test(
         undefined,
         { timeout: 15_000 },
       );
+      assert.equal(await app.panel.count(), 0, "the panel closes on accept");
     });
   },
 );

@@ -53,6 +53,22 @@ test(
         await cards.first().locator(".betterprompt-text").innerText(),
         new RegExp(`^${completedWord("hello", "hello there")}$`),
       );
+      // A fresh batch has no active card: Tab picks the first, Enter asks,
+      // and the second Enter accepts.
+      assert.equal(
+        await app.page.locator(".betterprompt-card-active").count(),
+        0,
+      );
+      await app.page.keyboard.press("Tab");
+      assert.equal(
+        await app.page.locator(".betterprompt-card-active").count(),
+        1,
+      );
+      await app.page.keyboard.press("Enter");
+      await app.page
+        .locator(".betterprompt-accept")
+        .waitFor({ timeout: 10_000 });
+      assert.equal(await composerText(app), "hello");
       await app.page.keyboard.press("Enter");
       await waitForComposer(app, "hello there");
       assert.equal(await app.panel.count(), 0, "the panel closes on accept");
@@ -75,10 +91,17 @@ test(
         .first()
         .waitFor({ timeout: 30_000 });
       assert.match(await app.panel.innerText(), /Prompt · medium/i);
+      // The preview follows the active card, and a fresh batch has none.
+      await app.page.keyboard.press("Tab");
       assert.match(
         await app.page.locator(".betterprompt-preview").innerText(),
         /clearly and concisely/,
       );
+      await app.page.keyboard.press("Enter");
+      await app.page
+        .locator(".betterprompt-accept")
+        .waitFor({ timeout: 10_000 });
+      assert.equal(await composerText(app), "Rewrite this prompt");
       await app.page.keyboard.press("Enter");
       await waitForComposer(app, rewrite);
       assert.equal(await app.panel.count(), 0);
@@ -136,12 +159,6 @@ test(
       const prompt = "Rewrite this prompt";
       await app.openChat();
       await app.seedCache(prompt, ["Rewrite this prompt."], { mode: "prompt" });
-      // The seeding leaves a confirm open when its Enter loses a race, so
-      // settle the panel before testing a fresh request.
-      for (let i = 0; i < 2 && (await app.panel.count()) > 0; i++) {
-        await app.page.keyboard.press("Escape");
-        await app.page.waitForTimeout(300);
-      }
       assert.equal(await app.panel.count(), 0);
 
       // One confirmed request fills the in-memory cache for this prompt.
@@ -237,9 +254,26 @@ test(
         (_, i) => `sentence ${i} keeps going`,
       ).join(" ");
       await app.openCached("long text check", [long]);
+      // The row clamps the text to two lines; the whole suggestion is in the
+      // preview once the card is active.
+      await app.page.keyboard.press("Tab");
       await app.page
         .locator(".betterprompt-preview")
         .waitFor({ timeout: 30_000 });
+      assert.equal(
+        await app.page.locator(".betterprompt-preview").innerText(),
+        long,
+        "the preview holds the whole suggestion",
+      );
+      const row = await app.page
+        .locator(".betterprompt-card")
+        .first()
+        .evaluate((card) => ({
+          height: card.getBoundingClientRect().height,
+          title: card.getAttribute("title"),
+        }));
+      assert.equal(row.height, 40, "the row keeps its fixed height");
+      assert.equal(row.title, long, "the row's tooltip holds it too");
       const geometry = await app.page
         .locator(".betterprompt-panel")
         .evaluate((panel) => ({
@@ -260,6 +294,27 @@ test(
         geometry.preview.scroll > geometry.preview.client,
         "the long suggestion overflows the preview",
       );
+      // The preview scrolls to its end, so every line of it can be read.
+      const scrolled = await app.page
+        .locator(".betterprompt-preview")
+        .evaluate((preview) => {
+          preview.scrollTop = preview.scrollHeight;
+          return {
+            top: preview.scrollTop,
+            end: preview.scrollHeight - preview.clientHeight,
+            overflow: getComputedStyle(preview).overflowY,
+          };
+        });
+      assert.equal(scrolled.overflow, "auto");
+      assert.ok(scrolled.top > 0 && Math.abs(scrolled.top - scrolled.end) <= 1);
+
+      // Clicking the preview opens the whole text in the large editor.
+      await app.page.locator(".betterprompt-preview").click();
+      const editor = app.page.locator(".betterprompt-editor-input");
+      await editor.waitFor({ timeout: 10_000 });
+      assert.equal(await editor.inputValue(), long);
+      await app.page.keyboard.press("Escape");
+      await editor.waitFor({ state: "detached", timeout: 10_000 });
       // A fixed 50vh panel plus padding and border, not a panel grown by text.
       assert.ok(
         geometry.height >= geometry.viewport * 0.48 &&
@@ -315,34 +370,78 @@ test(
     await withHarness(t, skip, harness, async (app) => {
       await app.openChat();
       await app.openCached("legend check", ["one", "two", "three"]);
-      // The keys are drawn as keycaps and the labels are capitalized by the
-      // stylesheet, so read the text the legend holds, not the rendered one.
-      const hint = () =>
-        app.page
-          .locator(".betterprompt-hint")
-          .evaluate((legend) => legend.textContent ?? "");
-      const openLegend = await hint();
-      for (const hotkey of legendHotkeys({ suggestions: 3 })) {
-        assert.ok(
-          openLegend.includes(hotkey.legend),
-          `open legend shows ${hotkey.legend}`,
+      // The legend always lists every key: the ones that apply to the state
+      // come first, and the rest follow, muted. Read the entries the legend
+      // holds, not the rendered text, which the stylesheet capitalizes.
+      const legend = () =>
+        app.page.locator(".betterprompt-hint").evaluate((hint) =>
+          [...hint.querySelectorAll<HTMLElement>(".betterprompt-key")].map(
+            (key) => ({
+              label: key.dataset.hotkey ?? "",
+              relevant: key.dataset.relevant === "true",
+              muted: key.classList.contains("betterprompt-key-muted"),
+              keys: [...key.querySelectorAll("kbd")].map(
+                (cap) => cap.textContent ?? "",
+              ),
+            }),
+          ),
         );
-      }
-      assert.ok(
-        !/effort/.test(openLegend),
-        "the contextual view hides the toggles",
+      const labels = (hotkeys: readonly { legend: string }[]) =>
+        hotkeys.map((hotkey) => hotkey.legend);
+      const relevant = (items: Awaited<ReturnType<typeof legend>>) =>
+        items.filter((item) => item.relevant).map((item) => item.label);
+      const everyKey = [...labels(HOTKEYS)].sort();
+
+      const open = await legend();
+      // A card under the resting pointer becomes the active one, and an
+      // active card adds the preview's edit key to the relevant ones.
+      const active =
+        (await app.page.locator(".betterprompt-card-active").count()) > 0;
+      assert.deepEqual(
+        relevant(open),
+        labels(legendHotkeys({ suggestions: 3, active })),
+        "the keys for open suggestions come first, in order",
       );
+      assert.equal(
+        open.find((item) => item.label === "edit")?.relevant,
+        active,
+        "the edit key applies only once a suggestion is previewed",
+      );
+      assert.deepEqual(
+        open.slice(0, relevant(open).length).map((item) => item.label),
+        relevant(open),
+        "nothing muted sits among the relevant keys",
+      );
+      assert.deepEqual(
+        open.map((item) => item.label).sort(),
+        everyKey,
+        "every hotkey stays in the legend",
+      );
+      for (const item of open)
+        assert.equal(item.muted, !item.relevant, `${item.label} muted`);
+      // The toggles do nothing for the list, so the contextual view mutes
+      // them instead of hiding them.
+      for (const toggle of ["effort", "terse", "continuous", "autocorrect"])
+        assert.equal(
+          open.find((item) => item.label === toggle)?.muted,
+          true,
+          `the contextual view mutes ${toggle}`,
+        );
 
       const question = app.page.locator(
         'button[aria-label="Show all hotkeys"]',
       );
       await question.click();
-      const full = await hint();
+      const full = await legend();
+      assert.deepEqual(
+        full.map((item) => item.label),
+        labels(HOTKEYS),
+        "the full list is in its own order",
+      );
       for (const hotkey of HOTKEYS) {
-        assert.ok(
-          full.includes(hotkey.keys[0]),
-          `full list shows ${hotkey.keys[0]}`,
-        );
+        const item = full.find((entry) => entry.label === hotkey.legend);
+        assert.deepEqual(item?.keys, [...hotkey.keys], hotkey.legend);
+        assert.equal(item?.muted, false, `full list shows ${hotkey.legend}`);
       }
       assert.equal(
         await app.page
@@ -351,20 +450,28 @@ test(
         "true",
       );
       await app.page.locator('button[aria-label="Hide all hotkeys"]').click();
-      assert.ok(
-        !/effort/.test(await hint()),
-        "toggling back restores the subset",
+      assert.deepEqual(
+        await legend(),
+        open,
+        "toggling back restores the contextual order",
       );
 
-      // A pending confirmation shows only its own keys.
-      await app.page.keyboard.press("Escape");
+      // A pending confirmation puts only its own keys first.
+      await app.closePanel();
       await app.page.keyboard.press("Control+Alt+Space");
       await app.page.locator(".betterprompt-confirm").waitFor();
-      const confirmLegend = await hint();
-      for (const hotkey of legendHotkeys({ confirm: true })) {
-        assert.ok(confirmLegend.includes(hotkey.legend));
-      }
-      assert.ok(!/page/.test(confirmLegend));
+      const confirming = await legend();
+      assert.deepEqual(
+        relevant(confirming),
+        labels(legendHotkeys({ confirm: true })),
+      );
+      assert.deepEqual(confirming.map((item) => item.label).sort(), everyKey);
+      for (const other of ["page", "select", "next", "multi-select"])
+        assert.equal(
+          confirming.find((item) => item.label === other)?.muted,
+          true,
+          `the confirmation mutes ${other}`,
+        );
       await app.page.keyboard.press("Escape");
     });
   },

@@ -70,7 +70,7 @@ export type Harness = {
       effort?: "medium" | "high";
     },
   ) => Promise<void>;
-  /** Seed a batch, then open it with the mode's hotkey. */
+  /** Seed a batch, open it with the mode's hotkey and wait until it shows. */
   openCached: (
     prompt: string,
     suggestions: string[],
@@ -79,6 +79,8 @@ export type Harness = {
       effort?: "medium" | "high";
     },
   ) => Promise<void>;
+  /** Press Escape until the panel is gone, and fail if it stays. */
+  closePanel: () => Promise<void>;
   close: () => Promise<void>;
 };
 
@@ -102,16 +104,36 @@ export async function launchHarness(): Promise<Harness> {
   const display = await startDisplay();
   assert.ok(display, "a display is required to launch the desktop app");
 
-  const mirror = await prepareMirror();
-  const home = await prepareHome();
-  const project = join(home.home, "project");
-  await mkdir(project, { recursive: true });
-  const server = await startServer(mirror, home, project);
-  await writeServiceFile(home, server, bundledVersion(mirror));
-  const app = await launchApp(mirror, home, display.display, project);
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${app.port}`);
-  const page = browser.contexts()[0]?.pages()[0];
-  assert.ok(page, "the desktop app should expose a renderer page");
+  // What has been started so far, so a launch that fails half way stops it
+  // instead of leaving an app, a server and a home behind.
+  const started: Array<() => Promise<void>> = [display.stop];
+  const undo = async () => {
+    for (const stop of started.reverse()) await stop().catch(() => {});
+  };
+  let home: Home;
+  let server: Server;
+  let app: App;
+  let browser: Browser;
+  let page: Page | undefined;
+  let project: string;
+  try {
+    const mirror = await prepareMirror();
+    home = await prepareHome();
+    started.push(home.cleanup);
+    project = join(home.home, "project");
+    await mkdir(project, { recursive: true });
+    server = await startServer(mirror, home, project);
+    started.push(server.stop);
+    await writeServiceFile(home, server, bundledVersion(mirror, home));
+    app = await launchApp(mirror, home, display.display, project);
+    started.push(app.stop);
+    browser = await chromium.connectOverCDP(`http://127.0.0.1:${app.port}`);
+    page = browser.contexts()[0]?.pages()[0];
+    assert.ok(page, "the desktop app should expose a renderer page");
+  } catch (error) {
+    await undo();
+    throw error;
+  }
 
   const rpcs: RpcCall[] = [];
   page.on("request", (request) => {
@@ -138,7 +160,24 @@ export async function launchHarness(): Promise<Harness> {
   );
   const pill = page.locator('[data-composer-pill][aria-label^="BetterPrompt"]');
   const panel = page.locator(".betterprompt-panel");
+  const confirm = page.locator(".betterprompt-confirm");
   let chats = 0;
+
+  // The panel has stopped changing: no request is running and no prompt
+  // confirmation is waiting, so what it shows is the answer.
+  const settled = () =>
+    page.waitForFunction(
+      () => {
+        const list = document.querySelector(".betterprompt-cards");
+        return (
+          list !== null &&
+          list.getAttribute("aria-busy") !== "true" &&
+          document.querySelector(".betterprompt-confirm") === null
+        );
+      },
+      undefined,
+      { timeout: 30_000 },
+    );
 
   const harness: Harness = {
     page,
@@ -223,9 +262,19 @@ export async function launchHarness(): Promise<Harness> {
       const mark = rpcs.length;
       await page.keyboard.press(chord);
       // A prompt completion asks for confirmation before it looks anything up.
-      if (mode === "prompt") await page.keyboard.press("Enter");
+      if (mode === "prompt") {
+        await confirm.waitFor({ timeout: 10_000 });
+        await page.keyboard.press("Enter");
+      }
       const lookup = await harness.waitForRpc("cacheGet", mark);
-      await page.keyboard.press("Escape");
+      // The probe misses the cache, so the model request follows and, with
+      // no credentials in this HOME, fails. The panel is sticky: it stays
+      // open on that failure and through the retyping below. Let the probe
+      // finish and close its panel, so the next panel on screen can only be
+      // the seeded batch and never the probe's leftover state.
+      await harness.waitForRpc("complete", mark);
+      await settled();
+      await harness.closePanel();
       const settings = lookup.input.settings;
       assert.equal(typeof settings, "string");
       const stored = (await api(
@@ -248,15 +297,24 @@ export async function launchHarness(): Promise<Harness> {
       const mode = options.mode ?? "word";
       await harness.seedCache(prompt, suggestions, options);
       await page.keyboard.press(MODE_CHORD[mode]);
-      if (mode === "prompt") await page.keyboard.press("Enter");
+      if (mode === "prompt") {
+        await confirm.waitFor({ timeout: 10_000 });
+        await page.keyboard.press("Enter");
+      }
       await panel.waitFor({ timeout: 30_000 });
+      await settled();
+    },
+    async closePanel() {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        if ((await panel.count()) === 0) return;
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(150);
+      }
+      assert.equal(await panel.count(), 0, "Escape closes the panel");
     },
     async close() {
       await browser.close().catch(() => {});
-      await app.stop();
-      await server.stop();
-      await display.stop();
-      await home.cleanup();
+      await undo();
     },
   };
   return harness;

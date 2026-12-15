@@ -52,7 +52,7 @@ test(
     await mkdir(project, { recursive: true });
 
     server = await startServer(mirror, home, project);
-    await writeServiceFile(home, server, bundledVersion(mirror));
+    await writeServiceFile(home, server, bundledVersion(mirror, home));
 
     app = await launchApp(mirror, home, display.display, project);
     const browser = await chromium.connectOverCDP(

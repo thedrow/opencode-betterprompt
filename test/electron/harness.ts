@@ -1,7 +1,14 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, existsSync, openSync, readSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readSync,
+  rmSync,
+  writeSync,
+} from "node:fs";
 import {
   cp,
   mkdir,
@@ -12,7 +19,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25,6 +32,57 @@ export function desktopHome(): string {
 
 export function executable(): string {
   return join(desktopHome(), "ai.opencode");
+}
+
+/**
+ * Where the harness keeps what outlives a run (the patched app mirror) and,
+ * when TMPDIR is unset, the per-run homes too. The mirror is a copy of the
+ * whole app, so the default is the user's cache directory, not the system
+ * temp directory, which is often a small quota-limited tmpfs.
+ */
+function cacheRoot(): string {
+  return (
+    process.env.OPENCODE_ELECTRON_CACHE ??
+    join(
+      process.env.XDG_CACHE_HOME || join(homedir(), ".cache"),
+      "betterprompt-electron-e2e",
+    )
+  );
+}
+
+/**
+ * Last-resort cleanup for a run that ends without `close()` (a failed launch,
+ * an interrupted test process): kill what was spawned, then remove the home.
+ * The hooks run newest first, so the processes go before their files.
+ */
+const exitHooks: Array<() => void> = [];
+function onExit(hook: () => void): void {
+  if (exitHooks.length === 0) {
+    const run = () => {
+      for (const item of exitHooks.splice(0).reverse()) {
+        try {
+          item();
+        } catch {
+          // Best effort: the process is going away.
+        }
+      }
+    };
+    process.once("exit", run);
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+      process.once(signal, () => {
+        run();
+        process.exit(1);
+      });
+  }
+  exitHooks.push(hook);
+}
+
+/** Kill a detached child's whole group when the test process exits. */
+function killOnExit(child: ChildProcess): void {
+  onExit(() => {
+    if (child.pid === undefined || child.exitCode !== null) return;
+    process.kill(-child.pid, "SIGKILL");
+  });
 }
 
 function sleep(ms: number): Promise<void> {
@@ -71,13 +129,11 @@ export async function stop(
 export async function prepareMirror(): Promise<string> {
   const install = desktopHome();
   const info = await stat(join(install, "resources", "app.asar"));
-  const cacheRoot =
-    process.env.OPENCODE_ELECTRON_CACHE ??
-    join(tmpdir(), "betterprompt-electron-e2e");
-  const cache = join(cacheRoot, `${info.size}-${Math.floor(info.mtimeMs)}`);
+  const root = cacheRoot();
+  const cache = join(root, `${info.size}-${Math.floor(info.mtimeMs)}`);
   if (existsSync(join(cache, ".patched"))) return cache;
 
-  await mkdir(cacheRoot, { recursive: true });
+  await mkdir(root, { recursive: true });
   const staging = `${cache}.tmp-${process.pid}`;
   await rm(staging, { recursive: true, force: true });
   const copied = spawnSync("cp", ["-a", install, staging], {
@@ -165,6 +221,7 @@ export async function startDisplay(): Promise<Display | undefined> {
       [`:${number}`, "-screen", "0", "1280x800x24", "-nolisten", "tcp"],
       { stdio: "ignore", detached: true },
     );
+    killOnExit(child);
     for (let attempt = 0; attempt < 100; attempt++) {
       if (existsSync(`/tmp/.X11-unix/X${number}`))
         return { display: `:${number}`, stop: () => stop(child) };
@@ -185,7 +242,11 @@ export type Home = {
 
 /** An isolated HOME with this repository's plugin installed for OpenCode. */
 export async function prepareHome(): Promise<Home> {
-  const home = await mkdtemp(join(tmpdir(), "betterprompt-electron-"));
+  // An explicit TMPDIR is honored; otherwise the home goes next to the mirror.
+  const base = process.env.TMPDIR ? tmpdir() : cacheRoot();
+  await mkdir(base, { recursive: true });
+  const home = await mkdtemp(join(base, "run-"));
+  onExit(() => rmSync(home, { recursive: true, force: true }));
   const plugin = join(home, ".config", "opencode", "plugins", "betterprompt");
   await mkdir(join(plugin, "src"), { recursive: true });
   await mkdir(join(plugin, "dist"), { recursive: true });
@@ -208,6 +269,15 @@ export async function prepareHome(): Promise<Home> {
   };
   delete env.XDG_CONFIG_HOME;
   delete env.NODE_OPTIONS;
+  // The app and the server leave scratch directories in their temp
+  // directory; a private one goes away with the home. Chromium binds a unix
+  // socket under it, whose path is capped near 100 bytes, so a deep home
+  // keeps the inherited temp directory instead.
+  const scratch = join(home, "t");
+  if (scratch.length <= 60) {
+    await mkdir(scratch, { recursive: true });
+    env.TMPDIR = scratch;
+  }
   // Skip the first-launch onboarding flow so the window opens on the home
   // screen with the composer and plugin UI.
   const userData = join(home, ".config", "ai.opencode.desktop");
@@ -243,6 +313,7 @@ export async function startServer(
     ["serve", "--hostname", "127.0.0.1", "--port", "0"],
     { cwd, env: home.env, stdio: ["ignore", "pipe", "pipe"], detached: true },
   );
+  killOnExit(child);
   let output = "";
   const collect = (chunk: Buffer) => (output += chunk.toString());
   child.stdout?.on("data", collect);
@@ -288,10 +359,13 @@ export async function writeServiceFile(
   );
 }
 
-export function bundledVersion(mirror: string): string {
-  const result = spawnSync(join(mirror, "resources", "opencode-cli"), [
-    "--version",
-  ]);
+export function bundledVersion(mirror: string, home?: Home): string {
+  // With the run's environment, what the CLI writes stays in the run's home.
+  const result = spawnSync(
+    join(mirror, "resources", "opencode-cli"),
+    ["--version"],
+    { env: home?.env },
+  );
   const text = result.stdout?.toString() ?? "";
   return /(\d+\.\d+\.\d+)/.exec(text)?.[1] ?? "0.0.0";
 }
@@ -319,6 +393,7 @@ export async function launchApp(
       detached: true,
     },
   );
+  killOnExit(child);
   let output = "";
   const collect = (chunk: Buffer) => (output += chunk.toString());
   child.stdout?.on("data", collect);
