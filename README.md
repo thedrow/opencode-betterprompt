@@ -32,8 +32,10 @@ works too. You can also add it to `opencode.json` (or `opencode.jsonc`):
 }
 ```
 
-The interactive completion UI is a GUI plugin for the OpenCode desktop app. The
-autocorrect-on-send behavior is a server plugin and works everywhere.
+The interactive completion UI and autocorrect are GUI plugins for the OpenCode
+desktop app. Autocorrect runs in the composer, where you see the fix and can
+undo it; prompts are never rewritten on their way to a session, so subagent and
+other machine-written prompts arrive exactly as sent.
 
 ## Keys
 

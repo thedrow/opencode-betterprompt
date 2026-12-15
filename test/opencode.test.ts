@@ -81,6 +81,12 @@ type Harness = {
   raw: (method: string, input: Record<string, unknown>) => Promise<RawResult>;
   /** The parsed output of a successful call; throws on an RPC error. */
   call: (method: string, input: Record<string, unknown>) => Promise<RpcResult>;
+  /** A JSON call to the server's own API, outside the plugin RPCs. */
+  http: <T>(
+    method: string,
+    path: string,
+    input?: Record<string, unknown>,
+  ) => Promise<T>;
 };
 
 let harness: Harness | undefined;
@@ -218,6 +224,28 @@ before(async () => {
     return result.json;
   };
 
+  const http = async <T>(
+    method: string,
+    path: string,
+    input?: Record<string, unknown>,
+  ): Promise<T> => {
+    const response = await fetchWithTimeout(`${base}${path}`, {
+      method,
+      headers: {
+        authorization,
+        ...(input === undefined ? {} : { "content-type": "application/json" }),
+      },
+      body: input === undefined ? undefined : JSON.stringify(input),
+    });
+    const body = await response.text();
+    if (!response.ok) {
+      throw new Error(
+        `${method} ${path} failed (HTTP ${response.status}): ${body}`,
+      );
+    }
+    return JSON.parse(body) as T;
+  };
+
   // The first RPC to a plugin route loads the plugin, so retry until it is
   // available.
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -232,7 +260,7 @@ before(async () => {
     await sleep(250);
   }
 
-  harness = { raw, call };
+  harness = { raw, call, http };
 });
 
 after(async () => {
@@ -490,6 +518,52 @@ test("the plugin corrects text through a real headless OpenCode server", async (
   );
   // Empty text stays empty.
   assert.equal((await call("correct", { text: "" })).output?.text, "");
+});
+
+test("outgoing prompts reach their session unchanged", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const { http } = ready();
+
+  type SessionResponse = { data: { id: string; parentID?: string } };
+  type InboxItem = { id: string; type: string; payload: { text: string } };
+  type InboxResponse = { data: InboxItem[] };
+
+  const stamp = Date.now();
+  const parent = await http<SessionResponse>("POST", "/api/session", {
+    title: `prompt delivery ${stamp}`,
+  });
+  // A child session is what a subagent runs in: its prompt is written by the
+  // agent that spawned it, never by the user.
+  const child = await http<SessionResponse>("POST", "/api/session", {
+    title: `prompt delivery subagent ${stamp}`,
+    parentID: parent.data.id,
+  });
+  assert.equal(child.data.parentID, parent.data.id);
+
+  // queued, not run: no model is configured in the isolated HOME.
+  const text = `Please fix ${TYPO_THE} ${TYPO_RECEIVED} message`;
+  for (const sessionID of [parent.data.id, child.data.id]) {
+    const sent = await http<{ data: InboxItem }>(
+      "POST",
+      `/api/session/${sessionID}/prompt`,
+      { text, resume: false },
+    );
+    assert.equal(sent.data.payload.text, text);
+    const inbox = await http<InboxResponse>(
+      "GET",
+      `/api/session/${sessionID}/inbox`,
+    );
+    assert.equal(inbox.data.at(-1)?.payload.text, text);
+  }
+
+  // Machine-generated text is delivered verbatim too.
+  const notice = `Notification: ${TYPO_THE} build ${TYPO_RECEIVED} an error`;
+  const synthetic = await http<{ data: InboxItem }>(
+    "POST",
+    `/api/session/${parent.data.id}/synthetic`,
+    { text: notice, resume: false },
+  );
+  assert.equal(synthetic.data.payload.text, notice);
 });
 
 test("a complete word is never sent to a model", async (t) => {

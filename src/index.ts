@@ -113,14 +113,14 @@ function stringList(value: unknown): string[] {
 }
 
 /**
- * BetterPrompt server part.
+ * BetterPrompt server part: serves completion and correction requests from
+ * the desktop GUI through RPC.
  *
- * - Autocorrects typos in the prose of user prompts before they are admitted.
- * - Serves completion requests from the desktop GUI through RPC.
- *
- * Autocorrection skips prompts that carry attachments or @mentions, because
- * rewriting the text would invalidate the mention offsets. Code blocks, inline
- * code, URLs, paths and identifiers are never touched.
+ * Prompts are never rewritten in transit. Autocorrection runs in the composer,
+ * where the user sees the fix and can undo it; a machine-written prompt (a
+ * subagent's, a notification, a tool result) must reach its session exactly as
+ * sent. Code blocks, inline code, URLs, paths and identifiers are never
+ * touched by a correction.
  */
 export default Plugin.define({
   id: "betterprompt",
@@ -129,9 +129,6 @@ export default Plugin.define({
     const lang =
       typeof ctx.options?.lang === "string" ? ctx.options.lang : undefined;
     const mapOnly = ctx.options?.mapOnly === true;
-    // `autocorrect: false` turns off both the composer corrections and the
-    // on-send pass; the GUI's Alt+A toggle only affects the composer.
-    const autocorrectEnabled = ctx.options?.autocorrect !== false;
     const suggest = mapOnly ? undefined : aspellSuggester(lang);
     const ollamaUrl =
       typeof ctx.options?.ollamaUrl === "string"
@@ -198,43 +195,6 @@ export default Plugin.define({
      * rejection made while the server runs applies without a restart.
      */
     const rejectedWords = () => readRejectedWords(defaultRejectedPath());
-
-    /** Whether a session is a subagent's child, cached per session id. */
-    const subagentSessions = new Map<string, boolean>();
-    async function isSubagentSession(sessionID: string): Promise<boolean> {
-      const known = subagentSessions.get(sessionID);
-      if (known !== undefined) return known;
-      try {
-        const info = await ctx.session.get({ sessionID });
-        const subagent = info?.parentID !== undefined;
-        subagentSessions.set(sessionID, subagent);
-        return subagent;
-      } catch {
-        // Without the session's info, correcting its prompt is still safe.
-        return false;
-      }
-    }
-
-    const promptHook = await ctx.session.hook("prompt", async (event) => {
-      if (!autocorrectEnabled) return;
-      // A subagent's prompt is written by the agent that spawned it, not the
-      // user: never rewrite machine-generated text.
-      if (await isSubagentSession(event.sessionID)) return;
-      const prompt = event.prompt;
-      if (
-        prompt.files?.length ||
-        prompt.agents?.length ||
-        prompt.skills?.length
-      )
-        return;
-      prompt.text = autocorrectText(prompt.text, {
-        allow,
-        lang,
-        mapOnly,
-        skip: rejectedWords(),
-        suggest,
-      });
-    });
 
     const rpc = await ctx.rpc.register(Complete, {
       complete: async (input) => {
@@ -759,7 +719,6 @@ export default Plugin.define({
 
     return async () => {
       await rpc.dispose();
-      await promptHook.dispose();
       cacheStore?.close();
     };
   },
