@@ -34,6 +34,7 @@ export type CacheSettings = {
   paid?: boolean;
   vale?: { enabled: boolean; config?: string; style?: string };
   harper?: { enabled: boolean };
+  proselint?: { enabled: boolean };
   /**
    * Model-decided context compaction. Only present when the option is on, so
    * a key written with it off is byte-identical to an older key. Requests
@@ -99,6 +100,7 @@ export function cacheSettingsKey(settings: CacheSettings): string {
         ]
       : null,
     settings.harper ? [settings.harper.enabled] : null,
+    settings.proselint ? [settings.proselint.enabled] : null,
     // Appended only when compaction is on: with the option off the serialized
     // key stays byte-identical to the pre-compaction one.
     ...(settings.contextCompaction

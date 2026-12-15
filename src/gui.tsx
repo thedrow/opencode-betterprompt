@@ -654,7 +654,9 @@ const CSS = `
 export default Plugin.define({
   setup(ctx) {
     const option = (name: string) => ctx.options?.[name];
-    const autoWordEnabled = option("autoWord") !== false;
+    const [autoWordEnabled, setAutoWordEnabled] = createSignal(
+      option("autoWord") !== false,
+    );
     const autoWordDelay = Math.max(250, Number(option("autoWordDelay")) || 900);
     const refreshDelay = Math.max(200, Number(option("refreshDelay")) || 700);
     // Extra breathing room between continuous-mode requests so a fast typist
@@ -670,7 +672,7 @@ export default Plugin.define({
       : [];
     const rawLang = option("lang");
     const lang = typeof rawLang === "string" ? rawLang : undefined;
-    const mapOnly = option("mapOnly") === true;
+    const [mapOnly, setMapOnly] = createSignal(option("mapOnly") === true);
     const terseOption = option("terse") === true;
     // Suggestion feedback feeds the optimizer; on by default. The switch and
     // the log path in the settings page change both at runtime.
@@ -688,7 +690,9 @@ export default Plugin.define({
     const coarsePointer =
       typeof matchMedia === "function" &&
       matchMedia("(pointer: coarse)").matches;
-    const autocorrectTouch = option("autocorrectTouch") === true;
+    const [autocorrectTouch, setAutocorrectTouch] = createSignal(
+      option("autocorrectTouch") === true,
+    );
     const rawQuick = option("quickModel");
     const rawSmart = option("smartModel");
     const quickModel = typeof rawQuick === "string" ? rawQuick : undefined;
@@ -751,6 +755,9 @@ export default Plugin.define({
     );
     const [harperEnabled, setHarperEnabled] = createSignal(
       option("harper") !== false,
+    );
+    const [proselintEnabled, setProselintEnabled] = createSignal(
+      option("proselint") !== false,
     );
     const [contextCompactionEnabled, setContextCompactionEnabled] =
       createSignal(option("contextCompaction") === true);
@@ -974,10 +981,28 @@ export default Plugin.define({
       }
     }
 
-    function toggleAutocorrect() {
-      setAutocorrectEnabled((value) => !value);
+    /** The switch and Alt+A share this, so both always show the same state. */
+    function setAutocorrect(enabled: boolean) {
+      setAutocorrectEnabled(enabled);
       pendingCorrection = undefined;
-      flash(`Autocorrect ${autocorrectEnabled() ? "on" : "off"}`);
+      flash(`Autocorrect ${enabled ? "on" : "off"}`);
+    }
+
+    function toggleAutocorrect() {
+      setAutocorrect(!autocorrectEnabled());
+    }
+
+    /** The switch and Alt+T share this. */
+    function toggleTerse() {
+      setTerse((value) => !value);
+      clearCache();
+      flash(`Terse mode ${terse() ? "on" : "off"}`);
+    }
+
+    /** The switch and Alt+P share this. */
+    function toggleCombinePaid() {
+      setCombinePaid((value) => !value);
+      flash(`Combine paid mode ${combinePaid() ? "on" : "off"}`);
     }
 
     function schedule(task: () => void, delay: number) {
@@ -1152,6 +1177,7 @@ export default Plugin.define({
           style: valeStyle(),
         },
         harper: { enabled: harperEnabled() },
+        proselint: { enabled: proselintEnabled() },
         // Only on the key when on: with compaction off the serialized
         // settings stay byte-identical to the pre-compaction ones.
         contextCompaction: contextCompactionEnabled()
@@ -1301,6 +1327,8 @@ export default Plugin.define({
      * that loses the race is dropped. A failed hint is silent.
      */
     function requestHint(text: string, id: number) {
+      // The built-in typo map has no extension suggestions: no hint to ask for.
+      if (mapOnly()) return;
       const hint = hintClient();
       if (typeof hint !== "function") return;
       void hint({ text, lang })
@@ -1718,6 +1746,7 @@ export default Plugin.define({
             style: valeStyle(),
           },
           harper: { enabled: harperEnabled() },
+          proselint: { enabled: proselintEnabled() },
           contextCompaction: {
             enabled: contextCompactionEnabled(),
             threshold: contextCompactionThreshold(),
@@ -1867,6 +1896,7 @@ export default Plugin.define({
             style: valeStyle(),
           },
           harper: { enabled: harperEnabled() },
+          proselint: { enabled: proselintEnabled() },
           contextCompaction: {
             enabled: contextCompactionEnabled(),
             threshold: contextCompactionThreshold(),
@@ -2162,9 +2192,11 @@ export default Plugin.define({
 
     async function correctOnServer(text: string): Promise<string | undefined> {
       try {
-        const result = (await ctx.client
-          .rpc(Complete)
-          .correct({ text, lang })) as CorrectOutput;
+        const result = (await ctx.client.rpc(Complete).correct({
+          text,
+          lang,
+          mapOnly: mapOnly(),
+        })) as CorrectOutput;
         return typeof result?.text === "string" ? result.text : undefined;
       } catch {
         return undefined;
@@ -2201,7 +2233,7 @@ export default Plugin.define({
       const corrected = autocorrectText(text, {
         allow,
         lang,
-        mapOnly,
+        mapOnly: mapOnly(),
         skip: suppressedWords,
       });
       if (corrected !== text) {
@@ -2429,7 +2461,7 @@ export default Plugin.define({
         return;
       }
       if (key !== " " && !PUNCTUATION.has(key)) return;
-      if (coarsePointer && !autocorrectTouch) return;
+      if (coarsePointer && !autocorrectTouch()) return;
       applyCorrection(key, event);
     }
 
@@ -2615,11 +2647,7 @@ export default Plugin.define({
       keywords: "caveman brevity tokens short",
       bind: "alt+t",
       editable: true,
-      run: () => {
-        setTerse((value) => !value);
-        clearCache();
-        flash(`Terse mode ${terse() ? "on" : "off"}`);
-      },
+      run: () => toggleTerse(),
     }));
 
     command(() => ({
@@ -2630,10 +2658,7 @@ export default Plugin.define({
       keywords: "combine merge multi-select paid",
       bind: "alt+p",
       editable: true,
-      run: () => {
-        setCombinePaid((value) => !value);
-        flash(`Combine paid mode ${combinePaid() ? "on" : "off"}`);
-      },
+      run: () => toggleCombinePaid(),
     }));
 
     command(() => ({
@@ -2743,7 +2768,7 @@ export default Plugin.define({
               return;
             }
 
-            if (!autoWordEnabled) return;
+            if (!autoWordEnabled()) return;
             if (!target.focused()) return;
             if (text.length < 2 || !WORD_END.test(text)) return;
             if (serveCached(text, "word", true)) return;
@@ -3668,6 +3693,39 @@ export default Plugin.define({
                 }}
               />
             </ui.SettingsRow>
+            <ui.SettingsRow
+              id="terse"
+              title="Terse mode"
+              description="Keep only the words that carry meaning in completions. Alt+T toggles it, and the pill above the composer shows when it is on. Set terse in opencode.json to persist."
+            >
+              <ui.Switch
+                label="Terse output"
+                checked={terse()}
+                onChange={() => toggleTerse()}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="auto-word"
+              title="Automatic word completion"
+              description="Show a word completion while typing, after a short delay. Set autoWord and autoWordDelay in opencode.json to persist."
+            >
+              <ui.Switch
+                label="Complete words while typing"
+                checked={autoWordEnabled()}
+                onChange={(checked) => setAutoWordEnabled(checked)}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="combine-paid"
+              title="Paid models for combining"
+              description="Try paid models first when merging a multi-selection. Alt+P toggles it, and it never changes the effort level. Set combinePaid in opencode.json to persist."
+            >
+              <ui.Switch
+                label="Use paid models when combining"
+                checked={combinePaid()}
+                onChange={() => toggleCombinePaid()}
+              />
+            </ui.SettingsRow>
           </ui.SettingsSection>
           <ui.SettingsSection title="Context">
             <ui.SettingsRow
@@ -3735,7 +3793,29 @@ export default Plugin.define({
               <ui.Switch
                 label="Enable autocorrect"
                 checked={autocorrectEnabled()}
-                onChange={(checked) => setAutocorrectEnabled(checked)}
+                onChange={(checked) => setAutocorrect(checked)}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="autocorrect-touch"
+              title="Autocorrect on touch devices"
+              description="Phones and tablets already have keyboard autocorrect, so the plugin only corrects there when this is on. Set autocorrectTouch in opencode.json to persist."
+            >
+              <ui.Switch
+                label="Autocorrect on touch devices"
+                checked={autocorrectTouch()}
+                onChange={(checked) => setAutocorrectTouch(checked)}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="map-only"
+              title="Built-in typo map only"
+              description="Skip aspell and apply only the built-in typo map, in this window and to the server's word corrections. Set mapOnly in opencode.json to persist."
+            >
+              <ui.Switch
+                label="Use only the built-in typo map"
+                checked={mapOnly()}
+                onChange={(checked) => setMapOnly(checked)}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -3792,6 +3872,20 @@ export default Plugin.define({
                 checked={harperEnabled()}
                 onChange={(checked) => {
                   setHarperEnabled(checked);
+                  clearCache();
+                }}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="proselint"
+              title="Proselint style check"
+              description="Repairs full-prompt completions with proselint when it is installed on the server. Set proselint in opencode.json to persist."
+            >
+              <ui.Switch
+                label="Enable proselint"
+                checked={proselintEnabled()}
+                onChange={(checked) => {
+                  setProselintEnabled(checked);
                   clearCache();
                 }}
               />
@@ -3877,6 +3971,21 @@ export default Plugin.define({
           keywords: "continuous live delay debounce latency throttle",
         },
         {
+          id: "terse",
+          title: "Terse mode",
+          keywords: "terse caveman brevity short tokens",
+        },
+        {
+          id: "auto-word",
+          title: "Automatic word completion",
+          keywords: "auto word automatic hint typing while",
+        },
+        {
+          id: "combine-paid",
+          title: "Paid models for combining",
+          keywords: "combine merge multi-select paid models",
+        },
+        {
           id: "context-compaction",
           title: "Context compaction",
           keywords:
@@ -3891,6 +4000,16 @@ export default Plugin.define({
           id: "autocorrect",
           title: "Autocorrect",
           keywords: "autocorrect typo spelling correction override undo",
+        },
+        {
+          id: "autocorrect-touch",
+          title: "Autocorrect on touch devices",
+          keywords: "autocorrect touch mobile phone tablet coarse pointer",
+        },
+        {
+          id: "map-only",
+          title: "Built-in typo map only",
+          keywords: "map only aspell dictionary typo offline",
         },
         {
           id: "vale",
@@ -3911,6 +4030,11 @@ export default Plugin.define({
           id: "harper",
           title: "Harper grammar check",
           keywords: "harper grammar spelling wasm prose",
+        },
+        {
+          id: "proselint",
+          title: "Proselint style check",
+          keywords: "proselint prose lint style repair",
         },
         {
           id: "feedback",

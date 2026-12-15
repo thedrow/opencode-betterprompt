@@ -401,7 +401,7 @@ export default Plugin.define({
           model?: CompletionInput["model"],
         ): Promise<string[]> => {
           if (
-            !proselintEnabled ||
+            (request.proselint?.enabled ?? proselintEnabled) === false ||
             request.mode !== "prompt" ||
             !proselintAvailable()
           )
@@ -474,7 +474,7 @@ export default Plugin.define({
         const corrected = autocorrectText(request.text, {
           allow,
           lang: typeof request.lang === "string" ? request.lang : lang,
-          mapOnly,
+          mapOnly: request.mapOnly ?? mapOnly,
           skip: rejectedWords(),
           suggest,
         });

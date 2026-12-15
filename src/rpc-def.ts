@@ -38,6 +38,10 @@ export type CompletionInput = {
   harper?: {
     enabled?: boolean;
   };
+  /** Per-request proselint choice from the settings page; overrides the options. */
+  proselint?: {
+    enabled?: boolean;
+  };
   /** Per-request context compaction choice; overrides the plugin options. */
   contextCompaction?: {
     enabled?: boolean;
@@ -57,6 +61,8 @@ export type CompletionOutput = {
 export type CorrectInput = {
   text: string;
   lang?: string;
+  /** Per-request map-only choice from the settings page; overrides the option. */
+  mapOnly?: boolean;
 };
 
 export type CorrectOutput = {
@@ -192,6 +198,12 @@ export const Complete = Rpc.define({
               enabled: { type: "boolean" },
             },
           },
+          proselint: {
+            type: "object",
+            properties: {
+              enabled: { type: "boolean" },
+            },
+          },
           contextCompaction: {
             type: "object",
             properties: {
@@ -226,6 +238,7 @@ export const Complete = Rpc.define({
         properties: {
           text: { type: "string" },
           lang: { type: "string" },
+          mapOnly: { type: "boolean" },
         },
         required: ["text"],
       },

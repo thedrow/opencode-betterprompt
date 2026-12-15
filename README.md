@@ -123,6 +123,8 @@ header shows this full list and toggles back to the contextual view.
 - `lang` - aspell dictionary language (default `en_US`).
 - `allow` - extra words to never change or complete over.
 - `mapOnly` - set to `true` to skip aspell and only apply the built-in typo map.
+  The settings page has a switch for it, and it also applies to the server's
+  word corrections while the desktop window is open.
 - `autocorrect` - set to `false` to turn autocorrection off (default `true`).
   `Alt+A` toggles it at runtime, and the panel header and composer pill show
   its state. Right after a correction, `Backspace` or `Ctrl+Z` restores what
@@ -131,12 +133,14 @@ header shows this full list and toggles back to the contextual view.
   [Rejected words](#rejected-words).
 - `autocorrectTouch` - set to `true` to autocorrect on phones and tablets.
   Off by default, because mobile keyboards already autocorrect and the plugin
-  UI is not shown there.
+  UI is not shown there. The settings page has a switch for it.
 - `terse` - start in terse ("caveman") mode: completions keep only words that
-  carry meaning. `Alt+T` toggles it at runtime, and the pill above the
-  composer shows when it is on. Completions also match the author's tone
-  (formal, casual, terse or neutral), detected from the prompt text.
-- `autoWord` - show a word completion while typing (default `true`).
+  carry meaning. `Alt+T` toggles it at runtime, the settings page has a switch
+  for it, and the pill above the composer shows when it is on. Completions
+  also match the author's tone (formal, casual, terse or neutral), detected
+  from the prompt text.
+- `autoWord` - show a word completion while typing (default `true`). The
+  settings page has a switch for it.
 - `autoWordDelay` - milliseconds to wait before the automatic word hint
   (default `900`).
 - `refreshDelay` - milliseconds to wait before refining open suggestions after
@@ -195,7 +199,8 @@ header shows this full list and toggles back to the contextual view.
 - `proselint` - run a prose-lint pass over full-prompt completions when
   `proselint` is installed on the server (default `true`). Each suggestion with
   findings gets one bounded repair call, and the repair is kept only when it
-  strictly reduces the findings. Set `false` to disable the pass.
+  strictly reduces the findings. Set `false` to disable the pass; the settings
+  page has a switch for it.
 - `vale` - check full-prompt suggestions with Vale (default `true`). See
   [Prose style checks](#prose-style-checks).
 - `valeConfig` - full path to a Vale config file, such as
@@ -224,8 +229,9 @@ header shows this full list and toggles back to the contextual view.
   multi-selection (default `medium`). It selects the model, variant and reasoning
   of the combine step only; the active effort level never changes.
 - `combinePaid` - start with paid models allowed for combining (default
-  `false`). `Alt+P` toggles it at runtime; it applies to the combine request
-  alone and never changes the session's effort level.
+  `false`). `Alt+P` toggles it at runtime, and the settings page has a switch
+  for it; it applies to the combine request alone and never changes the
+  session's effort level.
 - `effortLevels` - the levels cycled by `Alt+Shift+.` / `Alt+Shift+,`. Each level has a
   `name`, an optional `model` (`quick`, `smart`, `composer`, or
   `provider/model`), an optional model `variant`, an optional suggestion

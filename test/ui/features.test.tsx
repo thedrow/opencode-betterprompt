@@ -527,6 +527,7 @@ describe("BetterPrompt features", () => {
       expect(behavior.correct).toHaveBeenCalledWith({
         text: "zebra blorpt",
         lang: undefined,
+        mapOnly: false,
       });
       expect(behavior.setText).toHaveBeenCalledWith("zebra repaired");
     });
@@ -3554,13 +3555,19 @@ describe("BetterPrompt features", () => {
         "panel-height",
         "continuous",
         "continuous-delay",
+        "terse",
+        "auto-word",
+        "combine-paid",
         "context-compaction",
         "hotkeys",
         "autocorrect",
+        "autocorrect-touch",
+        "map-only",
         "vale",
         "vale-config",
         "vale-style",
         "harper",
+        "proselint",
         "feedback",
         "cache",
         "personalize",
@@ -3639,6 +3646,166 @@ describe("BetterPrompt features", () => {
       toggle.dispatchEvent(new Event("change", { bubbles: true }));
 
       expect(behavior.pill().label).toContain("autocorrect off");
+    });
+
+    it("toggles terse mode from the settings switch and keeps Alt+T in sync", async () => {
+      behavior = createBehavior();
+      const settings = behavior.renderSettings();
+      await flush();
+
+      const toggle = settings.querySelector<HTMLInputElement>(
+        '[data-id="terse"] input[type="checkbox"]',
+      );
+      expect(toggle?.checked).toBe(false);
+      if (!toggle) throw new Error("the terse switch did not render");
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+
+      expect(behavior.pill().label).toBe("low · terse");
+      expect(behavior.command("toggle-terse").title).toBe(
+        "Turn off terse mode",
+      );
+
+      // The hotkey flips the same signal, and the switch follows it back.
+      behavior.run("toggle-terse");
+      expect(behavior.pill().label).toBe("low");
+      expect(toggle.checked).toBe(false);
+      expect(behavior.command("toggle-terse").title).toBe("Turn on terse mode");
+    });
+
+    it("toggles paid combining from the settings switch and keeps Alt+P in sync", async () => {
+      behavior = createBehavior();
+      const settings = behavior.renderSettings();
+      await flush();
+
+      const toggle = settings.querySelector<HTMLInputElement>(
+        '[data-id="combine-paid"] input[type="checkbox"]',
+      );
+      expect(toggle?.checked).toBe(false);
+      if (!toggle) throw new Error("the paid combine switch did not render");
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+
+      expect(behavior.command("toggle-combine-paid").title).toBe(
+        "Turn off paid models for combining",
+      );
+
+      behavior.run("toggle-combine-paid");
+      expect(toggle.checked).toBe(false);
+      expect(behavior.command("toggle-combine-paid").title).toBe(
+        "Turn on paid models for combining",
+      );
+    });
+
+    it("toggles automatic word completion from the settings switch", async () => {
+      behavior = createBehavior();
+      const settings = behavior.renderSettings();
+      await flush();
+
+      const toggle = settings.querySelector<HTMLInputElement>(
+        '[data-id="auto-word"] input[type="checkbox"]',
+      );
+      expect(toggle?.checked).toBe(true);
+      if (!toggle) throw new Error("the auto word switch did not render");
+      toggle.checked = false;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+
+      behavior.setText("We fixed the login bug");
+      await advance(2_000);
+      expect(behavior.complete).not.toHaveBeenCalled();
+
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+      behavior.setText("We fixed the login bug again");
+      await advance(900);
+      expect(behavior.complete).toHaveBeenCalledTimes(1);
+    });
+
+    it("toggles touch autocorrect from the settings switch", () => {
+      // The plugin reads the bare `matchMedia`, which vitest copies from the
+      // happy-dom window: patch the global, not the window property.
+      const original = globalThis.matchMedia;
+      globalThis.matchMedia = ((query: string) => ({
+        matches: query.includes("coarse"),
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      })) as typeof globalThis.matchMedia;
+      try {
+        behavior = createBehavior({ autocorrectTouch: true });
+        behavior.setText(TYPO_THE);
+        behavior.press(" ");
+        expect(behavior.setText).toHaveBeenCalledWith("the ");
+
+        const settings = behavior.renderSettings();
+        const toggle = settings.querySelector<HTMLInputElement>(
+          '[data-id="autocorrect-touch"] input[type="checkbox"]',
+        );
+        expect(toggle?.checked).toBe(true);
+        if (!toggle)
+          throw new Error("the touch autocorrect switch did not render");
+        toggle.checked = false;
+        toggle.dispatchEvent(new Event("change", { bubbles: true }));
+
+        behavior.setText(TYPO_THE);
+        behavior.setText.mockClear();
+        behavior.press(" ");
+        expect(behavior.setText).not.toHaveBeenCalled();
+      } finally {
+        globalThis.matchMedia = original;
+      }
+    });
+
+    it("toggles map-only and sends it to the server correction", async () => {
+      behavior = createBehavior();
+      const settings = behavior.renderSettings();
+      await flush();
+
+      const toggle = settings.querySelector<HTMLInputElement>(
+        '[data-id="map-only"] input[type="checkbox"]',
+      );
+      expect(toggle?.checked).toBe(false);
+      if (!toggle) throw new Error("the map only switch did not render");
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+
+      behavior.setText("zebra blorpt");
+      behavior.press(" ");
+      await flush();
+
+      expect(behavior.correct).toHaveBeenCalledWith({
+        text: "zebra blorpt",
+        lang: undefined,
+        mapOnly: true,
+      });
+    });
+
+    it("renders the proselint switch and feeds it into the request", async () => {
+      behavior = createBehavior();
+      const settings = behavior.renderSettings();
+      await flush();
+
+      const toggle = settings.querySelector<HTMLInputElement>(
+        '[data-id="proselint"] input[type="checkbox"]',
+      );
+      expect(toggle?.checked).toBe(true);
+      if (!toggle) throw new Error("the proselint switch did not render");
+      toggle.checked = false;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+
+      behavior.setText("We fixed the login bug");
+      behavior.run("complete-prompt");
+      await flush();
+      behavior.run("accept-suggestion");
+      await flush();
+
+      expect(behavior.complete.mock.calls[0][0].proselint).toEqual({
+        enabled: false,
+      });
     });
 
     it("lists the configured models", async () => {
