@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Complete } from "../src/rpc-def.ts";
 
 // Built at runtime so the repository's spell checker leaves the fixtures alone.
 const TYPO_THE = "t" + "eh";
@@ -969,6 +970,23 @@ test("the cache RPCs validate their input", async (t) => {
     assert.equal(result.status, 400, `${method} ${JSON.stringify(input)}`);
     assert.equal(result.json.type, "rpc.invalid_input");
     assert.match(result.json.message ?? "", message);
+  }
+});
+
+test("every RPC method in the scheme is registered on the server", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const { raw } = ready();
+
+  // Empty input is enough to tell the two failures apart: an unknown method
+  // answers rpc.method_not_found before validation, while a registered method
+  // either validates (400 rpc.invalid_input) or runs.
+  for (const method of Object.keys(Complete.methods)) {
+    const result = await raw(method, {});
+    assert.notEqual(
+      result.json.type,
+      "rpc.method_not_found",
+      `${method} is registered (HTTP ${result.status}: ${result.body})`,
+    );
   }
 });
 

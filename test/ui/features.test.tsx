@@ -4354,18 +4354,26 @@ describe("BetterPrompt features", () => {
       expect(row).toContain("0.25");
       expect(row).toContain("0.75");
       expect(row).toContain("- Prefer short sentences.");
+      // The preview RPC is served: no host-level "unknown method" reaches the row.
+      expect(row).not.toContain("Unknown RPC method");
 
       button(settings, "Apply")?.click();
       await flush();
       expect(behavior.personalize).toHaveBeenLastCalledWith({
         action: "apply",
       });
+      expect(textOf(settings, '[data-id="personalize"]')).not.toContain(
+        "Unknown RPC method",
+      );
 
       button(settings, "Reset")?.click();
       await flush();
       expect(behavior.personalize).toHaveBeenLastCalledWith({
         action: "reset",
       });
+      expect(textOf(settings, '[data-id="personalize"]')).not.toContain(
+        "Unknown RPC method",
+      );
     });
 
     it("renders the personalization row as text and real controls", async () => {
