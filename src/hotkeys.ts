@@ -42,7 +42,10 @@ export type LegendState = {
   loading?: boolean;
   /** The last request failed. */
   error?: boolean;
-  /** The "?" toggle: show the whole list instead of the contextual subset. */
+  /**
+   * The "?" toggle: pin the whole list as relevant instead of ordering it
+   * contextually.
+   */
   showAll?: boolean;
 };
 
@@ -170,27 +173,26 @@ export const HOTKEYS: readonly HotkeyDoc[] = [
  * The legend label is the identity: the panel already shows it, so the
  * helper never repeats a key list that HOTKEYS owns.
  */
-function legendEntries(...labels: string[]): readonly HotkeyDoc[] {
+function hotkeysWithLabels(...labels: string[]): readonly HotkeyDoc[] {
   return HOTKEYS.filter((hotkey) => labels.includes(hotkey.legend));
 }
 
 /**
- * The hotkeys that do something in one panel state.
+ * The hotkeys that do something in one panel state, most important first.
  *
- * The panel is small and the full list used to fill half of it, so each
- * state shows only its own keys: a confirm its Enter/Esc and + / - count,
- * a multi-selection its combine and mark chords,
- * open suggestions their navigation keys, a bare spinner retry and close,
- * and an idle panel the completion chords. `showAll` is the "?" toggle and
- * always wins.
+ * Each state prioritizes its own keys: a confirm its Enter/Esc and + / -
+ * count, a multi-selection its combine and mark chords, open suggestions
+ * their navigation keys, a bare spinner retry and close, and an idle panel
+ * the completion chords. `showAll` is the "?" toggle and always wins.
  */
 export function legendHotkeys(state: LegendState = {}): readonly HotkeyDoc[] {
   if (state.showAll) return HOTKEYS;
-  if (state.accept) return legendEntries("accept", "close");
-  if (state.confirm) return legendEntries("accept", "close", "count");
-  if ((state.selected ?? 0) > 0) return legendEntries("accept", "multi-select");
+  if (state.accept) return hotkeysWithLabels("accept", "close");
+  if (state.confirm) return hotkeysWithLabels("accept", "close", "count");
+  if ((state.selected ?? 0) > 0)
+    return hotkeysWithLabels("accept", "multi-select");
   if ((state.suggestions ?? 0) > 0)
-    return legendEntries(
+    return hotkeysWithLabels(
       "next",
       "select",
       "page",
@@ -199,6 +201,33 @@ export function legendHotkeys(state: LegendState = {}): readonly HotkeyDoc[] {
       "close",
       "retry",
     );
-  if (state.loading || state.error) return legendEntries("retry", "close");
+  if (state.loading || state.error) return hotkeysWithLabels("retry", "close");
   return HOTKEYS.filter((hotkey) => hotkey.group === "complete");
+}
+
+/** One hotkey in the legend, and whether it does something in this state. */
+export type LegendItem = {
+  hotkey: HotkeyDoc;
+  /** True when the hotkey applies to the current panel state. */
+  relevant: boolean;
+};
+
+/**
+ * The whole legend, ordered for display.
+ *
+ * Every hotkey is always in the legend, so the panel never loses a key from
+ * one state to the next: the ones that apply to the current state come first
+ * (most important at the top-left of the grid) and the rest follow in HOTKEYS
+ * order, marked `relevant: false` so the panel can mute them. The "?" toggle
+ * makes everything relevant, which pins the full list in its own order.
+ */
+export function legendItems(state: LegendState = {}): readonly LegendItem[] {
+  const relevant = legendHotkeys(state);
+  return [
+    ...relevant.map((hotkey) => ({ hotkey, relevant: true })),
+    ...HOTKEYS.filter((hotkey) => !relevant.includes(hotkey)).map((hotkey) => ({
+      hotkey,
+      relevant: false,
+    })),
+  ];
 }

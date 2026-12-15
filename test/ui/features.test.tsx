@@ -3001,12 +3001,7 @@ describe("BetterPrompt features", () => {
 
     it("documents every registered bind in the legend, settings and README", async () => {
       const current = await openPanel();
-      // The legend is contextual; "?" brings the full list back for the check.
-      current.container
-        .querySelector<HTMLButtonElement>(
-          'button[aria-label="Show all hotkeys"]',
-        )
-        ?.click();
+      // Every hotkey is always in the legend, so no "?" click is needed here.
       const legend = textOf(current.container, ".betterprompt-hint");
       const settings = current.renderSettings();
       await flush();
@@ -3044,23 +3039,58 @@ describe("BetterPrompt features", () => {
       }
     });
 
-    it("shows only the keys that apply to the panel state", async () => {
+    it("keeps every hotkey in the legend and mutes the ones that do not apply", async () => {
       const current = await openPanel();
-      const legend = () => textOf(current.container, ".betterprompt-hint");
+      const items = () => [
+        ...current.container.querySelectorAll<HTMLElement>(
+          ".betterprompt-hint > .betterprompt-key",
+        ),
+      ];
+      const labels = (list: HTMLElement[]) =>
+        list.map((item) => item.dataset.hotkey);
+      const relevant = () =>
+        labels(
+          items().filter(
+            (item) => !item.classList.contains("betterprompt-key-muted"),
+          ),
+        );
+      const muted = () =>
+        labels(
+          items().filter((item) =>
+            item.classList.contains("betterprompt-key-muted"),
+          ),
+        );
 
-      // Suggestions are open: navigation keys, not the completion chords.
-      expect(legend()).toContain("Tab");
-      expect(legend()).toContain("Ctrl+.");
-      expect(legend()).toContain("Esc");
-      expect(legend()).not.toContain("Ctrl+Space");
-      expect(legend()).not.toContain("Alt+P");
+      // Suggestions are open: navigation keys are relevant, the completion
+      // chords are muted but still on screen and scrollable to.
+      expect(relevant()).toEqual([
+        "next",
+        "select",
+        "page",
+        "accept",
+        "multi-select",
+        "close",
+        "retry",
+      ]);
+      expect(muted()).toContain("word");
+      expect(muted()).toContain("paid combine");
+      expect(items()).toHaveLength(HOTKEYS.length);
+      const firstMuted = items().findIndex((item) =>
+        item.classList.contains("betterprompt-key-muted"),
+      );
+      expect(
+        items()
+          .slice(firstMuted)
+          .every((item) => item.classList.contains("betterprompt-key-muted")),
+      ).toBe(true);
 
-      // One marked suggestion: combine and mark, not the rest.
+      // One marked suggestion: combine and mark become relevant, the rest
+      // mutes.
       current.run("toggle-suggestion-selection");
-      expect(legend()).toContain("Enter");
-      expect(legend()).toContain("Ctrl+Shift+Enter");
-      expect(legend()).not.toContain("Tab");
-      expect(legend()).not.toContain("Ctrl+.");
+      expect(relevant()).toEqual(["accept", "multi-select"]);
+      expect(muted()).toContain("next");
+      expect(muted()).toContain("retry");
+      expect(items()).toHaveLength(HOTKEYS.length);
     });
 
     it("shows the confirm keys while a prompt confirmation is pending", async () => {
@@ -3071,16 +3101,25 @@ describe("BetterPrompt features", () => {
 
       const hint = () =>
         behavior!.container.querySelector(".betterprompt-hint");
-      const items = () => hint()?.querySelectorAll(".betterprompt-key").length;
+      // The legend always holds every hotkey; only the applicable ones are
+      // not muted.
+      const relevant = () =>
+        hint()?.querySelectorAll(
+          ".betterprompt-key:not(.betterprompt-key-muted)",
+        ).length;
+      const muted = () => hint()?.querySelectorAll(".betterprompt-key-muted");
 
       // Every prompt confirmation offers the count: Enter, Esc, and + / -.
-      expect(items()).toBe(3);
+      expect(relevant()).toBe(3);
+      expect(muted()?.length).toBeGreaterThan(0);
       expect(textOf(behavior.container, ".betterprompt-hint")).toContain(
         "count",
       );
-      expect(textOf(behavior.container, ".betterprompt-hint")).not.toContain(
-        "Ctrl+Space",
-      );
+      expect(
+        hint()
+          ?.querySelector('[data-hotkey="word"]')
+          ?.classList.contains("betterprompt-key-muted"),
+      ).toBe(true);
 
       // A paid effort level confirms the spend, and the count still applies.
       behavior.run("increase-effort");
@@ -3088,7 +3127,7 @@ describe("BetterPrompt features", () => {
       behavior.run("complete-prompt");
       await flush();
 
-      expect(items()).toBe(3);
+      expect(relevant()).toBe(3);
       expect(textOf(behavior.container, ".betterprompt-hint")).toContain(
         "count",
       );
@@ -3115,9 +3154,12 @@ describe("BetterPrompt features", () => {
         "Ctrl+.",
       );
       expect(textOf(behavior.container, ".betterprompt-hint")).toContain("Esc");
-      expect(textOf(behavior.container, ".betterprompt-hint")).not.toContain(
-        "Ctrl+Space",
-      );
+      // The completion chords stay in the legend, muted.
+      expect(
+        behavior.container
+          .querySelector('[data-hotkey="word"]')
+          ?.classList.contains("betterprompt-key-muted"),
+      ).toBe(true);
 
       release();
       await flush();
@@ -3134,9 +3176,10 @@ describe("BetterPrompt features", () => {
       expect(textOf(behavior.container, ".betterprompt-hint")).toContain("Esc");
     });
 
-    it("shows every hotkey behind ? and toggles back", async () => {
+    it("pins every hotkey behind ? and toggles back", async () => {
       const current = await openPanel();
-      const legend = () => textOf(current.container, ".betterprompt-hint");
+      const hint = () => current.container.querySelector(".betterprompt-hint");
+      const muted = () => hint()?.querySelectorAll(".betterprompt-key-muted");
       const toggle = (label: string) =>
         current.container.querySelector<HTMLButtonElement>(
           `button[aria-label="${label}"]`,
@@ -3145,19 +3188,23 @@ describe("BetterPrompt features", () => {
       expect(toggle("Show all hotkeys")?.getAttribute("aria-pressed")).toBe(
         "false",
       );
-      expect(legend()).not.toContain("Ctrl+Space");
+      expect(muted()?.length).toBeGreaterThan(0);
 
       toggle("Show all hotkeys")?.click();
       for (const hotkey of HOTKEYS) {
         for (const key of hotkey.keys)
-          expect(legend(), `full legend: ${key}`).toContain(key);
+          expect(
+            textOf(current.container, ".betterprompt-hint"),
+            `full legend: ${key}`,
+          ).toContain(key);
       }
+      expect(muted()).toHaveLength(0);
       expect(toggle("Hide all hotkeys")?.getAttribute("aria-pressed")).toBe(
         "true",
       );
 
       toggle("Hide all hotkeys")?.click();
-      expect(legend()).not.toContain("Ctrl+Space");
+      expect(muted()?.length).toBeGreaterThan(0);
       expect(toggle("Show all hotkeys")).not.toBeNull();
     });
 

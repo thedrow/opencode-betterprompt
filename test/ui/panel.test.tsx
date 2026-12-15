@@ -661,7 +661,7 @@ describe("BetterPrompt UI", () => {
     expect(behavior.container.querySelector(".betterprompt-reason")).toBeNull();
   });
 
-  it("shows the contextual hotkey legend at the top of the panel, with all of it behind ?", async () => {
+  it("shows the hotkey legend at the top of the panel with every key, relevant first", async () => {
     behavior = createBehavior();
     behavior.setText("We fixed the login bug");
 
@@ -696,34 +696,69 @@ describe("BetterPrompt UI", () => {
       [...(legend?.querySelectorAll("kbd") ?? [])].map(
         (key) => key.textContent,
       );
-    // Suggestions are open, so only their navigation keys show: the
-    // completion chords are not in the contextual subset.
-    expect(readKeys()).toContain("Tab");
-    expect(readKeys()).not.toContain("Ctrl+Space");
+    const items = () => [
+      ...(legend?.querySelectorAll(".betterprompt-key") ?? []),
+    ];
+    const muted = () =>
+      items().filter((item) =>
+        item.classList.contains("betterprompt-key-muted"),
+      );
+    const isMuted = (text: string) =>
+      items()
+        .find((item) => item.textContent?.includes(text))
+        ?.classList.contains("betterprompt-key-muted");
+
+    // Suggestions are open: every hotkey is still in the legend, but only the
+    // navigation keys are relevant; the completion chords are muted.
+    expect([...readKeys()].sort()).toEqual(
+      [...HOTKEYS.flatMap((hotkey) => hotkey.keys)].sort(),
+    );
+    expect(items()).toHaveLength(HOTKEYS.length);
+    expect(muted().length).toBeGreaterThan(0);
+    const firstMuted = items().findIndex((item) =>
+      item.classList.contains("betterprompt-key-muted"),
+    );
+    // Relevant keys first, then the muted ones, with nothing relevant after.
+    expect(
+      items()
+        .slice(0, firstMuted)
+        .every((item) => !item.classList.contains("betterprompt-key-muted")),
+    ).toBe(true);
+    expect(
+      items()
+        .slice(firstMuted)
+        .every((item) => item.classList.contains("betterprompt-key-muted")),
+    ).toBe(true);
+    expect(isMuted("Ctrl+Space")).toBe(true);
+    expect(isMuted("Tab")).toBe(false);
 
     behavior.container
       .querySelector<HTMLButtonElement>('button[aria-label="Show all hotkeys"]')
       ?.click();
 
+    // "?" pins the full list: still every hotkey, now none of them muted.
     expect(readKeys()).toEqual(HOTKEYS.flatMap((hotkey) => hotkey.keys));
+    expect(muted()).toHaveLength(0);
     for (const hotkey of HOTKEYS)
       expect(legend?.textContent).toContain(hotkey.legend);
     // Every hotkey is its own item, with no group wrapper in between.
-    const items = [...(legend?.children ?? [])];
-    expect(items).toHaveLength(HOTKEYS.length);
+    const pinned = [...(legend?.children ?? [])];
+    expect(pinned).toHaveLength(HOTKEYS.length);
     expect(
-      items.every((item) => item.classList.contains("betterprompt-key")),
+      pinned.every((item) => item.classList.contains("betterprompt-key")),
     ).toBe(true);
 
-    // "?" toggles back to the contextual subset.
+    // "?" toggles back to the contextual ordering.
     behavior.container
       .querySelector<HTMLButtonElement>('button[aria-label="Hide all hotkeys"]')
       ?.click();
-    expect(readKeys()).toContain("Tab");
-    expect(readKeys()).not.toContain("Ctrl+Space");
+    expect(muted().length).toBeGreaterThan(0);
+    expect([...readKeys()].sort()).toEqual(
+      [...HOTKEYS.flatMap((hotkey) => hotkey.keys)].sort(),
+    );
   });
 
-  it("lays the hotkey legend out as one grid of hotkey items", async () => {
+  it("lays the hotkey legend out as one fixed-height scrolling grid", async () => {
     behavior = createBehavior();
     const style = applyStyles(behavior);
     try {
@@ -742,6 +777,18 @@ describe("BetterPrompt UI", () => {
       const box = getComputedStyle(legend);
       expect(box.display).toBe("grid");
       expect(box.gridTemplateColumns).toContain("auto-fill");
+      // The strip is a fixed-height scroller, so the panel never resizes
+      // between states and the full list is reachable by scrolling.
+      expect(box.overflowY).toBe("auto");
+      expect(box.height).not.toBe("");
+      expect(box.height).not.toBe("auto");
+      const height = box.height;
+
+      // A confirm adds a row to the panel, not to the legend.
+      behavior.run("complete-prompt");
+      await flush();
+      expect(getComputedStyle(legend).height).toBe(height);
+
       // The old grouped markup added separators that could start a row with a
       // stray "|"; the grid has no group wrappers at all.
       expect(legend.querySelector(".betterprompt-key-group")).toBeNull();

@@ -48,7 +48,7 @@ import {
   defaultRejectedPath,
   readRejectedWords,
 } from "./rejected";
-import { HOTKEYS, legendHotkeys } from "./hotkeys";
+import { HOTKEYS, legendItems } from "./hotkeys";
 import { modelKey, parseModel, resolveModelRole, uniqueModels } from "./models";
 import type { PullState } from "./ollama";
 import {
@@ -417,7 +417,15 @@ const CSS = `
   font-size: 12px;
   line-height: 1.6;
   color: color-mix(in srgb, CanvasText 85%, transparent);
+  /* Fixed height in every panel state: the legend never resizes between
+     states, it scrolls instead. */
   flex: none;
+  box-sizing: border-box;
+  height: 6em;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
   padding: 3px 0 5px;
 }
 .betterprompt-key {
@@ -426,6 +434,16 @@ const CSS = `
   flex-wrap: wrap;
   gap: 2px 5px;
   min-width: 0;
+}
+/* A hotkey that does nothing in this state stays on screen, muted and after
+   the relevant ones, so the legend never changes size or loses an entry. */
+.betterprompt-key-muted {
+  opacity: 0.42;
+}
+.betterprompt-key-muted kbd {
+  color: color-mix(in srgb, CanvasText 55%, transparent);
+  border-color: color-mix(in srgb, CanvasText 22%, transparent);
+  background: color-mix(in srgb, CanvasText 5%, transparent);
 }
 .betterprompt-hint kbd {
   font: inherit;
@@ -3572,10 +3590,10 @@ export default Plugin.define({
       const [tick, setTick] = createSignal(0);
       // The cards still on screen: discarded ones are hidden for this batch.
       const visible = () => visibleIndices(panel());
-      // "?" expands the contextual legend to the full list for one look.
+      // "?" pins the full legend as relevant for one look.
       const [showAllHotkeys, setShowAllHotkeys] = createSignal(false);
       const legend = () =>
-        legendHotkeys({
+        legendItems({
           confirm: panel().confirm === true,
           accept: panel().confirmAccept !== undefined,
           selected: panel().selected.length,
@@ -3993,10 +4011,19 @@ export default Plugin.define({
             </div>
             <span class="betterprompt-hint">
               <For each={legend()}>
-                {(hotkey) => (
-                  <span class="betterprompt-key">
-                    <For each={hotkey.keys}>{(key) => <kbd>{key}</kbd>}</For>{" "}
-                    {hotkey.legend}
+                {(item) => (
+                  <span
+                    class="betterprompt-key"
+                    classList={{
+                      "betterprompt-key-muted": !item.relevant,
+                    }}
+                    data-hotkey={item.hotkey.legend}
+                    data-relevant={item.relevant ? "true" : "false"}
+                  >
+                    <For each={item.hotkey.keys}>
+                      {(key) => <kbd>{key}</kbd>}
+                    </For>{" "}
+                    {item.hotkey.legend}
                   </span>
                 )}
               </For>

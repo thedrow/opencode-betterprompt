@@ -6,7 +6,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
-import { HOTKEYS, legendHotkeys, type LegendState } from "../src/hotkeys.ts";
+import {
+  HOTKEYS,
+  legendHotkeys,
+  legendItems,
+  type LegendState,
+} from "../src/hotkeys.ts";
 
 /** Every panel state field, so a property covers the combinations. */
 const anyState: fc.Arbitrary<LegendState> = fc.record({
@@ -94,6 +99,65 @@ test("property: a confirm never includes completion chords", () => {
     fc.property(anyState, (state) => {
       const shown = legendHotkeys({ ...state, confirm: true, showAll: false });
       return shown.every((hotkey) => hotkey.group !== "complete");
+    }),
+  );
+});
+
+test("always keeps every hotkey in the legend, relevant ones first", () => {
+  const items = legendItems({ suggestions: 2 });
+  assert.equal(items.length, HOTKEYS.length);
+  assert.deepEqual(
+    items.filter((item) => item.relevant).map((item) => item.hotkey.legend),
+    ["next", "select", "page", "accept", "multi-select", "close", "retry"],
+  );
+  const firstMuted = items.findIndex((item) => !item.relevant);
+  assert.ok(firstMuted > 0);
+  // Nothing relevant follows a muted key: the list is a relevant prefix.
+  assert.ok(items.slice(firstMuted).every((item) => !item.relevant));
+  // The muted tail keeps the shared list's order.
+  assert.deepEqual(
+    items.slice(firstMuted).map((item) => item.hotkey),
+    HOTKEYS.filter(
+      (hotkey) =>
+        !items.slice(0, firstMuted).some((item) => item.hotkey === hotkey),
+    ),
+  );
+});
+
+test("pins every hotkey as relevant under ?", () => {
+  assert.deepEqual(
+    legendItems({ showAll: true }),
+    HOTKEYS.map((hotkey) => ({ hotkey, relevant: true })),
+  );
+});
+
+test("property: the legend is the whole list, ordered by relevance", () => {
+  fc.assert(
+    fc.property(anyState, fc.boolean(), (state, showAll) => {
+      const items = legendItems({ ...state, showAll });
+      // Every hotkey appears exactly once, whatever the state.
+      assert.equal(items.length, HOTKEYS.length);
+      assert.deepEqual(
+        new Set(items.map((item) => item.hotkey)),
+        new Set(HOTKEYS),
+      );
+      // The relevant prefix is the contextual list, in its priority order.
+      const relevant = items
+        .filter((item) => item.relevant)
+        .map((item) => item.hotkey);
+      assert.deepEqual(relevant, [...legendHotkeys({ ...state, showAll })]);
+      // The muted tail follows in the shared list's order: stable ordering.
+      assert.deepEqual(
+        items.map((item) => item.hotkey),
+        [
+          ...relevant,
+          ...HOTKEYS.filter((hotkey) => !relevant.includes(hotkey)),
+        ],
+      );
+      // A relevant item never follows a muted one.
+      const firstMuted = items.findIndex((item) => !item.relevant);
+      if (firstMuted >= 0)
+        assert.ok(items.slice(firstMuted).every((item) => !item.relevant));
     }),
   );
 });
