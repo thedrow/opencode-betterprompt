@@ -91,8 +91,6 @@ type PanelState = {
   confirm?: boolean;
   /** The confirm asks whether to use paid models for this prompt. */
   confirmPaid?: boolean;
-  /** Suggestions the confirm row asks for; reset to the default after the request. */
-  confirmCount?: number;
 };
 
 type EffortLevel = {
@@ -759,10 +757,6 @@ export default Plugin.define({
     const [proselintEnabled, setProselintEnabled] = createSignal(
       option("proselint") !== false,
     );
-    const [contextCompactionEnabled, setContextCompactionEnabled] =
-      createSignal(option("contextCompaction") === true);
-    const [contextCompactionThreshold, setContextCompactionThreshold] =
-      createSignal(compactionThreshold(option("contextCompactionThreshold")));
     const initialEffort = (() => {
       if (rawEffort !== undefined) {
         if (typeof rawEffort === "string") {
@@ -793,14 +787,28 @@ export default Plugin.define({
     type Notice = { text: string; settings?: boolean };
     const [panel, setPanel] = createSignal<PanelState>(INITIAL);
 
-    // Effort is per chat: the host keeps one screen mounted while the route
-    // moves between sessions, so the level is keyed by the routed session key
-    // instead of being one global signal. A session that has never been seen
-    // starts at the configured default.
-    type SessionEffort = { index: number; touched: boolean };
-    const defaultEffortIndex = (): number => {
+    // Everything a chat can toggle is per chat: the host keeps one screen
+    // mounted while the route moves between sessions, so the values are keyed
+    // by the routed session key instead of being global signals. A session
+    // that has never been seen starts at the configured defaults.
+    //
+    // Autocorrect, Vale, Harper, proselint and feedback stay global settings:
+    // they configure the prose checkers for the whole plugin, not one chat's
+    // completion style, and the settings page edits them outside any session.
+    type SessionState = {
+      effortIndex: number;
+      effortTouched: boolean;
+      terse: boolean;
+      continuous: boolean;
+      combinePaid: boolean;
+      /** The batch size the last paid confirmation asked for, if any. */
+      confirmCount?: number;
+      contextCompaction: boolean;
+      contextCompactionThreshold: number;
+    };
+    const defaultEffortIndex = (isContinuous = continuousOption): number => {
       // Continuous mode reasons more by default, unless effort was set.
-      if (rawEffort === undefined && continuous()) {
+      if (rawEffort === undefined && isContinuous) {
         const byName = effortLevels.findIndex(
           (level) => level.name === continuousEffortName,
         );
@@ -808,48 +816,106 @@ export default Plugin.define({
       }
       return initialEffort;
     };
-    const [sessionEfforts, setSessionEfforts] = createSignal<
-      ReadonlyMap<string, SessionEffort>
+    function defaultSessionState(): SessionState {
+      return {
+        effortIndex: defaultEffortIndex(),
+        effortTouched: false,
+        terse: terseOption,
+        continuous: continuousOption,
+        combinePaid: option("combinePaid") === true,
+        contextCompaction: option("contextCompaction") === true,
+        contextCompactionThreshold: compactionThreshold(
+          option("contextCompactionThreshold"),
+        ),
+      };
+    }
+    const [sessionStates, setSessionStates] = createSignal<
+      ReadonlyMap<string, SessionState>
     >(new Map());
-    const effortKey = (): string => ctx.sessions.current()?.key ?? "";
-    function effortStateFor(key = effortKey()): SessionEffort {
-      return (
-        sessionEfforts().get(key) ?? {
-          index: defaultEffortIndex(),
-          touched: false,
-        }
-      );
+    const sessionKey = (): string => ctx.sessions.current()?.key ?? "";
+    function sessionStateFor(key = sessionKey()): SessionState {
+      return sessionStates().get(key) ?? defaultSessionState();
     }
-    function updateEffort(key: string, patch: Partial<SessionEffort>) {
-      const next = new Map(sessionEfforts());
-      next.set(key, { ...effortStateFor(key), ...patch });
-      setSessionEfforts(next);
+    function updateSession(key: string, patch: Partial<SessionState>) {
+      const next = new Map(sessionStates());
+      next.set(key, { ...sessionStateFor(key), ...patch });
+      setSessionStates(next);
     }
-    const effortIndex = (key = effortKey()): number =>
-      effortStateFor(key).index;
-    const setEffortIndex = (index: number, key = effortKey()): void =>
-      updateEffort(key, { index });
-    const effortTouched = (): boolean => effortStateFor().touched;
-    const setEffortTouched = (touched: boolean): void =>
-      updateEffort(effortKey(), { touched });
+    /** Apply a value or an updater to the current one, like a Solid setter. */
+    function nextValue<T>(value: T | ((current: T) => T), current: T): T {
+      return typeof value === "function"
+        ? (value as (current: T) => T)(current)
+        : value;
+    }
+    const effortIndex = (key = sessionKey()): number =>
+      sessionStateFor(key).effortIndex;
+    const setEffortIndex = (index: number, key = sessionKey()): void =>
+      updateSession(key, { effortIndex: index });
+    const effortTouched = (key = sessionKey()): boolean =>
+      sessionStateFor(key).effortTouched;
+    const setEffortTouched = (touched: boolean, key = sessionKey()): void =>
+      updateSession(key, { effortTouched: touched });
 
-    const [terse, setTerse] = createSignal(terseOption);
-    const [continuous, setContinuous] = createSignal(continuousOption);
-    // Autocorrect is on by default; `autocorrect: false` in opencode.json or
-    // Alt+A turns it off for this session.
+    // Every reader and writer of these toggles goes through the store: the
+    // hotkey commands, the settings switches and the pill all share it.
+    const terse = (key = sessionKey()): boolean => sessionStateFor(key).terse;
+    const setTerse = (
+      value: boolean | ((current: boolean) => boolean),
+      key = sessionKey(),
+    ): void =>
+      updateSession(key, {
+        terse: nextValue(value, sessionStateFor(key).terse),
+      });
+    const continuous = (key = sessionKey()): boolean =>
+      sessionStateFor(key).continuous;
+    const setContinuous = (
+      value: boolean | ((current: boolean) => boolean),
+      key = sessionKey(),
+    ): void =>
+      updateSession(key, {
+        continuous: nextValue(value, sessionStateFor(key).continuous),
+      });
+    const combinePaid = (key = sessionKey()): boolean =>
+      sessionStateFor(key).combinePaid;
+    const setCombinePaid = (
+      value: boolean | ((current: boolean) => boolean),
+      key = sessionKey(),
+    ): void =>
+      updateSession(key, {
+        combinePaid: nextValue(value, sessionStateFor(key).combinePaid),
+      });
+    const contextCompactionEnabled = (key = sessionKey()): boolean =>
+      sessionStateFor(key).contextCompaction;
+    const setContextCompactionEnabled = (
+      enabled: boolean,
+      key = sessionKey(),
+    ): void => updateSession(key, { contextCompaction: enabled });
+    const contextCompactionThreshold = (key = sessionKey()): number =>
+      sessionStateFor(key).contextCompactionThreshold;
+    const setContextCompactionThreshold = (
+      threshold: number,
+      key = sessionKey(),
+    ): void => updateSession(key, { contextCompactionThreshold: threshold });
+    const confirmCount = (key = sessionKey()): number | undefined =>
+      sessionStateFor(key).confirmCount;
+    const setConfirmCount = (
+      count: number | undefined,
+      key = sessionKey(),
+    ): void => updateSession(key, { confirmCount: count });
+
+    // Autocorrect is global: it configures the prose checkers, not one chat.
+    // On by default; `autocorrect: false` in opencode.json or Alt+A turns it
+    // off for this session.
     const [autocorrectEnabled, setAutocorrectEnabled] = createSignal(
       option("autocorrect") !== false,
     );
+
     // The last automatic correction, shown briefly in red so the user sees
     // what changed even though the host composer cannot be decorated. Code
     // segments in the same text are shown too, as kept and unchanged.
     const [lastFix, setLastFix] = createSignal<
       { changes: WordChange[]; kept: string[] } | undefined
     >();
-    // Paid models for the combine request only; the session effort stays put.
-    const [combinePaid, setCombinePaid] = createSignal(
-      option("combinePaid") === true,
-    );
     const [notice, setNotice] = createSignal<Notice | undefined>();
 
     /** The last model that answered, per mode, so an exhausted model is skipped next time. */
@@ -1650,6 +1716,9 @@ export default Plugin.define({
         // A result from the interrupted request must not replace the prompt.
         sequence++;
         const paid = effort().paid === true;
+        // The batch size is per chat: a pending choice from an earlier
+        // confirmation in this chat is reused, another chat keeps its own.
+        setConfirmCount(confirmCount() ?? countFor());
         setPanel({
           open: true,
           mode,
@@ -1661,7 +1730,6 @@ export default Plugin.define({
           base: text,
           confirm: true,
           confirmPaid: !paid,
-          confirmCount: countFor(),
         });
         return;
       }
@@ -1919,20 +1987,25 @@ export default Plugin.define({
     /**
      * Change how many suggestions the pending prompt confirmation asks for.
      * Clamped to the contract's 1..6, and a no-op when no confirm is pending.
+     * The choice is remembered per chat: the next confirmation there starts
+     * from it, and another chat keeps its own.
      */
     function adjustConfirmCount(delta: number) {
-      setPanel((state) => {
-        if (!state.confirm) return state;
-        const current = state.confirmCount ?? countFor();
-        const next = Math.max(1, Math.min(6, current + delta));
-        return next === current ? state : { ...state, confirmCount: next };
-      });
+      const state = untrack(panel);
+      if (!state.confirm) return;
+      const current = confirmCount() ?? countFor();
+      const next = Math.max(1, Math.min(6, current + delta));
+      if (next !== current) setConfirmCount(next);
     }
 
     /** Run the prompt completion the confirmation is waiting on. */
     function confirmRequest(paid?: boolean) {
       const state = untrack(panel);
       if (!state.confirm) return;
+      const count = confirmCount() ?? countFor();
+      // The chosen batch size is one-shot, as before: the next confirmation
+      // in this chat starts from the configured default again.
+      setConfirmCount(undefined);
       if (state.confirmPaid) {
         // Enter takes paid models, Esc keeps the current chain; neither
         // changes the session effort, and both honour the chosen count.
@@ -1940,7 +2013,7 @@ export default Plugin.define({
           auto: state.auto,
           confirmed: true,
           paid,
-          count: state.confirmCount ?? countFor(),
+          count,
         });
         return;
       }
@@ -1949,7 +2022,7 @@ export default Plugin.define({
       void request(state.mode, {
         auto: state.auto,
         confirmed: true,
-        count: state.confirmCount ?? countFor(),
+        count,
       });
     }
 
@@ -3107,8 +3180,8 @@ export default Plugin.define({
                     −
                   </button>
                   <span aria-live="polite">
-                    {panel().confirmCount ?? countFor()} suggestion
-                    {(panel().confirmCount ?? countFor()) === 1 ? "" : "s"}
+                    {confirmCount() ?? countFor()} suggestion
+                    {(confirmCount() ?? countFor()) === 1 ? "" : "s"}
                   </span>
                   <button
                     type="button"
@@ -4065,7 +4138,7 @@ export default Plugin.define({
       show: (input) => {
         // The pill sits above one session's composer: show and set that
         // session's effort, not the routed one's.
-        const key = input?.session?.key ?? effortKey();
+        const key = input?.session?.key ?? sessionKey();
         const index = effortIndex(key);
         const level = effortLevels[index] ?? effortLevels[0];
         const hasLocal = localModels.length > 0;
@@ -4083,8 +4156,8 @@ export default Plugin.define({
           panel().suggestions.length,
           text,
         );
-        const label = `${level.name}${mode ? ` · ${mode}` : ""}${terse() ? " · terse" : ""}${autocorrectEnabled() ? "" : " · autocorrect off"}`;
-        const title = `BetterPrompt ${level.name}: ${order}${terse() ? ", terse output" : ""}. Autocorrect ${autocorrectEnabled() ? "on" : "off"}. Prompt completion always uses paid models first. Models: ${levelModelLabel(level)}`;
+        const label = `${level.name}${mode ? ` · ${mode}` : ""}${terse(key) ? " · terse" : ""}${autocorrectEnabled() ? "" : " · autocorrect off"}`;
+        const title = `BetterPrompt ${level.name}: ${order}${terse(key) ? ", terse output" : ""}. Autocorrect ${autocorrectEnabled() ? "on" : "off"}. Prompt completion always uses paid models first. Models: ${levelModelLabel(level)}`;
         return {
           icon,
           // The host owns the capsule and draws no border we can style, so a

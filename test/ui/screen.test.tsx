@@ -1,4 +1,9 @@
-import { Command, ComposerPill, Slot } from "@opencode/plugin/gui";
+import {
+  Command,
+  ComposerPill,
+  SettingsPage,
+  Slot,
+} from "@opencode/plugin/gui";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,17 +21,28 @@ type Composer = {
 
 type Chat = { key: string; composer: Composer };
 
+type CommandItem = { id: string; title?: string; run: () => void };
+
+type Pill = {
+  label: string;
+  tone?: string;
+  rows?: Array<{
+    label: string;
+    detail?: string;
+    tone?: string;
+    run?: () => void;
+  }>;
+};
+
 type Behavior = {
   container: HTMLElement;
   complete: ReturnType<typeof vi.fn>;
   setText: (value: string) => void;
   switchChat: (key?: string) => void;
   run: (id: string) => void;
-  pill: () => {
-    label: string;
-    tone?: string;
-    rows?: Array<{ label: string; detail?: string; tone?: string }>;
-  };
+  command: (id: string) => CommandItem;
+  pill: () => Pill;
+  renderSettings: () => HTMLElement;
   dispose: () => void;
 };
 
@@ -45,6 +61,58 @@ function chat(key: string): Chat {
         variant: "max",
       }),
     },
+  };
+}
+
+type SettingsProps = Record<string, unknown>;
+
+/** Minimal stand-ins for the host's settings components. */
+function settingsUi() {
+  return {
+    SettingsLayout: (props: SettingsProps) => (
+      <div class="ui-layout">{props.children as never}</div>
+    ),
+    SettingsSection: (props: SettingsProps) => (
+      <section class="ui-section">{props.children as never}</section>
+    ),
+    SettingsRow: (props: SettingsProps) => (
+      <div class="ui-row" data-id={props.id as string}>
+        {props.children as never}
+      </div>
+    ),
+    Switch: (props: SettingsProps) => (
+      <input
+        type="checkbox"
+        checked={props.checked as boolean}
+        onChange={(event) =>
+          (props.onChange as (checked: boolean) => void)(
+            event.currentTarget.checked,
+          )
+        }
+      />
+    ),
+    TextInput: (props: SettingsProps) => (
+      <input
+        value={props.value as string}
+        onInput={(event) =>
+          (props.onInput as (value: string) => void)(event.currentTarget.value)
+        }
+      />
+    ),
+    Select: (props: SettingsProps) => (
+      <select
+        value={props.value as string}
+        onChange={(event) =>
+          (props.onChange as (value: string) => void)(event.currentTarget.value)
+        }
+      >
+        {(props.options as Array<{ value: string; label: string }>).map(
+          (option) => (
+            <option value={option.value}>{option.label}</option>
+          ),
+        )}
+      </select>
+    ),
   };
 }
 
@@ -81,6 +149,7 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
     },
     layout: { settings: vi.fn() },
     system: { openExternal: vi.fn() },
+    ui: settingsUi(),
   };
   // Any other host API the setup touches becomes a harmless stub.
   const ctx = new Proxy(base, {
@@ -100,26 +169,40 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
     container,
   );
 
-  const run = (id: string) => {
+  const command = (id: string): CommandItem => {
     const entry = added.find(
       (item) =>
         item.component === Command &&
-        (item.props as () => { id: string })().id === id,
+        (item.props as () => CommandItem)().id === id,
     );
     if (!entry) throw new Error(`command ${id} is not registered`);
-    (entry.props as () => { run: () => void })().run();
+    return (entry.props as () => CommandItem)();
   };
 
-  const pill = () => {
+  const run = (id: string) => command(id).run();
+
+  const extraDisposers: Array<() => void> = [];
+  const renderSettings = (): HTMLElement => {
+    const entry = added.find((item) => item.component === SettingsPage);
+    if (!entry)
+      throw new Error("the plugin did not register the settings page");
+    const page = entry.props as {
+      render: (input: { target?: string }) => unknown;
+    };
+    const target = document.createElement("div");
+    document.body.appendChild(target);
+    extraDisposers.push(
+      render(() => page.render({}) as never, target) as () => void,
+    );
+    return target;
+  };
+
+  const pill = (): Pill => {
     const entry = added.find((item) => item.component === ComposerPill);
     if (!entry) throw new Error("the plugin did not register the effort pill");
     return (
       entry.props as {
-        show: (input: { session: { key: string } }) => {
-          label: string;
-          tone?: string;
-          rows?: Array<{ label: string; detail?: string; tone?: string }>;
-        };
+        show: (input: { session: { key: string } }) => Pill;
       }
     ).show({ session: { key: route() } });
   };
@@ -134,8 +217,13 @@ function createBehavior(options: Record<string, unknown> = {}): Behavior {
       setRoute(current.key);
     },
     run,
+    command,
     pill,
-    dispose,
+    renderSettings,
+    dispose: () => {
+      dispose();
+      for (const disposeExtra of extraDisposers) disposeExtra();
+    },
   };
 }
 
@@ -235,5 +323,100 @@ describe("BetterPrompt chat switching", () => {
 
     behavior.switchChat();
     expect(behavior.pill().label).toBe("medium");
+  });
+
+  it("keeps every toggle per chat and restores them when switching back", () => {
+    behavior = createBehavior();
+    // Chat A flips several toggles through the hotkeys.
+    behavior.run("toggle-terse");
+    behavior.run("toggle-continuous");
+    behavior.run("toggle-combine-paid");
+    // Continuous mode reasons more, so it also moved effort to medium.
+    expect(behavior.pill().label).toBe("medium · terse");
+    expect(behavior.command("toggle-continuous").title).toBe(
+      "Turn off continuous mode",
+    );
+    expect(behavior.command("toggle-combine-paid").title).toBe(
+      "Turn off paid models for combining",
+    );
+
+    // Chat B has never been seen: it starts from the configured defaults.
+    behavior.switchChat();
+    expect(behavior.pill().label).toBe("low");
+    expect(behavior.command("toggle-continuous").title).toBe(
+      "Turn on continuous mode",
+    );
+    expect(behavior.command("toggle-combine-paid").title).toBe(
+      "Turn on paid models for combining",
+    );
+
+    // Going back to A restores everything it flipped.
+    behavior.switchChat("chat-a");
+    expect(behavior.pill().label).toBe("medium · terse");
+    expect(behavior.command("toggle-continuous").title).toBe(
+      "Turn off continuous mode",
+    );
+    expect(behavior.command("toggle-combine-paid").title).toBe(
+      "Turn off paid models for combining",
+    );
+  });
+
+  it("starts a brand-new chat from the configured defaults", () => {
+    behavior = createBehavior({ terse: true, combinePaid: true });
+    expect(behavior.pill().label).toBe("low · terse");
+
+    // Chat A turns the defaults off...
+    behavior.run("toggle-terse");
+    behavior.run("toggle-combine-paid");
+    expect(behavior.pill().label).toBe("low");
+    expect(behavior.command("toggle-combine-paid").title).toBe(
+      "Turn on paid models for combining",
+    );
+
+    // ...but a chat that has never been seen still gets the defaults.
+    behavior.switchChat();
+    expect(behavior.pill().label).toBe("low · terse");
+    expect(behavior.command("toggle-combine-paid").title).toBe(
+      "Turn off paid models for combining",
+    );
+  });
+
+  it("routes the settings switch, the hotkey and the pill through one store", () => {
+    behavior = createBehavior();
+    const settings = behavior.renderSettings();
+
+    // The settings switch turns continuous on for chat A.
+    const continuousSwitch = settings.querySelector<HTMLInputElement>(
+      '[data-id="continuous"] input[type="checkbox"]',
+    );
+    if (!continuousSwitch)
+      throw new Error("the continuous switch did not render");
+    expect(continuousSwitch.checked).toBe(false);
+    continuousSwitch.checked = true;
+    continuousSwitch.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(behavior.command("toggle-continuous").title).toBe(
+      "Turn off continuous mode",
+    );
+
+    // The hotkey flips the same value back off.
+    behavior.run("toggle-continuous");
+    expect(continuousSwitch.checked).toBe(false);
+    expect(behavior.command("toggle-continuous").title).toBe(
+      "Turn on continuous mode",
+    );
+
+    // The pill's dropdown rows write effort to the same store.
+    behavior
+      .pill()
+      .rows?.find((row) => row.label === "high")
+      ?.run?.();
+    expect(behavior.pill().label).toBe("high · paid");
+
+    // Chat B sees none of it.
+    behavior.switchChat();
+    expect(behavior.pill().label).toBe("low");
+    expect(behavior.command("toggle-continuous").title).toBe(
+      "Turn on continuous mode",
+    );
   });
 });
