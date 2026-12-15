@@ -76,7 +76,8 @@ type PanelState = {
   loading: boolean;
   error?: string;
   suggestions: string[];
-  index: number;
+  /** The active card, or undefined until the user picks one. */
+  index?: number;
   /** Suggestion indices marked for multi-select, in the order they were marked. */
   selected: number[];
   /** The composer text the suggestions were requested for. */
@@ -283,7 +284,7 @@ const INITIAL: PanelState = {
   auto: false,
   loading: false,
   suggestions: [],
-  index: 0,
+  index: undefined,
   selected: [],
   base: "",
   discarded: [],
@@ -1762,7 +1763,7 @@ export default Plugin.define({
       action: FeedbackAction,
       state: PanelState,
       suggestion: string | undefined,
-      index = state.index,
+      index = state.index ?? 0,
     ) {
       if (!feedbackEnabled() || !suggestion || !suggestion.trim()) return;
       try {
@@ -1826,7 +1827,10 @@ export default Plugin.define({
     function dismissPanel() {
       const state = untrack(panel);
       const visible = visibleIndices(state);
-      const index = visible.includes(state.index) ? state.index : visible[0];
+      const index =
+        state.index !== undefined && visible.includes(state.index)
+          ? state.index
+          : visible[0];
       recordFeedback(
         "skip",
         state,
@@ -2040,7 +2044,7 @@ export default Plugin.define({
         auto,
         loading: false,
         suggestions: entry.suggestions,
-        index: 0,
+        index: undefined,
         selected: [],
         base: current,
         model: entry.model,
@@ -2127,7 +2131,7 @@ export default Plugin.define({
           if (suggestions.length === 0) return;
           setPanel((state) =>
             state.loading && state.suggestions.length === 0
-              ? { ...state, suggestions, index: 0 }
+              ? { ...state, suggestions, index: undefined }
               : state,
           );
         })
@@ -2468,7 +2472,7 @@ export default Plugin.define({
           auto,
           loading: false,
           suggestions: [],
-          index: 0,
+          index: undefined,
           selected: [],
           base: text,
           selection: range,
@@ -2542,7 +2546,7 @@ export default Plugin.define({
         auto,
         loading: true,
         suggestions: [],
-        index: 0,
+        index: undefined,
         selected: [],
         base: text,
         selection: range,
@@ -2621,7 +2625,7 @@ export default Plugin.define({
           ...state,
           loading: false,
           suggestions,
-          index: 0,
+          index: undefined,
           // A manual request always answers: an empty result shows
           // "No results" instead of silently closing the panel.
           // Keep the panel visible once it is open: empty results render a
@@ -2646,12 +2650,14 @@ export default Plugin.define({
 
     /** Mark or unmark a suggestion for multi-select. */
     function toggleSelected(index = untrack(panel).index) {
+      if (index === undefined) return;
       setPanel((state) => {
         if (!state.suggestions[index]) return state;
         const selected = state.selected.includes(index)
           ? state.selected.filter((item) => item !== index)
           : [...state.selected, index];
-        return { ...state, selected };
+        // Marking a card also makes it the active one, so Enter can act on it.
+        return { ...state, selected, index };
       });
     }
 
@@ -2687,7 +2693,7 @@ export default Plugin.define({
             ...now,
             suggestions: [],
             selected: [],
-            index: 0,
+            index: undefined,
             cached: false,
             confirm: false,
             confirmAccept: undefined,
@@ -2700,8 +2706,8 @@ export default Plugin.define({
         suppressText = text;
         target.setText(text);
         target.focus();
-        // Combining ends the multi-selection: no marks, the first card
-        // active, and the one-shot paid combine toggle back off.
+        // Combining ends the multi-selection: no marks, no active card, and
+        // the one-shot paid combine toggle back off.
         setCombinePaid(false);
         setPanel((now) => ({
           ...now,
@@ -2710,7 +2716,7 @@ export default Plugin.define({
           error: undefined,
           suggestions: [],
           selected: [],
-          index: 0,
+          index: undefined,
           cached: false,
           confirm: false,
           confirmAccept: undefined,
@@ -2853,7 +2859,7 @@ export default Plugin.define({
           ...now,
           suggestions: [],
           selected: [],
-          index: 0,
+          index: undefined,
           discarded: [],
           confirmAccept: undefined,
           confirmCombine: false,
@@ -2905,7 +2911,7 @@ export default Plugin.define({
       });
     }
 
-    function accept(index = untrack(panel).index) {
+    function accept() {
       const state = untrack(panel);
       if (state.confirm) {
         confirmRequest(state.confirmPaid ? true : undefined);
@@ -2916,6 +2922,9 @@ export default Plugin.define({
         applyPending();
         return;
       }
+      // Nothing is selected yet: let the user pick a card first.
+      const index = state.index;
+      if (index === undefined) return;
       const suggestion = state.suggestions[index];
       if (!suggestion) return;
       if (!composer()) return;
@@ -2930,10 +2939,15 @@ export default Plugin.define({
       setPanel((state) => {
         const visible = visibleIndices(state);
         if (visible.length === 0) return state;
-        const at = visible.indexOf(state.index);
-        const position = at >= 0 ? at : 0;
-        const index =
-          visible[(position + delta + visible.length) % visible.length];
+        const at =
+          state.index === undefined ? -1 : visible.indexOf(state.index);
+        // From the unselected state, forward picks the recommended/first
+        // card and backward picks the last; later presses wrap as before.
+        if (at < 0) {
+          const index = delta > 0 ? visible[0] : visible[visible.length - 1];
+          return { ...state, index };
+        }
+        const index = visible[(at + delta + visible.length) % visible.length];
         return { ...state, index };
       });
     }
@@ -2943,11 +2957,15 @@ export default Plugin.define({
       setPanel((state) => {
         const visible = visibleIndices(state);
         if (visible.length === 0) return state;
-        const at = visible.indexOf(state.index);
-        const position = Math.max(
-          0,
-          Math.min(visible.length - 1, (at >= 0 ? at : 0) + delta),
-        );
+        const at =
+          state.index === undefined ? -1 : visible.indexOf(state.index);
+        // The first move from the unselected state picks the recommended
+        // card going forward and the last card going backward.
+        if (at < 0) {
+          const index = delta > 0 ? visible[0] : visible[visible.length - 1];
+          return { ...state, index };
+        }
+        const position = Math.max(0, Math.min(visible.length - 1, at + delta));
         const index = visible[position];
         return index === state.index ? state : { ...state, index };
       });
@@ -2977,7 +2995,11 @@ export default Plugin.define({
     function regenerate() {
       const state = untrack(panel);
       if (!state.open && !state.error) return;
-      recordFeedback("regenerate", state, state.suggestions[state.index]);
+      recordFeedback(
+        "regenerate",
+        state,
+        state.index === undefined ? undefined : state.suggestions[state.index],
+      );
       // An explicit retry asks the model again instead of replaying the cache.
       void request(state.mode, { auto: state.auto, force: true });
     }
@@ -3850,7 +3872,10 @@ export default Plugin.define({
 
     function Panel() {
       const ui = ctx.ui;
-      const current = () => panel().suggestions[panel().index];
+      const current = () => {
+        const index = panel().index;
+        return index === undefined ? undefined : panel().suggestions[index];
+      };
       const label = () =>
         panel().mode === "word"
           ? "Word"
@@ -4010,11 +4035,12 @@ export default Plugin.define({
                 when={
                   !panel().loading &&
                   panel().error === undefined &&
+                  panel().index !== undefined &&
                   visible().length > 0
                 }
               >
                 <span class="betterprompt-muted">
-                  {Math.max(1, visible().indexOf(panel().index) + 1)}/
+                  {Math.max(1, visible().indexOf(panel().index ?? -1) + 1)}/
                   {visible().length}
                 </span>
               </Show>

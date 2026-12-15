@@ -403,10 +403,12 @@ function button(container: HTMLElement, label: string | RegExp) {
 }
 
 /**
- * Accept the active suggestion through the Accept/Discard box: Enter opens
- * the box, Enter again applies it.
+ * Accept the active suggestion through the Accept/Discard box: pick the first
+ * card (a fresh batch starts with none active), Enter opens the box, Enter
+ * again applies it.
  */
 function accept(current: Behavior) {
+  current.run("next-suggestion");
   current.run("accept-suggestion");
   current.run("accept-suggestion");
 }
@@ -902,6 +904,9 @@ describe("BetterPrompt features", () => {
       );
       // The card names the whole word being added, not just the missing part.
       expect(textOf(behavior.container, ".betterprompt-text")).toBe("by");
+      // Nothing is active until the user picks a card: no preview yet.
+      expect(textOf(behavior.container, ".betterprompt-preview")).toBe("");
+      behavior.run("next-suggestion");
       expect(textOf(behavior.container, ".betterprompt-preview")).toBe(
         "We fixed the login bug by retrying the request.",
       );
@@ -952,6 +957,7 @@ describe("BetterPrompt features", () => {
       expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
         "Paragraph · low",
       );
+      behavior.run("next-suggestion");
       expect(textOf(behavior.container, ".betterprompt-ghost")).toBe(
         " retrying the request.",
       );
@@ -973,6 +979,7 @@ describe("BetterPrompt features", () => {
       expect(textOf(behavior.container, ".betterprompt-badge")).toContain(
         "Prompt · low",
       );
+      behavior.run("next-suggestion");
       expect(textOf(behavior.container, ".betterprompt-ghost")).toBe(
         " by retrying the request.",
       );
@@ -1160,10 +1167,14 @@ describe("BetterPrompt features", () => {
       behavior.run("complete-word");
       await flush();
 
-      // The hint fills the empty panel while the spinner keeps running.
-      expect(textOf(behavior.container, ".betterprompt-preview")).toBe(
-        "We fixed the login bug by retrying.",
-      );
+      // The hint fills the empty panel while the spinner keeps running. It is
+      // a fresh batch too, so no card is active and the preview stays empty.
+      expect(
+        behavior.container
+          .querySelector(".betterprompt-card")
+          ?.getAttribute("title"),
+      ).toBe("We fixed the login bug by retrying.");
+      expect(textOf(behavior.container, ".betterprompt-preview")).toBe("");
       expect(
         behavior.container.querySelector(".betterprompt-spinner"),
       ).not.toBeNull();
@@ -1175,6 +1186,12 @@ describe("BetterPrompt features", () => {
       await flush();
 
       // The resolved batch replaces the hint and stops the spinner.
+      expect(
+        behavior.container
+          .querySelector(".betterprompt-card")
+          ?.getAttribute("title"),
+      ).toBe("We fixed the login bug by retrying the request.");
+      behavior.run("next-suggestion");
       expect(textOf(behavior.container, ".betterprompt-preview")).toBe(
         "We fixed the login bug by retrying the request.",
       );
@@ -1191,6 +1208,7 @@ describe("BetterPrompt features", () => {
       behavior.run("complete-word");
       await flush();
 
+      behavior.run("next-suggestion");
       expect(textOf(behavior.container, ".betterprompt-preview")).toBe(
         "We fixed the login bug by retrying the request.",
       );
@@ -1209,6 +1227,7 @@ describe("BetterPrompt features", () => {
 
       behavior.run("complete-word");
       await flush();
+      behavior.run("next-suggestion");
       expect(textOf(behavior.container, ".betterprompt-preview")).toBe(
         "We fixed the login bug by retrying the request.",
       );
@@ -1509,6 +1528,7 @@ describe("BetterPrompt features", () => {
       expect(
         behavior.container.querySelector(".betterprompt-confirm"),
       ).toBeNull();
+      behavior.run("next-suggestion");
       expect(textOf(behavior.container, ".betterprompt-preview")).toContain(
         "We fixed the login bug by retrying the request.",
       );
@@ -1675,6 +1695,7 @@ describe("BetterPrompt features", () => {
       expect(
         behavior.container.querySelector(".betterprompt-confirm"),
       ).toBeNull();
+      behavior.run("next-suggestion");
       expect(textOf(behavior.container, ".betterprompt-preview")).toContain(
         "We fixed the login bug by retrying the request.",
       );
@@ -1765,17 +1786,23 @@ describe("BetterPrompt features", () => {
       const next = current.container.querySelector<HTMLButtonElement>(
         'button[title="Next suggestion (Tab)"]',
       );
+      // A fresh batch has no active card.
+      expect(
+        current.container.querySelector(".betterprompt-card-active"),
+      ).toBeNull();
+
+      next?.click();
       expect(
         current.container.querySelector(".betterprompt-card-active")
           ?.textContent,
       ).toContain("first suggestion");
+      expect(textOf(current.container, ".betterprompt-muted")).not.toBe("");
 
       next?.click();
       expect(
         current.container.querySelector(".betterprompt-card-active")
           ?.textContent,
       ).toContain("second suggestion");
-      expect(textOf(current.container, ".betterprompt-muted")).not.toBe("");
 
       next?.click();
       expect(
@@ -1820,6 +1847,14 @@ describe("BetterPrompt features", () => {
     it("asks before applying and applies on the next Enter", async () => {
       const current = await open();
 
+      // Enter does nothing until a card is selected.
+      current.run("accept-suggestion");
+      expect(
+        current.container.querySelector(".betterprompt-accept"),
+      ).toBeNull();
+      expect(current.setText).not.toHaveBeenCalledWith("first suggestion");
+
+      current.run("next-suggestion");
       current.run("accept-suggestion");
 
       expect(
@@ -1833,9 +1868,37 @@ describe("BetterPrompt features", () => {
       expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
     });
 
+    it("starts a fresh batch with no active card and accepts only after a pick", async () => {
+      const current = await open();
+
+      expect(
+        current.container.querySelector(".betterprompt-card-active"),
+      ).toBeNull();
+      expect(textOf(current.container, ".betterprompt-preview")).toBe("");
+
+      // Enter does nothing until the user picks a card.
+      current.run("accept-suggestion");
+      expect(
+        current.container.querySelector(".betterprompt-accept"),
+      ).toBeNull();
+      expect(current.setText).not.toHaveBeenCalledWith("first suggestion");
+
+      // The first next selects the recommended (first) card.
+      current.run("next-suggestion");
+      expect(
+        current.container.querySelector(".betterprompt-card-active")
+          ?.textContent,
+      ).toContain("first suggestion");
+
+      current.run("accept-suggestion");
+      current.run("accept-suggestion");
+      expect(current.setText).toHaveBeenCalledWith("first suggestion");
+    });
+
     it("discards on Esc without inserting and hides the card", async () => {
       const current = await open();
 
+      current.run("next-suggestion");
       current.run("accept-suggestion");
       current.run("dismiss-suggestion");
 
@@ -1874,6 +1937,7 @@ describe("BetterPrompt features", () => {
     it("shows the No results state once every suggestion is discarded", async () => {
       const current = await open();
 
+      current.run("next-suggestion");
       for (let i = 0; i < 2; i++) {
         current.run("accept-suggestion");
         current.run("dismiss-suggestion");
@@ -1889,6 +1953,7 @@ describe("BetterPrompt features", () => {
 
     it("never lets the Accept/Discard buttons take focus", async () => {
       const current = await open();
+      current.run("next-suggestion");
       current.run("accept-suggestion");
 
       const buttons = [
@@ -1921,6 +1986,11 @@ describe("BetterPrompt features", () => {
       await flush();
 
       expect(current.complete).toHaveBeenCalledTimes(2);
+      // The regenerated batch is unselected like any other fresh batch.
+      expect(
+        current.container.querySelector(".betterprompt-card-active"),
+      ).toBeNull();
+      current.run("next-suggestion");
       expect(
         current.container.querySelector(".betterprompt-card-active")
           ?.textContent,
@@ -1973,8 +2043,11 @@ describe("BetterPrompt features", () => {
 
     it("moves down and up with the arrows and clamps at the ends", async () => {
       const current = await open(["one", "two", "three"]);
-      expect(activeIndex()).toBe(0);
+      // The first press from the unselected state picks the first card.
+      expect(activeIndex()).toBe(-1);
 
+      current.press("ArrowDown");
+      expect(activeIndex()).toBe(0);
       current.press("ArrowDown");
       expect(activeIndex()).toBe(1);
       current.press("ArrowDown");
@@ -1993,8 +2066,10 @@ describe("BetterPrompt features", () => {
 
     it("pages forward and backward with left and right and clamps", async () => {
       const current = await open(many(12));
-      expect(activeIndex()).toBe(0);
+      expect(activeIndex()).toBe(-1);
 
+      current.press("ArrowRight");
+      expect(activeIndex()).toBe(0);
       current.press("ArrowRight");
       expect(activeIndex()).toBe(5);
       current.press("ArrowRight");
@@ -2031,7 +2106,7 @@ describe("BetterPrompt features", () => {
 
       current.press("ArrowDown");
 
-      expect(activeIndex()).toBe(0);
+      expect(activeIndex()).toBe(-1);
     });
 
     it("marks the selected card as active and previews it", async () => {
@@ -2039,9 +2114,17 @@ describe("BetterPrompt features", () => {
 
       current.press("ArrowDown");
 
-      const cards = [
-        ...current.container.querySelectorAll(".betterprompt-card"),
-      ];
+      let cards = [...current.container.querySelectorAll(".betterprompt-card")];
+      expect(cards[0].classList.contains("betterprompt-card-active")).toBe(
+        true,
+      );
+      expect(textOf(current.container, ".betterprompt-preview")).toBe(
+        "first suggestion",
+      );
+
+      current.press("ArrowDown");
+
+      cards = [...current.container.querySelectorAll(".betterprompt-card")];
       expect(cards[1].classList.contains("betterprompt-card-active")).toBe(
         true,
       );
@@ -2122,6 +2205,11 @@ describe("BetterPrompt features", () => {
     it("toggles the active card with ctrl+shift+enter", async () => {
       const current = await openMulti();
 
+      // Nothing is active yet, so the toggle does nothing.
+      current.press("Enter", { ctrlKey: true, shiftKey: true });
+      expect(marked(current)).toBe(0);
+
+      current.press("ArrowDown");
       const event = current.press("Enter", {
         ctrlKey: true,
         shiftKey: true,
@@ -2262,7 +2350,7 @@ describe("BetterPrompt features", () => {
       expect(current.container.querySelector(".betterprompt-panel")).toBeNull();
       await reopen(current);
       expect(marked(current)).toBe(0);
-      expect(activeCard(current)).toBe(0);
+      expect(activeCard(current)).toBe(-1);
       expect(
         current.container.querySelector(".betterprompt-badge-paid"),
       ).toBeNull();
@@ -2332,7 +2420,7 @@ describe("BetterPrompt features", () => {
       );
       await reopen(current);
       expect(marked(current)).toBe(0);
-      expect(activeCard(current)).toBe(0);
+      expect(activeCard(current)).toBe(-1);
     });
 
     it("clears the selection when a new request starts", async () => {
@@ -3189,6 +3277,7 @@ describe("BetterPrompt features", () => {
 
       // One marked suggestion: combine and mark become relevant, the rest
       // mutes.
+      current.run("next-suggestion");
       current.run("toggle-suggestion-selection");
       expect(relevant()).toEqual(["accept", "multi-select"]);
       expect(muted()).toContain("next");
@@ -3423,7 +3512,7 @@ describe("BetterPrompt features", () => {
       expect(
         current.container.querySelector(".betterprompt-card-active")
           ?.textContent,
-      ).toContain("second suggestion");
+      ).toContain("first suggestion");
     });
 
     it("shift+tab (previous-suggestion command) cycles backward", async () => {
@@ -3479,6 +3568,11 @@ describe("BetterPrompt features", () => {
       expect(
         behavior.container.querySelector(".betterprompt-error"),
       ).toBeNull();
+      // The retried batch arrives unselected.
+      expect(
+        behavior.container.querySelector(".betterprompt-card-active"),
+      ).toBeNull();
+      behavior.run("next-suggestion");
       expect(
         behavior.container.querySelector(".betterprompt-card-active"),
       ).not.toBeNull();
@@ -4763,6 +4857,7 @@ describe("BetterPrompt features", () => {
     it("records a skip of another suggestion with the ordinary weight", async () => {
       const current = await open();
       current.run("next-suggestion");
+      current.run("next-suggestion");
 
       current.run("dismiss-suggestion");
 
@@ -4779,6 +4874,7 @@ describe("BetterPrompt features", () => {
     it("records a discarded suggestion as a skip and hides it", async () => {
       const current = await open();
 
+      current.run("next-suggestion");
       current.run("accept-suggestion");
       current.run("dismiss-suggestion");
 
@@ -4797,6 +4893,7 @@ describe("BetterPrompt features", () => {
     it("records a discarded second suggestion with the ordinary weight", async () => {
       const current = await open();
       current.run("next-suggestion");
+      current.run("next-suggestion");
 
       current.run("accept-suggestion");
       current.run("dismiss-suggestion");
@@ -4814,6 +4911,7 @@ describe("BetterPrompt features", () => {
     it("records regenerate for the previous suggestion", async () => {
       const current = await open();
 
+      current.run("next-suggestion");
       current.run("regenerate-suggestion");
       await flush();
 
@@ -5239,6 +5337,7 @@ describe("BetterPrompt features", () => {
 
     it("lets the arrows edit the prompt instead of navigating suggestions", async () => {
       const current = await open();
+      current.run("next-suggestion");
       const input = promptInput(current);
       if (!input) throw new Error("the prompt box did not render");
       const event = new KeyboardEvent("keydown", {
@@ -5307,6 +5406,7 @@ describe("BetterPrompt features", () => {
         const input = await select(current, 3, 8);
         current.run("complete-word");
         await flush();
+        current.run("next-suggestion");
 
         const ghost = current.container.querySelector(
           ".betterprompt-prompt-ghost",
@@ -5328,6 +5428,7 @@ describe("BetterPrompt features", () => {
           "We fixed the login bug by retrying the request.",
         ]);
 
+        current.run("next-suggestion");
         expect(
           current.container.querySelector(".betterprompt-prompt-ghost")
             ?.textContent,
@@ -5368,6 +5469,7 @@ describe("BetterPrompt features", () => {
         await flush();
         current.setText.mockClear();
 
+        current.run("next-suggestion");
         current.run("accept-suggestion"); // open the Accept/Discard box
         current.run("dismiss-suggestion"); // discard it
         await flush();

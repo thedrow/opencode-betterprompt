@@ -152,6 +152,7 @@ describe("BetterPrompt composer", () => {
 
     behavior.run("complete-paragraph");
     await flush();
+    behavior.run("next-suggestion");
 
     // The window.bottom preview renders the added part as ghost text.
     expect(text(behavior.container, ".betterprompt-ghost")).toBe(" clearly.");

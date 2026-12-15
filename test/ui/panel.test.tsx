@@ -196,6 +196,9 @@ describe("BetterPrompt UI", () => {
     expect(text(behavior.container, ".betterprompt-badge")).toContain(
       "Word · low · auto",
     );
+    // An automatic batch arrives unselected: no preview until the user picks.
+    expect(text(behavior.container, ".betterprompt-preview")).toBe("");
+    behavior.run("next-suggestion");
     expect(text(behavior.container, ".betterprompt-preview")).toContain(
       "We fixed the login bug by retrying",
     );
@@ -474,14 +477,29 @@ describe("BetterPrompt UI", () => {
     behavior.run("complete-word");
     await flush();
 
+    // A fresh batch: no counter and no active card yet.
+    expect(
+      [...behavior.container.querySelectorAll(".betterprompt-muted")].some(
+        (element) => element.textContent?.includes("1/2"),
+      ),
+    ).toBe(false);
+    expect(
+      behavior.container.querySelector(".betterprompt-card-active"),
+    ).toBeNull();
+
+    const next = behavior.container.querySelector<HTMLButtonElement>(
+      'button[title="Next suggestion (Tab)"]',
+    );
+    next?.click();
     expect(
       [...behavior.container.querySelectorAll(".betterprompt-muted")].some(
         (element) => element.textContent?.includes("1/2"),
       ),
     ).toBe(true);
-    const next = behavior.container.querySelector<HTMLButtonElement>(
-      'button[title="Next suggestion (Tab)"]',
-    );
+    expect(
+      behavior.container.querySelector(".betterprompt-card-active")
+        ?.textContent,
+    ).toContain("first suggestion");
     next?.click();
     expect(
       behavior.container.querySelector(".betterprompt-card-active")
@@ -810,6 +828,7 @@ describe("BetterPrompt UI", () => {
       "--betterprompt-panel-height: 40vh",
     );
     // The preview lives inside the fixed panel and fills the leftover space.
+    behavior.run("next-suggestion");
     expect(panel?.querySelector(".betterprompt-preview")).not.toBeNull();
   });
 
@@ -894,6 +913,7 @@ describe("BetterPrompt UI", () => {
 
     behavior.run("complete-paragraph");
     await flush();
+    behavior.run("next-suggestion");
 
     expect(text(behavior.container, ".betterprompt-ghost")).toBe(
       " retrying the request.",
