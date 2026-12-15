@@ -30,7 +30,11 @@ prompt? Enter to confirm · Esc to keep current".
 
 ### Requirement: The suggestion count is adjustable
 While confirming, the system SHALL let the user raise or lower the requested
-count with `+` / `-` or the buttons, clamped to 1..6.
+count with `+` / `-` or the buttons, clamped to 1..6. The keys SHALL work while
+the prompt box has focus, where the confirmation puts it, without typing into
+the box. The buttons SHALL be named `Fewer` / `More suggestions for this
+prompt`, apart from the per-request stepper in the control strip (`Fewer` /
+`More suggestions per request`), which is on screen at the same time.
 
 #### Scenario: The count is clamped and sent
 - **WHEN** the user presses `+` past six or `-` past one

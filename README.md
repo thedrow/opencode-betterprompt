@@ -15,7 +15,8 @@ Typing assistance for [OpenCode](https://opencode.ai) prompts:
   feedback, with a preview, apply and reset.
 
 Suggestions open in a full-width panel above the composer, half the window
-high, and can be navigated with the mouse or the keyboard. The panel holds a
+high (and never too short for three suggestion rows), and can be navigated
+with the mouse or the keyboard. The panel holds a
 prompt box, the completion controls, the suggestions one page at a time, the
 shortcut legend, a preview you can click to edit, and a bar that says what
 `Enter` and `Esc` do right now. It is dark-themed by design and does not follow
@@ -68,6 +69,17 @@ other machine-written prompts arrive exactly as sent.
 | `+` / `-` while confirming a prompt | More / fewer suggestions |
 | `+` / `-` with two or more suggestions marked | Mark the next suggestion / unmark the last one |
 | `Esc`                 | Dismiss, clear the multi-selection, discard the preview edit, or restore the prompt box |
+
+A completion you ask for puts the keyboard in the panel's prompt box. The
+arrow keys still select and page the suggestions from there until you type,
+click or select in the box; after that they move its caret, and `Tab` /
+`Shift+Tab` keep stepping through the suggestions. `+` / `-` answer a prompt
+confirmation or a multi-selection from the box too. Closing the panel gives the
+keyboard back to the composer.
+
+A row shows up to two lines of a suggestion. The whole text is in the preview
+once the suggestion is selected (`Tab`, `↑` / `↓` or hover): the preview scrolls,
+and clicking it opens the full text in a large editable box.
 
 The completion keys are ordinary OpenCode commands, so you can rebind them in
 **Settings > Shortcuts** under the `prompt` section. Space and punctuation
@@ -167,7 +179,8 @@ always.
   set its own `count`.
 - `panelHeight` - fixed height of the completion panel (default `50vh`, i.e.
   half the screen); the preview scrolls inside it. A number means percent of
-  the viewport height; a string is any CSS length.
+  the viewport height; a string is any CSS length. The panel is never shorter
+  than three suggestion rows need (440px, or 80% of a smaller window).
 - `continuous` - keep the suggestion in step with the prompt as you type
   (default `false`). Text changes trigger a debounced refresh
   (`continuousDelay`), a new request interrupts the previous one, and
@@ -542,8 +555,11 @@ under Xvfb (for example `nix shell nixpkgs#xvfb -c npm run test:electron`). The
 app is expected at `/opt/OpenCode`; set `OPENCODE_DESKTOP_HOME` to another
 install. Because the stable build disables Chromium remote debugging, the test
 launches a cached, byte-patched mirror of the install (only the debug gate is
-flipped) under `$TMPDIR/betterprompt-electron-e2e`; `OPENCODE_ELECTRON_CACHE`
-moves it and `XVFB_BIN` selects the Xvfb binary. The specs share
+flipped) under `$XDG_CACHE_HOME/betterprompt-electron-e2e` (`~/.cache` by
+default, since the mirror is a copy of the whole app); `OPENCODE_ELECTRON_CACHE`
+moves it and `XVFB_BIN` selects the Xvfb binary. Each run gets its own HOME
+under `$TMPDIR`, or next to the mirror when `TMPDIR` is unset, and removes it
+when it ends, also when the launch fails or the run is interrupted. The specs share
 `test/electron/session.ts`; when the isolated HOME has no model credentials,
 the panel specs seed suggestions through the production sqlite cache RPC, so
 the real cache and rendering paths run without mocks.

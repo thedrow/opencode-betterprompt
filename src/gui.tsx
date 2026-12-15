@@ -158,6 +158,14 @@ const PAGE_SIZE = 3;
 const ROW_HEIGHT = 40;
 const ROW_GAP = 6;
 
+/**
+ * The shortest the panel gets, in px. The header, the composer row, the
+ * utility row and the bar take 261px and the list's own padding and heading
+ * 42px, so half of a 760px window (380px) leaves room for one row only. This
+ * floor is what PAGE_SIZE rows need (132px) on top of those, plus the border.
+ */
+const PANEL_MIN_HEIGHT = 440;
+
 /** How long the "Edit discarded" notice offers its Undo, in ms. */
 const DISCARD_NOTICE_MS = 6000;
 
@@ -190,6 +198,17 @@ function textOf(value: unknown): string {
     }
   }
   return String(value);
+}
+
+/**
+ * What a failed request says in the panel. The host rejects an RPC with a
+ * plain object (`{ _tag, type, message }`), not an Error, so the text is read
+ * from whatever was thrown and never left empty.
+ */
+export function errorText(error: unknown): string {
+  if (error === undefined || error === null) return "Unknown error";
+  const text = textOf(error).trim();
+  return text && text !== "{}" && text !== "[]" ? text : "Unknown error";
 }
 
 /** The diff classes the stylesheet knows; anything else renders as unchanged. */
@@ -389,6 +408,9 @@ const CSS = `
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.28);
   /* Fixed height: the panel never resizes between completions. */
   height: var(--betterprompt-panel-height, 50vh);
+  /* Never too short for a page of three rows, in a small window or with a
+     small configured height; capped so it cannot take the whole window. */
+  min-height: min(${PANEL_MIN_HEIGHT}px, 80vh);
   overflow: hidden;
   /* Both sizes are explicit, so the panel can be a size container: a taller
      panel gives the prompt box a second line (see the container query). */
@@ -2029,6 +2051,12 @@ export default Plugin.define({
       edited: boolean;
       /** The box's current selection, tracked from input/select events. */
       selection: { start: number; end: number };
+      /**
+       * The user typed in the box, clicked into it or selected text in it.
+       * A request gives the box focus by itself, and until the user takes it
+       * up the arrow keys still drive the suggestion list (see boxPanelKey).
+       */
+      touched?: boolean;
     };
     const [promptBox, setPromptBox] = createSignal<
       PromptBoxState | undefined
@@ -2183,6 +2211,7 @@ export default Plugin.define({
               undo: [...box.undo.slice(-49), box.draft],
               draft: value,
               edited: true,
+              touched: true,
               selection: selection ?? box.selection,
             },
       );
@@ -2190,7 +2219,23 @@ export default Plugin.define({
 
     /** Track the box's selection without touching its text or undo history. */
     function selectPrompt(selection: { start: number; end: number }) {
-      setPromptBox((box) => (box === undefined ? box : { ...box, selection }));
+      setPromptBox((box) =>
+        box === undefined
+          ? box
+          : {
+              ...box,
+              selection,
+              // Selecting a span is the user working in the box.
+              touched: box.touched || selection.end > selection.start,
+            },
+      );
+    }
+
+    /** A click in the box: from here on its arrow keys move its caret. */
+    function touchPrompt() {
+      setPromptBox((box) =>
+        box === undefined || box.touched ? box : { ...box, touched: true },
+      );
     }
 
     /** The box's selection when it covers text, else undefined. */
@@ -2707,6 +2752,15 @@ export default Plugin.define({
     }
 
     function closePanel() {
+      // The panel takes its focused field (the prompt box or the preview
+      // editor) away with it, which would leave the keyboard on the page
+      // body, where no BetterPrompt chord is served. Read the focus before
+      // the panel goes and hand it back to the composer after.
+      const active = focusedElement();
+      const hadFocus =
+        panelElement !== undefined &&
+        active !== undefined &&
+        panelElement.contains(active);
       sequence++;
       combineToken++;
       inFlight?.abort();
@@ -2729,6 +2783,7 @@ export default Plugin.define({
         stopped: false,
         discarded: [],
       }));
+      if (hadFocus) composer()?.focus();
     }
 
     /**
@@ -3629,10 +3684,7 @@ export default Plugin.define({
       } catch (error) {
         // An aborted or superseded request is not a failure.
         if (id !== sequence || controller.signal.aborted) return;
-        recordFailure(
-          error instanceof Error ? error.message : String(error),
-          auto,
-        );
+        recordFailure(errorText(error), auto);
       } finally {
         if (inFlight === controller) inFlight = undefined;
       }
@@ -4422,18 +4474,82 @@ export default Plugin.define({
       void request(mode);
     }
 
+    /**
+     * The keys the panel serves while the prompt box has focus. A manual
+     * request focuses the box by itself, so the keys the bar and the legend
+     * name must keep working from there:
+     *
+     * - `+` / `-` change the count a confirmation asks for, and grow or
+     *   shrink a multi-selection. Both are questions the bar is asking; the
+     *   box's Enter and Esc already answer them.
+     * - The arrows select and page the suggestions until the user takes the
+     *   box up (types, clicks or selects in it). After that they move its
+     *   caret, like any other key typed there.
+     *
+     * Returns true when the key was served.
+     */
+    function boxPanelKey(event: KeyboardEvent): boolean {
+      if (event.ctrlKey || event.metaKey || event.altKey) return false;
+      const key = event.key;
+      const state = untrack(panel);
+      const delta =
+        key === "+" || key === "=" ? 1 : key === "-" || key === "_" ? -1 : 0;
+      if (delta !== 0) {
+        if (state.confirm) {
+          adjustConfirmCount(delta);
+          return true;
+        }
+        if (
+          !state.loading &&
+          state.confirmAccept === undefined &&
+          state.selected.length > 1
+        ) {
+          adjustSelection(delta);
+          return true;
+        }
+        return false;
+      }
+      if (
+        event.shiftKey ||
+        (key !== "ArrowDown" &&
+          key !== "ArrowUp" &&
+          key !== "ArrowLeft" &&
+          key !== "ArrowRight")
+      )
+        return false;
+      if (
+        !state.open ||
+        state.confirm ||
+        state.confirmAccept !== undefined ||
+        visibleIndices(state).length === 0
+      )
+        return false;
+      const box = untrack(promptBox);
+      if (!box || box.touched) return false;
+      if (key === "ArrowDown") move(1);
+      else if (key === "ArrowUp") move(-1);
+      else if (key === "ArrowRight") flipPage(1);
+      else flipPage(-1);
+      return true;
+    }
+
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229)
         return;
-      // Keys typed in the prompt box belong to it: arrows move its caret,
-      // Enter replaces the prompt and Esc discards it (its own handler does
-      // that). Never navigate suggestions from inside the box.
+      // Keys typed in the prompt box belong to it: Enter replaces the prompt
+      // and Esc discards it (its own handler does that), and everything else
+      // is typing. The exceptions are the panel keys in boxPanelKey.
       if (
         promptInput !== undefined &&
         event.target instanceof Node &&
         promptInput.contains(event.target)
-      )
+      ) {
+        if (boxPanelKey(event)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
         return;
+      }
       // The preview editor owns its keys too. Enter and Esc are served here,
       // on `window`, before the host keymap can run the commands bound to
       // them; Shift+Enter and everything else is plain typing.
@@ -5618,6 +5734,7 @@ export default Plugin.define({
                           rows={2}
                           spellcheck={false}
                           value={box().draft}
+                          onPointerDown={() => touchPrompt()}
                           onInput={(event) =>
                             editPrompt(event.currentTarget.value, {
                               start: event.currentTarget.selectionStart,
@@ -5851,8 +5968,8 @@ export default Plugin.define({
                       <button
                         type="button"
                         class="betterprompt-stepper-button"
-                        aria-label="Fewer suggestions"
-                        title="Fewer suggestions"
+                        aria-label="Fewer suggestions per request"
+                        title="Fewer suggestions per request"
                         disabled={countFor() <= 1}
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={() => stepCount(-1)}
@@ -5863,8 +5980,8 @@ export default Plugin.define({
                       <button
                         type="button"
                         class="betterprompt-stepper-button"
-                        aria-label="More suggestions"
-                        title="More suggestions"
+                        aria-label="More suggestions per request"
+                        title="More suggestions per request"
                         disabled={countFor() >= 6}
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={() => stepCount(1)}
@@ -6388,8 +6505,8 @@ export default Plugin.define({
                     type="button"
                     class="betterprompt-stepper-button"
                     tabIndex={-1}
-                    aria-label="Fewer suggestions"
-                    title="Fewer suggestions (-)"
+                    aria-label="Fewer suggestions for this prompt"
+                    title="Fewer suggestions for this prompt (-)"
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => adjustConfirmCount(-1)}
                   >
@@ -6403,8 +6520,8 @@ export default Plugin.define({
                     type="button"
                     class="betterprompt-stepper-button"
                     tabIndex={-1}
-                    aria-label="More suggestions"
-                    title="More suggestions (+)"
+                    aria-label="More suggestions for this prompt"
+                    title="More suggestions for this prompt (+)"
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => adjustConfirmCount(1)}
                   >
@@ -6497,7 +6614,7 @@ export default Plugin.define({
         } catch (error) {
           setPull({
             state: "error",
-            error: error instanceof Error ? error.message : String(error),
+            error: errorText(error),
           });
         }
       };
@@ -6873,7 +6990,7 @@ export default Plugin.define({
             <ui.SettingsRow
               id="panel-height"
               title="Completion panel height"
-              description="Fixed height of the completion panel: 50vh is half the screen, and the preview scrolls inside it. Accepts any CSS length. Set panelHeight in opencode.json to persist."
+              description="Fixed height of the completion panel: 50vh is half the screen, and the preview scrolls inside it. Accepts any CSS length; the panel is never shorter than three suggestion rows need. Set panelHeight in opencode.json to persist."
             >
               <ui.TextInput
                 label="Panel height"

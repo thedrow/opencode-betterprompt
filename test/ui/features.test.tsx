@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import plugin from "../../src/gui.tsx";
+import plugin, { errorText } from "../../src/gui.tsx";
 import { HOTKEYS } from "../../src/hotkeys.ts";
 import { polishSuggestion, type Finding } from "../../src/proselint.ts";
 
@@ -1593,10 +1593,12 @@ describe("BetterPrompt features", () => {
       );
       expect(count?.textContent).toContain("2 suggestions");
       expect(
-        count?.querySelector('[aria-label="Fewer suggestions"]'),
+        count?.querySelector(
+          '[aria-label="Fewer suggestions for this prompt"]',
+        ),
       ).not.toBeNull();
       expect(
-        count?.querySelector('[aria-label="More suggestions"]'),
+        count?.querySelector('[aria-label="More suggestions for this prompt"]'),
       ).not.toBeNull();
     });
 
@@ -5289,7 +5291,7 @@ describe("BetterPrompt features", () => {
         "off",
       );
       const plus = current.container.querySelector<HTMLButtonElement>(
-        '.betterprompt-stepper-button[aria-label="More suggestions"]',
+        '.betterprompt-stepper-button[aria-label="More suggestions per request"]',
       );
       plus?.click();
       expect(
@@ -5531,11 +5533,13 @@ describe("BetterPrompt features", () => {
       ).not.toBeNull();
     });
 
-    it("lets the arrows edit the prompt instead of navigating suggestions", async () => {
+    it("lets the arrows edit the prompt instead of navigating suggestions once the box is clicked", async () => {
       const current = await open();
       current.run("next-suggestion");
       const input = promptInput(current);
       if (!input) throw new Error("the prompt box did not render");
+      // A click is the user taking the box up: its arrows are caret keys now.
+      input.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
       const event = new KeyboardEvent("keydown", {
         key: "ArrowDown",
         bubbles: true,
@@ -6977,6 +6981,442 @@ describe("BetterPrompt features", () => {
 
         expect(box(current).value).toBe("combined by the model");
         expect(document.activeElement).toBe(input);
+      });
+    });
+
+    describe("keys and focus in the real app", () => {
+      // In the desktop app a manual request really moves the keyboard into
+      // the prompt box, so every key below is pressed there, not on the
+      // document as the older tests do.
+      const pressIn = (
+        current: Behavior,
+        key: string,
+        init: KeyboardEventInit = {},
+      ) => current.press(key, init, box(current));
+
+      const pageLabel = (current: Behavior) =>
+        textOf(current.container, ".betterprompt-page-indicator");
+
+      const activeRow = (current: Behavior) =>
+        textOf(
+          current.container,
+          ".betterprompt-card-active .betterprompt-index",
+        );
+
+      const many = Array.from(
+        { length: 7 },
+        (_, index) => `${BASE} option ${index + 1}.`,
+      );
+
+      it("pages and selects with the arrows while the focused box is untouched", async () => {
+        const current = await open(many);
+        expect(document.activeElement).toBe(box(current));
+        expect(pageLabel(current)).toBe("Page 1 / 3");
+
+        const right = pressIn(current, "ArrowRight");
+        expect(right.defaultPrevented).toBe(true);
+        expect(pageLabel(current)).toBe("Page 2 / 3");
+        pressIn(current, "ArrowRight");
+        pressIn(current, "ArrowRight");
+        expect(pageLabel(current)).toBe("Page 3 / 3");
+        const left = pressIn(current, "ArrowLeft");
+        expect(left.defaultPrevented).toBe(true);
+        expect(pageLabel(current)).toBe("Page 2 / 3");
+
+        // Down picks the first row of the page on screen, Up moves back.
+        const down = pressIn(current, "ArrowDown");
+        expect(down.defaultPrevented).toBe(true);
+        expect(activeRow(current)).toBe("4");
+        pressIn(current, "ArrowDown");
+        expect(activeRow(current)).toBe("5");
+        pressIn(current, "ArrowUp");
+        expect(activeRow(current)).toBe("4");
+        // The box text and the composer are untouched by any of it.
+        expect(box(current).value).toBe(BASE);
+        expect(current.setText).not.toHaveBeenCalled();
+      });
+
+      it("leaves the arrows to the caret once the user types, clicks or selects in the box", async () => {
+        for (const take of [
+          (input: HTMLTextAreaElement) => type(input, `${BASE} today`),
+          (input: HTMLTextAreaElement) =>
+            input.dispatchEvent(
+              new MouseEvent("pointerdown", { bubbles: true }),
+            ),
+          (input: HTMLTextAreaElement) => {
+            input.setSelectionRange(3, 8);
+            input.dispatchEvent(new Event("select", { bubbles: true }));
+          },
+        ]) {
+          const current = await open(many);
+          take(box(current));
+          for (const key of [
+            "ArrowRight",
+            "ArrowLeft",
+            "ArrowDown",
+            "ArrowUp",
+          ]) {
+            const event = pressIn(current, key);
+            expect(event.defaultPrevented, key).toBe(false);
+          }
+          expect(pageLabel(current)).toBe("Page 1 / 3");
+          expect(activeRow(current)).toBe("");
+          current.dispose();
+          behavior = undefined;
+        }
+      });
+
+      it("keeps modified arrows and every other key for the box", async () => {
+        const current = await open(many);
+        for (const [key, init] of [
+          ["ArrowRight", { shiftKey: true }],
+          ["ArrowLeft", { ctrlKey: true }],
+          ["Home", {}],
+          ["a", {}],
+          ["+", { shiftKey: true }],
+          ["-", {}],
+        ] as Array<[string, KeyboardEventInit]>) {
+          const event = pressIn(current, key, init);
+          expect(event.defaultPrevented, key).toBe(false);
+        }
+        expect(pageLabel(current)).toBe("Page 1 / 3");
+      });
+
+      it("changes the confirmation count with + and - typed in the focused box", async () => {
+        behavior = createBehavior();
+        behavior.setText(BASE);
+        behavior.run("complete-prompt");
+        await flush();
+        const current = behavior;
+        expect(document.activeElement).toBe(box(current));
+        const count = () =>
+          textOf(current.container, ".betterprompt-confirm-count");
+        expect(count()).toContain("2 suggestions");
+
+        // "+" is Shift+"=" on most layouts.
+        const plus = pressIn(current, "+", { shiftKey: true });
+        expect(plus.defaultPrevented).toBe(true);
+        expect(count()).toContain("3 suggestions");
+        for (let i = 0; i < 8; i++) pressIn(current, "+", { shiftKey: true });
+        expect(count()).toContain("6 suggestions");
+        const minus = pressIn(current, "-");
+        expect(minus.defaultPrevented).toBe(true);
+        expect(count()).toContain("5 suggestions");
+        // The keys never reach the prompt text.
+        expect(box(current).value).toBe(BASE);
+
+        current.run("accept-suggestion");
+        await flush();
+        expect(current.complete.mock.calls[0][0]).toMatchObject({
+          mode: "prompt",
+          count: 5,
+        });
+      });
+
+      it("grows and shrinks a multi-selection with + and - typed in the focused box", async () => {
+        const current = await open();
+        mark(current, 0);
+        mark(current, 2);
+        const marked = () =>
+          cards(current).map((card) =>
+            card.classList.contains("betterprompt-card-selected"),
+          );
+
+        const plus = pressIn(current, "+", { shiftKey: true });
+        expect(plus.defaultPrevented).toBe(true);
+        expect(marked()).toEqual([true, true, true]);
+        pressIn(current, "-");
+        expect(marked()).toEqual([true, false, true]);
+        expect(box(current).value).toBe(BASE);
+      });
+
+      it("hands the keyboard back to the composer when the panel closes under the focused box", async () => {
+        const current = await open();
+        expect(document.activeElement).toBe(box(current));
+        current.focus.mockClear();
+
+        current.run("dismiss-suggestion");
+
+        expect(
+          current.container.querySelector(".betterprompt-panel"),
+        ).toBeNull();
+        expect(current.focus).toHaveBeenCalledTimes(1);
+      });
+
+      it("hands the keyboard back when the close button closes the panel under the preview editor", async () => {
+        const current = await open();
+        const input = await openEditor(current);
+        expect(document.activeElement).toBe(input);
+        current.focus.mockClear();
+
+        current.container
+          .querySelector<HTMLButtonElement>('button[aria-label="Close"]')
+          ?.click();
+
+        expect(
+          current.container.querySelector(".betterprompt-panel"),
+        ).toBeNull();
+        expect(current.focus).toHaveBeenCalledTimes(1);
+      });
+
+      it("leaves the focus alone when the panel closes while the user is elsewhere", async () => {
+        const current = await open();
+        const elsewhere = document.createElement("textarea");
+        document.body.appendChild(elsewhere);
+        elsewhere.dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true }),
+        );
+        elsewhere.focus();
+        // The click outside dismissed the panel; the open one is a new batch.
+        current.run("complete-paragraph");
+        await flush();
+        elsewhere.dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true }),
+        );
+        elsewhere.focus();
+        expect(document.activeElement).toBe(elsewhere);
+        current.focus.mockClear();
+
+        current.run("dismiss-suggestion");
+
+        expect(current.focus).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(elsewhere);
+      });
+    });
+
+    describe("error text", () => {
+      // What the desktop host rejects an RPC with: a plain object.
+      const REJECTION = {
+        _tag: "RpcInternalError",
+        type: "rpc.internal",
+        message: "RPC call failed",
+      };
+
+      async function fail(error: unknown) {
+        behavior = createBehavior();
+        behavior.complete.mockRejectedValue(error);
+        behavior.setText(BASE);
+        behavior.run("complete-paragraph");
+        await flush();
+        return behavior;
+      }
+
+      it("shows the message of a rejection that is a plain object", async () => {
+        const current = await fail(REJECTION);
+
+        expect(statusLine(current)?.textContent).toBe(
+          "Generation failed · RPC call failed",
+        );
+        expect(
+          current.container
+            .querySelector(".betterprompt-error")
+            ?.getAttribute("title"),
+        ).toBe("RPC call failed");
+        expect(
+          textOf(
+            current.container,
+            ".betterprompt-state-error .betterprompt-state-detail",
+          ),
+        ).toContain("RPC call failed · Check `quickModel` / `smartModel`");
+        // The notice above the composer names it too.
+        expect(textOf(current.container, ".betterprompt-notice")).toContain(
+          "Completions unavailable: RPC call failed",
+        );
+        expect(current.container.textContent).not.toContain("[object");
+      });
+
+      it("never renders a thrown value as [object Object], whatever it is", async () => {
+        const cases: Array<[unknown, string]> = [
+          [new Error("529 overloaded"), "529 overloaded"],
+          ["plain string failure", "plain string failure"],
+          [{ code: 503, reason: "busy" }, '{"code":503,"reason":"busy"}'],
+          [{ message: "   " }, '{"message":"   "}'],
+          [{}, "Unknown error"],
+          [[], "Unknown error"],
+          [new Error(""), "Unknown error"],
+          ["", "Unknown error"],
+          [undefined, "Unknown error"],
+          [null, "Unknown error"],
+          [404, "404"],
+        ];
+        for (const [thrown, shown] of cases) {
+          expect(errorText(thrown), String(shown)).toBe(shown);
+          const current = await fail(thrown);
+          expect(
+            textOf(current.container, ".betterprompt-error"),
+            String(shown),
+          ).toBe(shown);
+          expect(current.container.textContent).not.toContain("[object");
+          current.dispose();
+          behavior = undefined;
+        }
+      });
+
+      it("shows an object rejection of the model download as its message", async () => {
+        behavior = createBehavior();
+        behavior.ollama.mockResolvedValue({ available: true, models: [] });
+        behavior.pull.mockRejectedValue(REJECTION);
+        const settings = behavior.renderSettings();
+        await flush();
+
+        button(settings, /Download/)?.click();
+        await flush();
+
+        expect(settings.textContent).toContain("RPC call failed");
+        expect(settings.textContent).not.toContain("[object");
+      });
+    });
+
+    describe("accessible names", () => {
+      const labels = (current: Behavior) =>
+        [
+          ...current.container.querySelectorAll<HTMLElement>(
+            ".betterprompt-panel button[aria-label]",
+          ),
+        ].map((item) => item.getAttribute("aria-label") ?? "");
+
+      it("names the two count steppers apart while a prompt confirmation is up", async () => {
+        behavior = createBehavior();
+        behavior.setText(BASE);
+        behavior.run("complete-prompt");
+        await flush();
+        const current = behavior;
+
+        // Both steppers are on screen: the per-request count in the control
+        // strip and the one-off count in the confirmation bar.
+        const strip = current.container.querySelector(".betterprompt-stepper");
+        const confirm = current.container.querySelector(
+          ".betterprompt-confirm-count",
+        );
+        const names = (root: Element | null) =>
+          [...(root?.querySelectorAll("button") ?? [])].map((item) =>
+            item.getAttribute("aria-label"),
+          );
+        expect(names(strip)).toEqual([
+          "Fewer suggestions per request",
+          "More suggestions per request",
+        ]);
+        expect(names(confirm)).toEqual([
+          "Fewer suggestions for this prompt",
+          "More suggestions for this prompt",
+        ]);
+        for (const name of [...names(strip), ...names(confirm)])
+          expect(
+            current.container.querySelectorAll(`button[aria-label="${name}"]`),
+            String(name),
+          ).toHaveLength(1);
+
+        // Each one drives its own count.
+        const count = () =>
+          textOf(current.container, ".betterprompt-confirm-count");
+        const perRequest = () =>
+          textOf(current.container, ".betterprompt-stepper output");
+        current.container
+          .querySelector<HTMLButtonElement>(
+            'button[aria-label="More suggestions for this prompt"]',
+          )
+          ?.click();
+        expect(count()).toContain("3 suggestions");
+        expect(perRequest()).toBe("2");
+      });
+
+      it("gives no two labelled buttons the same name in any state", async () => {
+        const unique = (current: Behavior, state: string) => {
+          const all = labels(current);
+          expect(all.length, state).toBeGreaterThan(0);
+          expect(
+            all.filter((name, at) => all.indexOf(name) !== at),
+            state,
+          ).toEqual([]);
+        };
+
+        const current = await open();
+        unique(current, "suggestions");
+        mark(current, 0);
+        mark(current, 1);
+        unique(current, "multi-select");
+        current.dispose();
+
+        const empty = await open([]);
+        unique(empty, "no results");
+        empty.dispose();
+
+        behavior = createBehavior();
+        behavior.complete.mockRejectedValueOnce(new Error("boom"));
+        behavior.setText(BASE);
+        behavior.run("complete-paragraph");
+        await flush();
+        unique(behavior, "error");
+        behavior.run("complete-prompt");
+        await flush();
+        unique(behavior, "paid confirm");
+        behavior.run("increase-effort");
+        behavior.run("increase-effort");
+        behavior.run("complete-prompt");
+        await flush();
+        expect(bar(behavior).title).toBe("Complete the entire prompt?");
+        unique(behavior, "confirm");
+      });
+    });
+
+    describe("page size in a short window", () => {
+      it("keeps the panel tall enough for a page of three rows", async () => {
+        const current = await open();
+        const panel = rule(current, ".betterprompt-panel");
+        // The configured height stays; the floor only catches a short window
+        // or a small configured height, and never takes the whole window.
+        expect(panel).toContain(
+          "height: var(--betterprompt-panel-height, 50vh)",
+        );
+        expect(panel).toContain("min-height: min(440px, 80vh)");
+        expect(panel).toContain("box-sizing: border-box");
+
+        // What the floor has to hold, from the measured desktop layout: the
+        // border, the header, the composer row, the utility row and the bar,
+        // then the list's padding, heading and gap, then three rows.
+        const chrome = 2 + 52 + 106 + 57 + 46;
+        const list = 16 + 20 + 6;
+        const css = stylesheet(current);
+        const row = Number(/--bp-row-height: (\d+)px/.exec(css)?.[1]);
+        const gap = Number(/--bp-row-gap: (\d+)px/.exec(css)?.[1]);
+        expect(row).toBe(40);
+        expect(gap).toBe(6);
+        const rows = (height: number) =>
+          Math.floor((height - chrome - list + gap) / (row + gap));
+        expect(rows(440)).toBe(3);
+        // Half of a 763px window, the size the desktop suite runs at, held
+        // one row before the floor.
+        expect(rows(382)).toBe(1);
+      });
+
+      it("shows as many rows as the list measures, down to one", async () => {
+        const current = await open([FIRST, SECOND, THIRD]);
+        const list = current.container.querySelector(".betterprompt-cards");
+        if (!list) throw new Error("the panel has no suggestion list");
+        const measure = async (height: number) => {
+          Object.defineProperty(list, "clientHeight", {
+            configurable: true,
+            get: () => height,
+          });
+          window.dispatchEvent(new Event("resize"));
+          await flush();
+          return cards(current).length;
+        };
+
+        // 77px is what half of a 763px window left the list: one row.
+        expect(await measure(77)).toBe(1);
+        expect(textOf(current.container, ".betterprompt-page-indicator")).toBe(
+          "Page 1 / 3",
+        );
+        // A list too short for a single row still shows one.
+        expect(await measure(12)).toBe(1);
+        // No layout at all keeps the page it had instead of dropping to zero.
+        expect(await measure(0)).toBe(1);
+        // The floor's 135px holds all three.
+        expect(await measure(135)).toBe(3);
+        expect(textOf(current.container, ".betterprompt-page-indicator")).toBe(
+          "Page 1 / 1",
+        );
       });
     });
 
