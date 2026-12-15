@@ -63,6 +63,11 @@ export type CorrectInput = {
   lang?: string;
   /** Per-request map-only choice from the settings page; overrides the option. */
   mapOnly?: boolean;
+  /**
+   * Per-request autocorrect state from the desktop window; overrides the
+   * option, because Alt+A can turn it on (or off) without editing the config.
+   */
+  enabled?: boolean;
 };
 
 export type CorrectOutput = {
@@ -239,6 +244,7 @@ export const Complete = Rpc.define({
           text: { type: "string" },
           lang: { type: "string" },
           mapOnly: { type: "boolean" },
+          enabled: { type: "boolean" },
         },
         required: ["text"],
       },

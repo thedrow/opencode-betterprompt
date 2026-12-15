@@ -528,6 +528,7 @@ describe("BetterPrompt features", () => {
         text: "zebra blorpt",
         lang: undefined,
         mapOnly: false,
+        enabled: true,
       });
       expect(behavior.setText).toHaveBeenCalledWith("zebra repaired");
     });
@@ -617,6 +618,97 @@ describe("BetterPrompt features", () => {
       behavior.run("toggle-autocorrect");
       behavior.press(" ");
       expect(behavior.setText).toHaveBeenCalledWith("the ");
+    });
+
+    it("stays off through the settings switch until it is turned back on", async () => {
+      behavior = createBehavior();
+      const settings = behavior.renderSettings();
+      await flush();
+
+      const toggle = settings.querySelector<HTMLInputElement>(
+        '[data-id="autocorrect"] input[type="checkbox"]',
+      );
+      expect(toggle?.checked).toBe(true);
+      if (!toggle) throw new Error("the autocorrect switch did not render");
+      toggle.checked = false;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+      expect(behavior.pill().label).toContain("autocorrect off");
+
+      behavior.setText(TYPO_THE);
+      behavior.setText.mockClear();
+      behavior.correct.mockClear();
+      behavior.press(" ");
+      expect(behavior.setText).not.toHaveBeenCalled();
+      expect(behavior.correct).not.toHaveBeenCalled();
+      expect(behavior.container.querySelector(".betterprompt-fix")).toBeNull();
+
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+      behavior.setText(TYPO_THE);
+      behavior.press(" ");
+      expect(behavior.setText).toHaveBeenLastCalledWith("the ");
+    });
+
+    it("keeps autocorrect: false off when the switch turns it on and off", async () => {
+      behavior = createBehavior({ autocorrect: false });
+      const settings = behavior.renderSettings();
+      await flush();
+
+      const toggle = settings.querySelector<HTMLInputElement>(
+        '[data-id="autocorrect"] input[type="checkbox"]',
+      );
+      expect(toggle?.checked).toBe(false);
+      if (!toggle) throw new Error("the autocorrect switch did not render");
+
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+      behavior.setText(TYPO_THE);
+      behavior.press(" ");
+      expect(behavior.setText).toHaveBeenLastCalledWith("the ");
+
+      toggle.checked = false;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+      behavior.setText(TYPO_THE);
+      behavior.setText.mockClear();
+      behavior.correct.mockClear();
+      behavior.press(" ");
+      expect(behavior.setText).not.toHaveBeenCalled();
+      expect(behavior.correct).not.toHaveBeenCalled();
+      expect(behavior.container.querySelector(".betterprompt-fix")).toBeNull();
+    });
+
+    it("drops a server correction that arrives after autocorrect is turned off", async () => {
+      behavior = createBehavior();
+      let resolveCorrect!: (value: { text: string } | undefined) => void;
+      behavior.correct.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveCorrect = resolve;
+          }),
+      );
+      behavior.setText("zebra blorpt");
+      behavior.press(" ");
+      expect(behavior.correct).toHaveBeenCalledTimes(1);
+
+      behavior.run("toggle-autocorrect");
+      resolveCorrect({ text: "zebra repaired" });
+      await flush();
+
+      expect(behavior.setText).not.toHaveBeenCalledWith("zebra repaired");
+      expect(behavior.container.querySelector(".betterprompt-fix")).toBeNull();
+    });
+
+    it("hides the correction notice when autocorrect is turned off", () => {
+      behavior = createBehavior();
+      behavior.setText(TYPO_THE);
+      behavior.press(" ");
+      expect(
+        behavior.container.querySelector(".betterprompt-fix"),
+      ).not.toBeNull();
+
+      behavior.run("toggle-autocorrect");
+
+      expect(behavior.container.querySelector(".betterprompt-fix")).toBeNull();
     });
 
     it("restores what was typed on Backspace right after a correction", () => {
@@ -3781,6 +3873,7 @@ describe("BetterPrompt features", () => {
         text: "zebra blorpt",
         lang: undefined,
         mapOnly: true,
+        enabled: true,
       });
     });
 

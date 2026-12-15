@@ -173,6 +173,7 @@ systemctl
 terraform
 tig
 tmux
+tuist
 uv
 vim
 wget

@@ -282,6 +282,26 @@ test("the plugin corrects text through a real headless OpenCode server", async (
       .output?.text,
     "I received the message",
   );
+  // A window that turned autocorrect off says so per request: the server
+  // returns the text exactly as sent, and turning it back on corrects again.
+  assert.equal(
+    (
+      await call("correct", {
+        text: `I ${TYPO_RECEIVED} ${TYPO_THE} message`,
+        enabled: false,
+      })
+    ).output?.text,
+    `I ${TYPO_RECEIVED} ${TYPO_THE} message`,
+  );
+  assert.equal(
+    (
+      await call("correct", {
+        text: `I ${TYPO_RECEIVED} ${TYPO_THE} message`,
+        enabled: true,
+      })
+    ).output?.text,
+    "I received the message",
+  );
   // A non-ASCII character elsewhere on the line does not disable the
   // dictionary, and a non-ASCII word is never partially rewritten.
   assert.equal(

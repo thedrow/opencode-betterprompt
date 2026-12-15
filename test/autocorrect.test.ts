@@ -252,6 +252,30 @@ test("leaves allow-listed product, project and CLI names alone", () => {
   );
 });
 
+test("leaves Tuist alone while twist stays a real word", () => {
+  const twisting: SpellSuggestions = (line) => {
+    const result = new Map<number, string[]>();
+    const index = line.toLowerCase().indexOf("tuist");
+    if (index >= 0) result.set(index, ["twist"]);
+    return result;
+  };
+  // Without the allow list the dictionary rewrites the developer tool...
+  assert.equal(autocorrectText("tuist", { suggest: twisting }), "twist");
+  // ...and the shipped allow list keeps it, alone and dotted.
+  assert.equal(
+    autocorrectText("tuist tuist.dev", {
+      suggest: twisting,
+      allow: shippedAllow(),
+    }),
+    "tuist tuist.dev",
+  );
+  // "twist" is an ordinary word and stays one.
+  assert.equal(
+    autocorrectText("twist", { suggest: twisting, allow: shippedAllow() }),
+    "twist",
+  );
+});
+
 test("leaves technical vocabulary from the compiled dictionary alone", () => {
   const guessing: SpellSuggestions = (line) => {
     const result = new Map<number, string[]>();

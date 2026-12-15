@@ -431,6 +431,13 @@ export default Plugin.define({
       correct: async (input) => {
         const request = input as CorrectInput;
         if (!request || typeof request.text !== "string") return { text: "" };
+        // The desktop window sends its live toggle; a bare RPC call falls
+        // back to the configured option. Off means the text comes back as-is.
+        const enabled =
+          typeof request.enabled === "boolean"
+            ? request.enabled
+            : ctx.options?.autocorrect !== false;
+        if (!enabled) return { text: request.text };
         const corrected = autocorrectText(request.text, {
           allow,
           lang: typeof request.lang === "string" ? request.lang : lang,

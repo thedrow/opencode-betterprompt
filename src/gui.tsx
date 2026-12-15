@@ -979,6 +979,12 @@ export default Plugin.define({
     /** The last automatic correction, kept so Backspace or Ctrl+Z can undo it. */
     let pendingCorrection:
       { before: string; after: string; words: string[] } | undefined;
+    /**
+     * Bumped whenever autocorrect is toggled or the chat changes. A server
+     * correction is asynchronous, and its answer must not land after the user
+     * turned autocorrect off (or moved to another chat) in the meantime.
+     */
+    let correctionGeneration = 0;
     /** The text the red fix notice was shown for; the next edit hides it. */
     let fixShownFor: string | undefined;
     let fixTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1049,8 +1055,12 @@ export default Plugin.define({
 
     /** The switch and Alt+A share this, so both always show the same state. */
     function setAutocorrect(enabled: boolean) {
+      if (enabled !== autocorrectEnabled()) correctionGeneration++;
       setAutocorrectEnabled(enabled);
       pendingCorrection = undefined;
+      // The red "Autocorrected" notice belongs to autocorrect; it must not
+      // outlive the switch that just turned autocorrect off.
+      if (!enabled) clearFix();
       flash(`Autocorrect ${enabled ? "on" : "off"}`);
     }
 
@@ -1143,6 +1153,8 @@ export default Plugin.define({
       dismissed = false;
       suppressText = undefined;
       pendingCorrection = undefined;
+      // An in-flight correction belongs to the chat it was asked in.
+      correctionGeneration++;
       clearFix();
       clearCache();
       if (timer) {
@@ -2269,6 +2281,7 @@ export default Plugin.define({
           text,
           lang,
           mapOnly: mapOnly(),
+          enabled: autocorrectEnabled(),
         })) as CorrectOutput;
         return typeof result?.text === "string" ? result.text : undefined;
       } catch {
@@ -2296,6 +2309,7 @@ export default Plugin.define({
     function applyCorrection(key: string, event?: KeyboardEvent) {
       if (!autocorrectEnabled()) return;
       if (subagentSession()) return;
+      const generation = correctionGeneration;
       const found = correctionTarget();
       if (!found) return;
       const { target, text } = found;
@@ -2329,6 +2343,10 @@ export default Plugin.define({
       // that, so never apply its answer here either.
       if (inCode(text, wordStart, wordStart + word.length)) return;
       const applyWord = (fixedWord: string | undefined) => {
+        // The answer may arrive after the switch was turned off or the chat
+        // changed: never apply it then.
+        if (!autocorrectEnabled() || generation !== correctionGeneration)
+          return;
         if (!fixedWord || fixedWord === word) return;
         const current = composer();
         if (!current) return;
@@ -2353,6 +2371,8 @@ export default Plugin.define({
       }
       void correctOnServer(text).then((fixed) => {
         if (fixed === undefined) return;
+        if (!autocorrectEnabled() || generation !== correctionGeneration)
+          return;
         const fixedWord = WORD_END.exec(fixed)?.[0];
         cacheCorrection(word, fixedWord);
         applyWord(fixedWord);
