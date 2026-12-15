@@ -78,6 +78,25 @@ test("mentions the earlier suggestion when refining", () => {
   assert.match(prompt, /Fix the parser/);
 });
 
+test("focuses suggestions on the selected span while keeping the full context", () => {
+  const prompt = buildCompletionPrompt({
+    mode: "paragraph",
+    text: "Fix the parser bug in the lexer, then rerun the tests.",
+    selection: "parser bug",
+    count: 2,
+  });
+  assert.match(prompt, /SELECTED SPAN/);
+  assert.match(prompt, /parser bug/);
+  assert.match(prompt, /replaces exactly that span/);
+  // The full text is still there: the selection is not sent alone.
+  assert.match(
+    prompt,
+    /Fix the parser bug in the lexer, then rerun the tests\./,
+  );
+  // The whole-prompt rule gives way to the span replacement rule.
+  assert.doesNotMatch(prompt, /ENTIRE resulting prompt text/);
+});
+
 test("computes the new part of a word completion", () => {
   assert.equal(completionDelta("I rec", "I receive"), "eive");
   assert.equal(completionDelta("same", "same"), "");

@@ -77,6 +77,12 @@ type PanelState = {
   selected: number[];
   /** The composer text the suggestions were requested for. */
   base: string;
+  /**
+   * The selected span of `base` the request was made for, when the request
+   * came from a selection in the prompt box. Accepting replaces this range
+   * instead of the composer text.
+   */
+  selection?: { start: number; end: number };
   /** The model that answered, after any fallback. */
   model?: CompletionModel;
   /** When the request started, for the elapsed-time display. */
@@ -631,6 +637,36 @@ const CSS = `
 .betterprompt-prompt-input:focus {
   border-color: #4c8dff;
   box-shadow: 0 0 0 1px #4c8dff;
+}
+/* The prompt box and its ghost share one field: the mirror sits exactly over
+   the textarea's text so the grey suggestion lands right after the selection
+   (or at the end) without ever being editable. */
+.betterprompt-prompt-field {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.betterprompt-prompt-field .betterprompt-prompt-input { flex: 1 1 auto; }
+.betterprompt-prompt-mirror {
+  position: absolute;
+  inset: 1px;
+  padding: 4px 7px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  color: transparent;
+}
+.betterprompt-prompt-ghost {
+  color: color-mix(in srgb, CanvasText 45%, transparent);
+  font-style: italic;
+  border-radius: 3px;
+  background: color-mix(in srgb, CanvasText 7%, transparent);
 }
 .betterprompt-prompt-actions {
   display: inline-flex;
@@ -1279,6 +1315,8 @@ export default Plugin.define({
       undo: string[];
       /** The user typed in the box; composer edits no longer overwrite it. */
       edited: boolean;
+      /** The box's current selection, tracked from input/select events. */
+      selection: { start: number; end: number };
     };
     const [promptBox, setPromptBox] = createSignal<
       PromptBoxState | undefined
@@ -1299,8 +1337,13 @@ export default Plugin.define({
       if (!promptInput) return;
       promptFocus = false;
       promptInput.focus();
-      const end = promptInput.value.length;
-      promptInput.setSelectionRange(end, end);
+      // A hotkey pressed with text selected must keep that selection: it is
+      // the span the completion is about.
+      const start = promptInput.selectionStart ?? 0;
+      const end = promptInput.selectionEnd ?? 0;
+      if (end > start) return;
+      const caret = promptInput.value.length;
+      promptInput.setSelectionRange(caret, caret);
     }
 
     function openPromptBox(focus = false) {
@@ -1308,10 +1351,12 @@ export default Plugin.define({
       // A box already open keeps the user's edits: a new request (from a
       // chord or a control) must not reset the draft under them.
       if (untrack(promptBox) === undefined) {
+        const draft = composer()?.text() ?? "";
         setPromptBox({
-          draft: composer()?.text() ?? "",
+          draft,
           undo: [],
           edited: false,
+          selection: { start: draft.length, end: draft.length },
         });
       }
       if (focus) focusPromptInput();
@@ -1322,16 +1367,25 @@ export default Plugin.define({
      * with the panel; focus goes back to the composer.
      */
     function resetPromptBox(focusComposer = true) {
+      const draft = untrack(panel).open ? (composer()?.text() ?? "") : "";
       setPromptBox(
         untrack(panel).open
-          ? { draft: composer()?.text() ?? "", undo: [], edited: false }
+          ? {
+              draft,
+              undo: [],
+              edited: false,
+              selection: { start: draft.length, end: draft.length },
+            }
           : undefined,
       );
       if (focusComposer) composer()?.focus();
     }
 
     /** Edit the draft, keeping one undo step per change. */
-    function editPrompt(value: string) {
+    function editPrompt(
+      value: string,
+      selection?: { start: number; end: number },
+    ) {
       setPromptBox((box) =>
         box === undefined
           ? box
@@ -1340,8 +1394,21 @@ export default Plugin.define({
               undo: [...box.undo.slice(-49), box.draft],
               draft: value,
               edited: true,
+              selection: selection ?? box.selection,
             },
       );
+    }
+
+    /** Track the box's selection without touching its text or undo history. */
+    function selectPrompt(selection: { start: number; end: number }) {
+      setPromptBox((box) => (box === undefined ? box : { ...box, selection }));
+    }
+
+    /** The box's selection when it covers text, else undefined. */
+    function selectedSpan(): { start: number; end: number } | undefined {
+      const box = untrack(promptBox);
+      if (!box || box.selection.end <= box.selection.start) return undefined;
+      return box.selection;
     }
 
     /** Step back through the draft's own history (Ctrl+Z in the box). */
@@ -1349,12 +1416,47 @@ export default Plugin.define({
       const box = untrack(promptBox);
       if (!box || box.undo.length === 0) return;
       const previous = box.undo[box.undo.length - 1];
-      setPromptBox({ ...box, draft: previous, undo: box.undo.slice(0, -1) });
+      setPromptBox({
+        ...box,
+        draft: previous,
+        undo: box.undo.slice(0, -1),
+        selection: { start: previous.length, end: previous.length },
+      });
       // The DOM value updates after this handler; move the caret once it has.
       queueMicrotask(() => {
         const end = previous.length;
         promptInput?.setSelectionRange(end, end);
       });
+    }
+
+    /**
+     * Put a suggestion where it belongs in the box: over the selected span
+     * when the request was made for one, undoable with the box's own history.
+     * Returns false when there is no box to edit.
+     */
+    function applyToPromptBox(
+      suggestion: string,
+      selection: { start: number; end: number },
+    ): boolean {
+      const box = untrack(promptBox);
+      if (!box) return false;
+      const start = Math.max(0, Math.min(selection.start, box.draft.length));
+      const end = Math.max(start, Math.min(selection.end, box.draft.length));
+      const next =
+        box.draft.slice(0, start) + suggestion + box.draft.slice(end);
+      const caret = start + suggestion.length;
+      setPromptBox({
+        ...box,
+        undo: [...box.undo.slice(-49), box.draft],
+        draft: next,
+        edited: true,
+        selection: { start: caret, end: caret },
+      });
+      queueMicrotask(() => {
+        promptInput?.focus();
+        promptInput?.setSelectionRange(caret, caret);
+      });
+      return true;
     }
 
     /**
@@ -1833,8 +1935,9 @@ export default Plugin.define({
       entry: CacheEntry,
       mode: CompletionMode,
       auto: boolean,
+      text = composer()?.text() ?? "",
     ): boolean {
-      const current = composer()?.text() ?? "";
+      const current = text;
       if (normalizePrompt(current) !== entry.prompt) return false;
       if (timer) {
         clearTimeout(timer);
@@ -1872,7 +1975,7 @@ export default Plugin.define({
       paid?: boolean,
     ): boolean {
       const entry = cacheLookup(text, mode, auto, paid);
-      return entry ? serveCache(entry, mode, auto) : false;
+      return entry ? serveCache(entry, mode, auto, text) : false;
     }
 
     /** The cache RPC methods; older server parts may not implement them. */
@@ -2204,8 +2307,22 @@ export default Plugin.define({
       // A subagent's prompt is written by the agent that spawned it: leave it
       // exactly as generated.
       if (subagentSession()) return;
-      const text = target.text();
+      // The prompt box is the editor in front of the user: when it owns focus,
+      // its draft is the text to complete, and a selection in it is the span
+      // the suggestions are about. Otherwise the composer text is used.
+      const box = untrack(promptBox);
+      const boxFocused =
+        promptInput !== undefined && focusedElement() === promptInput;
+      const text = boxFocused && box ? box.draft : target.text();
       if (!text.trim()) return;
+      const span = boxFocused ? selectedSpan() : undefined;
+      const selectedText =
+        span && span.end <= text.length
+          ? text.slice(span.start, span.end)
+          : undefined;
+      const selection =
+        selectedText && selectedText.trim() ? selectedText : undefined;
+      const range = selection ? span : undefined;
 
       const auto = options.auto === true;
       setControlMode(mode);
@@ -2255,6 +2372,7 @@ export default Plugin.define({
           index: 0,
           selected: [],
           base: text,
+          selection: range,
           confirm: true,
           confirmPaid: !paid,
           discarded: [],
@@ -2282,6 +2400,10 @@ export default Plugin.define({
       const compactionActive =
         contextCompactionEnabled() &&
         text.length > contextCompactionThreshold();
+      // A selection is not part of the cache key: the same text with another
+      // span is a different request, so bypass the cache rather than risk
+      // serving a batch generated for a different span.
+      const selectionActive = range !== undefined;
 
       // This request supersedes everything older: an in-flight completion
       // was for the discarded text and must not answer for the new one.
@@ -2292,14 +2414,22 @@ export default Plugin.define({
       // A cached batch answers before any spinner or model call. The remote
       // store is consulted from medium effort upward, behind the same exact
       // prompt and settings check.
-      if (options.force !== true && !compactionActive) {
+      if (options.force !== true && !compactionActive && !selectionActive) {
         const local = freshCacheEntry(key);
-        if (local && serveCache(local, mode, auto)) return;
+        if (local && serveCache(local, mode, auto, text)) return;
         if (remoteCacheEnabled()) {
           const remote = await remoteCacheLookup(text, settings);
-          const current = composer()?.text() ?? "";
+          // The source may have changed while the remote store answered: the
+          // box draft when it owns focus, the composer text otherwise.
+          const latestBox = untrack(promptBox);
+          const stillFocused =
+            promptInput !== undefined && focusedElement() === promptInput;
+          const current =
+            stillFocused && latestBox
+              ? latestBox.draft
+              : (composer()?.text() ?? "");
           if (ticket !== sequence || current !== text) return;
-          if (remote && serveCache(remote, mode, auto)) {
+          if (remote && serveCache(remote, mode, auto, text)) {
             cache.set(key, remote);
             return;
           }
@@ -2319,6 +2449,7 @@ export default Plugin.define({
         index: 0,
         selected: [],
         base: text,
+        selection: range,
         startedAt,
         eta: estimate(mode),
         duration: undefined,
@@ -2336,6 +2467,7 @@ export default Plugin.define({
         const input: CompletionInput = {
           mode,
           text,
+          selection,
           count,
           hint,
           terse: terse(),
@@ -2384,7 +2516,7 @@ export default Plugin.define({
           notice,
           at: Date.now(),
         };
-        if (!compactionActive) {
+        if (!compactionActive && !selectionActive) {
           cache.set(key, entry);
           remoteCachePut(entry);
         }
@@ -2450,6 +2582,24 @@ export default Plugin.define({
           text,
           state.selected[0] ?? state.index,
         );
+        // A combined answer for a selected span replaces that span in the
+        // box, exactly like a single suggestion, and keeps the box's Undo.
+        if (state.selection && applyToPromptBox(text, state.selection)) {
+          setCombinePaid(false);
+          setPanel((now) => ({
+            ...now,
+            suggestions: [],
+            selected: [],
+            index: 0,
+            cached: false,
+            confirm: false,
+            confirmAccept: undefined,
+            confirmCombine: false,
+            selection: undefined,
+            discarded: [],
+          }));
+          return;
+        }
         suppressText = text;
         target.setText(text);
         target.focus();
@@ -2597,6 +2747,23 @@ export default Plugin.define({
       const suggestion = state.suggestions[index];
       if (!suggestion) return;
       recordFeedback("accept", state, suggestion, index);
+      // A suggestion made for a selected span goes back into the box, over
+      // that span, so the box's own Undo (and Ctrl+Z) can take it back. The
+      // panel stays open for exactly that: closing it would drop the undo.
+      if (state.selection && applyToPromptBox(suggestion, state.selection)) {
+        setPanel((now) => ({
+          ...now,
+          suggestions: [],
+          selected: [],
+          index: 0,
+          discarded: [],
+          confirmAccept: undefined,
+          confirmCombine: false,
+          selection: undefined,
+          cached: false,
+        }));
+        return;
+      }
       suppressText = suggestion;
       target.setText(suggestion);
       target.focus();
@@ -3617,6 +3784,26 @@ export default Plugin.define({
           ? recommendationReason(effort().name, indices.length, panel().base)
           : undefined;
       };
+      // The active suggestion as grey ghost text in the prompt box: right
+      // after the selected span when the request had one, else at the end.
+      // It is only drawn in the mirror, never written into the textarea.
+      const ghost = () => {
+        const suggestion = current();
+        const box = promptBox();
+        if (!suggestion || !box) return undefined;
+        if (panel().selection) return suggestion;
+        if (suggestion.startsWith(box.draft))
+          return suggestion.slice(box.draft.length) || undefined;
+        return suggestion;
+      };
+      const ghostAt = () => {
+        const box = promptBox();
+        if (!box) return 0;
+        const selection = panel().selection;
+        return selection
+          ? Math.max(0, Math.min(selection.end, box.draft.length))
+          : box.draft.length;
+      };
 
       const [tick, setTick] = createSignal(0);
       // The cards still on screen: discarded ones are hidden for this batch.
@@ -3804,65 +3991,96 @@ export default Plugin.define({
             <Show when={promptBox()}>
               {(box) => (
                 <div class="betterprompt-prompt">
-                  <textarea
-                    ref={(element) => {
-                      promptInput = element;
-                      // The ref runs before the field is in the document;
-                      // focus it once the current render has landed, and only
-                      // when this box was opened by an explicit action.
-                      if (!promptFocus) return;
-                      queueMicrotask(() => {
-                        if (promptInput !== element) return;
-                        focusPromptInput();
-                      });
-                    }}
-                    class="betterprompt-prompt-input"
-                    aria-label="Edit prompt before replacing the composer text"
-                    rows={2}
-                    spellcheck={false}
-                    value={box().draft}
-                    onInput={(event) => editPrompt(event.currentTarget.value)}
-                    onKeyDown={(event) => {
-                      if (event.isComposing) return;
-                      if (event.key === "Enter" && !event.shiftKey) {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        // A pending confirm or Accept/Discard box owns Enter.
-                        if (
-                          panel().confirm ||
-                          panel().confirmAccept !== undefined
-                        ) {
-                          accept();
+                  <div class="betterprompt-prompt-field">
+                    <textarea
+                      ref={(element) => {
+                        promptInput = element;
+                        // The ref runs before the field is in the document;
+                        // focus it once the current render has landed, and only
+                        // when this box was opened by an explicit action.
+                        if (!promptFocus) return;
+                        queueMicrotask(() => {
+                          if (promptInput !== element) return;
+                          focusPromptInput();
+                        });
+                      }}
+                      class="betterprompt-prompt-input"
+                      aria-label="Edit prompt before replacing the composer text"
+                      rows={2}
+                      spellcheck={false}
+                      value={box().draft}
+                      onInput={(event) =>
+                        editPrompt(event.currentTarget.value, {
+                          start: event.currentTarget.selectionStart,
+                          end: event.currentTarget.selectionEnd,
+                        })
+                      }
+                      onSelect={(event) =>
+                        selectPrompt({
+                          start: event.currentTarget.selectionStart,
+                          end: event.currentTarget.selectionEnd,
+                        })
+                      }
+                      onKeyDown={(event) => {
+                        if (event.isComposing) return;
+                        if (event.key === "Enter" && !event.shiftKey) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          // A pending confirm or Accept/Discard box owns Enter.
+                          if (
+                            panel().confirm ||
+                            panel().confirmAccept !== undefined
+                          ) {
+                            accept();
+                            return;
+                          }
+                          acceptPrompt();
                           return;
                         }
-                        acceptPrompt();
-                        return;
-                      }
-                      if (event.key === "Escape") {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        if (
-                          panel().confirm ||
-                          panel().confirmAccept !== undefined
-                        ) {
-                          dismissFromKey();
+                        if (event.key === "Escape") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          if (
+                            panel().confirm ||
+                            panel().confirmAccept !== undefined
+                          ) {
+                            dismissFromKey();
+                            return;
+                          }
+                          discardPrompt();
                           return;
                         }
-                        discardPrompt();
-                        return;
-                      }
-                      if (
-                        (event.ctrlKey || event.metaKey) &&
-                        !event.shiftKey &&
-                        !event.altKey &&
-                        event.key.toLowerCase() === "z"
-                      ) {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        undoPromptEdit();
-                      }
-                    }}
-                  />
+                        if (
+                          (event.ctrlKey || event.metaKey) &&
+                          !event.shiftKey &&
+                          !event.altKey &&
+                          event.key.toLowerCase() === "z"
+                        ) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          undoPromptEdit();
+                        }
+                      }}
+                    />
+                    {/* The grey ghost: a read-only mirror over the textarea,
+                        positioned after the selection (or at the end). The
+                        surrounding text is transparent, so only the
+                        suggestion shows, and it can never be edited. */}
+                    <Show when={ghost()}>
+                      {(suggestion) => (
+                        <div
+                          class="betterprompt-prompt-mirror"
+                          aria-hidden="true"
+                        >
+                          <span>{box().draft.slice(0, ghostAt())}</span>
+                          <span class="betterprompt-prompt-ghost">
+                            {suggestion()}
+                          </span>
+                          <span>{box().draft.slice(ghostAt())}</span>
+                        </div>
+                      )}
+                    </Show>
+                  </div>
                   <span class="betterprompt-prompt-actions">
                     <button
                       type="button"

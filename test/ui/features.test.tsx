@@ -5126,5 +5126,144 @@ describe("BetterPrompt features", () => {
       expect(active).toHaveLength(1);
       expect(active[0].textContent).toContain("first suggestion");
     });
+
+    describe("selection-aware completions", () => {
+      const FULL = "We fixed the login bug";
+
+      /** Select a span in the box the way a mouse or keyboard selection does. */
+      const select = async (
+        current: Behavior,
+        start: number,
+        end: number,
+      ): Promise<HTMLTextAreaElement> => {
+        const input = promptInput(current);
+        if (!input) throw new Error("the prompt box did not render");
+        input.setSelectionRange(start, end);
+        input.dispatchEvent(new Event("select", { bubbles: true }));
+        await flush();
+        return input;
+      };
+
+      it("sends the full box text and the selected word, sentence or paragraph", async () => {
+        const current = await open();
+        current.complete.mockClear();
+
+        for (const [start, end] of [
+          [3, 8], // word: "fixed"
+          [3, 22], // sentence: "fixed the login bug"
+          [0, 22], // paragraph: the whole text
+        ]) {
+          await select(current, start, end);
+          current.run("complete-word");
+          await flush();
+        }
+
+        const sent = current.complete.mock.calls.map(
+          (call) => call[0] as { text: string; selection?: string },
+        );
+        expect(sent.map((input) => input.text)).toEqual([FULL, FULL, FULL]);
+        expect(sent.map((input) => input.selection)).toEqual([
+          "fixed",
+          "fixed the login bug",
+          FULL,
+        ]);
+      });
+
+      it("renders the active suggestion as a gray ghost after the selection", async () => {
+        const current = await open();
+        current.complete.mockResolvedValue({
+          suggestions: ["repaired"],
+          model: { providerID: "subq", modelID: "savant" },
+        });
+        const input = await select(current, 3, 8);
+        current.run("complete-word");
+        await flush();
+
+        const ghost = current.container.querySelector(
+          ".betterprompt-prompt-ghost",
+        );
+        expect(ghost?.textContent).toBe("repaired");
+        // The ghost is a read-only mirror, never part of the editable text.
+        expect(input.value).toBe(FULL);
+        expect(input.value).not.toContain("repaired");
+        const mirror = current.container.querySelector(
+          ".betterprompt-prompt-mirror",
+        );
+        expect(mirror?.getAttribute("aria-hidden")).toBe("true");
+        expect(mirror?.textContent).toBe("We fixedrepaired the login bug");
+        expect(ghost?.closest(".betterprompt-prompt-mirror")).not.toBeNull();
+      });
+
+      it("appends the ghost at the end when nothing is selected", async () => {
+        const current = await open([
+          "We fixed the login bug by retrying the request.",
+        ]);
+
+        expect(
+          current.container.querySelector(".betterprompt-prompt-ghost")
+            ?.textContent,
+        ).toBe(" by retrying the request.");
+      });
+
+      it("replaces only the selection on accept and undo restores the box", async () => {
+        const current = await open(["repaired", "rewritten"]);
+        const input = await select(current, 3, 8);
+        current.run("complete-word");
+        await flush();
+        current.setText.mockClear();
+
+        accept(current);
+        await flush();
+
+        expect(input.value).toBe("We repaired the login bug");
+        // The composer is untouched: the span was replaced in the box.
+        expect(current.setText).not.toHaveBeenCalled();
+
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "z",
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        await flush();
+
+        expect(input.value).toBe(FULL);
+      });
+
+      it("leaves the box untouched when the suggestion is discarded", async () => {
+        const current = await open(["repaired"]);
+        const input = await select(current, 3, 8);
+        current.run("complete-word");
+        await flush();
+        current.setText.mockClear();
+
+        current.run("accept-suggestion"); // open the Accept/Discard box
+        current.run("dismiss-suggestion"); // discard it
+        await flush();
+
+        expect(input.value).toBe(FULL);
+        expect(current.setText).not.toHaveBeenCalled();
+      });
+
+      it("keeps replacing the composer text when nothing is selected", async () => {
+        const current = await open(["repaired"]);
+        const input = promptInput(current);
+        if (!input) throw new Error("the prompt box did not render");
+        input.setSelectionRange(5, 5);
+        input.dispatchEvent(new Event("select", { bubbles: true }));
+        await flush();
+        current.setText.mockClear();
+
+        accept(current);
+        await flush();
+
+        expect(current.setText).toHaveBeenCalledWith("repaired");
+        expect(
+          current.container.querySelector(".betterprompt-panel"),
+        ).toBeNull();
+      });
+    });
   });
 });

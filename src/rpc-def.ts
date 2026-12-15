@@ -18,6 +18,11 @@ export type CompletionModel = {
 export type CompletionInput = {
   mode: CompletionMode;
   text: string;
+  /**
+   * The span of `text` the user selected in the prompt box. `text` stays the
+   * full text so the server has context; suggestions replace the span.
+   */
+  selection?: string;
   count?: number;
   hint?: string;
   /** Terse ("caveman") output: only words that carry meaning. */
@@ -165,6 +170,7 @@ export const Complete = Rpc.define({
         properties: {
           mode: { type: "string", enum: ["word", "paragraph", "prompt"] },
           text: { type: "string" },
+          selection: { type: "string" },
           count: { type: "integer", minimum: 1, maximum: 6 },
           hint: { type: "string" },
           terse: { type: "boolean" },

@@ -286,6 +286,10 @@ export default Plugin.define({
           text: promptText,
           count,
           hint: typeof request.hint === "string" ? request.hint : undefined,
+          selection:
+            typeof request.selection === "string" && request.selection.trim()
+              ? request.selection
+              : undefined,
           terse: request.terse === true,
           skill: effectiveCompletionSkill(),
         });

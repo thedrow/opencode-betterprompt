@@ -15,6 +15,11 @@ export type CompletionRequest = {
   count?: number;
   /** An earlier suggestion the user is refining, when known. */
   hint?: string;
+  /**
+   * The span of `text` the user selected. When set, each suggestion is the
+   * replacement for exactly that span, not the whole text.
+   */
+  selection?: string;
   /** Terse ("caveman") output: only words that carry meaning. */
   terse?: boolean;
   /** Extra style guidance, e.g. a skill document tuned by the optimizer. */
@@ -97,6 +102,14 @@ export function buildCompletionPrompt(request: CompletionRequest): string {
     request.hint.length <= MAX_PROMPT_TEXT
       ? request.hint
       : undefined;
+  // The selected span is quoted only when it carries text: an empty or
+  // oversized selection would only dilute the prompt.
+  const selection =
+    request.selection &&
+    request.selection.trim().length > 0 &&
+    request.selection.length <= MAX_PROMPT_TEXT
+      ? request.selection
+      : undefined;
 
   return [
     "You are BetterPrompt, a completion engine inside a prompt composer for an AI coding agent.",
@@ -106,7 +119,12 @@ export function buildCompletionPrompt(request: CompletionRequest): string {
     `Return exactly ${count} suggestion${count === 1 ? "" : "s"} as a JSON array of strings, for example ["...", "..."].`,
     "",
     "RULES:",
-    "- Every suggestion is the ENTIRE resulting prompt text, ready to replace the composer. Never return a fragment, a label or an explanation.",
+    selection
+      ? "- The user selected a span of the current text. Each suggestion replaces exactly that span: return only the replacement text for it, never the whole prompt, a label or an explanation."
+      : "- Every suggestion is the ENTIRE resulting prompt text, ready to replace the composer. Never return a fragment, a label or an explanation.",
+    selection
+      ? "- Focus on the selected span: improve it as a word, a sentence or a paragraph, matching the surrounding context. Keep the rest of the text as it is."
+      : "",
     "- Keep the user's language, wording, formatting, code blocks, paths and names unless the task is to rewrite the prompt.",
     "- The current text may blend an earlier suggestion with the user's own edits. Treat the current text as authoritative: keep those edits and refine around them instead of reverting to the earlier suggestion.",
     "- Make the suggestions meaningfully different from each other.",
@@ -125,6 +143,13 @@ export function buildCompletionPrompt(request: CompletionRequest): string {
     hint ?? "",
     hint ? ">>>" : "",
     hint ? "" : "",
+    selection
+      ? "SELECTED SPAN (focus suggestions on this; the full text below is context):"
+      : "",
+    selection ? "<<<" : "",
+    selection ?? "",
+    selection ? ">>>" : "",
+    selection ? "" : "",
     "CURRENT TEXT:",
     "<<<",
     text,
